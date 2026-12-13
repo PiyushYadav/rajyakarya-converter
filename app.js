@@ -33,6 +33,11 @@ let isAutoConverting = false;
 let isProgrammaticEdit = false;
 let quickViewOpen = false;
 let activeMobileField = null;
+let quickViewScrollRaf = null;
+let quickViewPendingMode = null;
+let lastQuickViewInputTs = 0;
+let qvMirrorEl = null;
+let qvMirrorCache = { key: "", words: [] };
 
 // Pure-JS SHA-256 fallback for non-HTTPS contexts (e.g. file:// or local LAN HTTP)
 function sha256Fallback(message) {
@@ -135,6 +140,7 @@ function lockApp() {
 
   hideToast();
   setQuickViewOpen(false);
+  clearQuickViewMirror();
   setMobileFocusMode(null);
 
   // Clear visible DOM values while locked without deleting saved localStorage data
@@ -307,8 +313,327 @@ function editorCount() {
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
 }
 
-// Mobile Quick View live output drawer
-function updateQuickView() {
+// Mobile Quick View live output drawer (justify-aware line + word Range scroll sync)
+function tokenizeWords(text) {
+  const words = [];
+  const re = /\S+/g;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    words.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return words;
+}
+
+function clearQuickViewMirror() {
+  if (qvMirrorEl) {
+    qvMirrorEl.textContent = "";
+  }
+  qvMirrorCache = { key: "", words: [] };
+}
+
+function ensureQuickViewMirror(sourceEl) {
+  if (!qvMirrorEl) {
+    qvMirrorEl = document.createElement("div");
+    qvMirrorEl.className = "qv-scroll-mirror";
+    qvMirrorEl.setAttribute("aria-hidden", "true");
+    document.body.appendChild(qvMirrorEl);
+  }
+  const cs = window.getComputedStyle(sourceEl);
+  const text = sourceEl.value;
+  const width = sourceEl.clientWidth;
+  const key = [
+    sourceEl.id, width, cs.fontFamily, cs.fontSize, cs.lineHeight,
+    cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft,
+    cs.textAlign, cs.textJustify, cs.textAlignLast, text
+  ].join("\u0001");
+
+  if (qvMirrorCache.key !== key) {
+    qvMirrorEl.style.width = width + "px";
+    qvMirrorEl.style.fontFamily = cs.fontFamily;
+    qvMirrorEl.style.fontSize = cs.fontSize;
+    qvMirrorEl.style.lineHeight = cs.lineHeight;
+    qvMirrorEl.style.fontWeight = cs.fontWeight;
+    qvMirrorEl.style.letterSpacing = cs.letterSpacing;
+    qvMirrorEl.style.fontKerning = cs.fontKerning;
+    qvMirrorEl.style.fontFeatureSettings = cs.fontFeatureSettings;
+    qvMirrorEl.style.paddingTop = cs.paddingTop;
+    qvMirrorEl.style.paddingRight = cs.paddingRight;
+    qvMirrorEl.style.paddingBottom = cs.paddingBottom;
+    qvMirrorEl.style.paddingLeft = cs.paddingLeft;
+    qvMirrorEl.style.textAlign = cs.textAlign;
+    qvMirrorEl.style.textJustify = cs.textJustify;
+    qvMirrorEl.style.textAlignLast = cs.textAlignLast;
+    qvMirrorEl.style.direction = cs.direction;
+    qvMirrorEl.lang = sourceEl.lang || "";
+    qvMirrorEl.textContent = text;
+    qvMirrorCache = { key, words: tokenizeWords(text) };
+  }
+  return qvMirrorEl;
+}
+
+function measureWordRectInNode(textNode, start, end, preferEnd) {
+  if (!textNode || textNode.nodeType !== 3) return null;
+  const len = textNode.nodeValue ? textNode.nodeValue.length : 0;
+  if (len === 0) return null;
+  const s = Math.max(0, Math.min(len - 1, start));
+  const e = Math.max(s + 1, Math.min(len, end));
+  const range = document.createRange();
+  range.setStart(textNode, s);
+  range.setEnd(textNode, e);
+  const rects = range.getClientRects();
+  if (rects && rects.length > 0) {
+    return preferEnd ? rects[rects.length - 1] : rects[0];
+  }
+  const box = range.getBoundingClientRect();
+  return (box && (box.width > 0 || box.height > 0)) ? box : null;
+}
+
+function findSourceCharAtScrollY(sourceEl, targetY) {
+  const mirror = ensureQuickViewMirror(sourceEl);
+  const textNode = mirror.firstChild;
+  const words = qvMirrorCache.words;
+  if (!textNode || !words.length) return null;
+
+  const mirrorTop = mirror.getBoundingClientRect().top;
+  let lo = 0;
+  let hi = words.length - 1;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const w = words[mid];
+    const rect = measureWordRectInNode(textNode, w.start, w.end, false);
+    if (!rect) break;
+    const midY = (rect.top - mirrorTop) + rect.height * 0.5;
+    const dist = Math.abs(midY - targetY);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = mid;
+    }
+    if (midY < targetY) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  const chosen = words[bestIdx];
+  return chosen ? Math.floor((chosen.start + chosen.end) * 0.5) : null;
+}
+
+function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
+  if (!outputVal) return { kind: "top" };
+  if (sourceChar <= 0) return { kind: "top" };
+  if (sourceChar >= sourceVal.length || !sourceVal.slice(sourceChar).trim()) {
+    return { kind: "bottom" };
+  }
+
+  const srcLines = sourceVal.split("\n");
+  const outLines = outputVal.split("\n");
+
+  let pos = 0;
+  let srcLineIdx = srcLines.length - 1;
+  let colInLine = srcLines[srcLineIdx].length;
+  for (let i = 0; i < srcLines.length; i++) {
+    const lineEnd = pos + srcLines[i].length;
+    if (sourceChar <= lineEnd) {
+      srcLineIdx = i;
+      colInLine = sourceChar - pos;
+      break;
+    }
+    pos = lineEnd + 1;
+  }
+
+  let outLineIdx;
+  if (srcLines.length === outLines.length) {
+    outLineIdx = srcLineIdx;
+  } else if (srcLines.length <= 1) {
+    outLineIdx = 0;
+  } else {
+    outLineIdx = Math.min(
+      outLines.length - 1,
+      Math.round((srcLineIdx / (srcLines.length - 1)) * (outLines.length - 1))
+    );
+  }
+
+  const outStarts = new Array(outLines.length);
+  let acc = 0;
+  for (let i = 0; i < outLines.length; i++) {
+    outStarts[i] = acc;
+    acc += outLines[i].length + 1;
+  }
+
+  const outLine = outLines[outLineIdx];
+  const outWords = tokenizeWords(outLine);
+
+  if (!outWords.length) {
+    for (let delta = 1; delta < outLines.length; delta++) {
+      if (outLineIdx - delta >= 0) {
+        const prevWords = tokenizeWords(outLines[outLineIdx - delta]);
+        if (prevWords.length) {
+          const w = prevWords[prevWords.length - 1];
+          const base = outStarts[outLineIdx - delta];
+          return { kind: "range", start: base + w.start, end: base + w.end, lineDelta: delta, preferEnd: true };
+        }
+      }
+      if (outLineIdx + delta < outLines.length) {
+        const nextWords = tokenizeWords(outLines[outLineIdx + delta]);
+        if (nextWords.length) {
+          const w = nextWords[0];
+          const base = outStarts[outLineIdx + delta];
+          return { kind: "range", start: base + w.start, end: base + w.end, lineDelta: -delta, preferEnd: false };
+        }
+      }
+    }
+    return { kind: "ratio", ratio: outLineIdx / Math.max(1, outLines.length - 1) };
+  }
+
+  const srcWords = tokenizeWords(srcLines[srcLineIdx]);
+  if (!srcWords.length) {
+    const w = outWords[0];
+    const base = outStarts[outLineIdx];
+    return { kind: "range", start: base + w.start, end: base + w.end, lineDelta: 0, preferEnd: false };
+  }
+
+  let srcWordIdx = 0;
+  let preferEnd = false;
+  for (let i = 0; i < srcWords.length; i++) {
+    const w = srcWords[i];
+    if (colInLine < w.start) {
+      srcWordIdx = i;
+      preferEnd = false;
+      break;
+    }
+    if (colInLine <= w.end) {
+      srcWordIdx = i;
+      preferEnd = (colInLine - w.start) >= (w.end - w.start) * 0.5;
+      break;
+    }
+    srcWordIdx = i;
+    preferEnd = true;
+  }
+
+  let outWordIdx;
+  if (srcWords.length === outWords.length) {
+    outWordIdx = srcWordIdx;
+  } else if (srcWords.length <= 1) {
+    outWordIdx = preferEnd ? (outWords.length - 1) : 0;
+  } else {
+    outWordIdx = Math.round((srcWordIdx / (srcWords.length - 1)) * (outWords.length - 1));
+    outWordIdx = Math.max(0, Math.min(outWords.length - 1, outWordIdx));
+  }
+
+  const targetWord = outWords[outWordIdx];
+  const base = outStarts[outLineIdx];
+  return { kind: "range", start: base + targetWord.start, end: base + targetWord.end, lineDelta: 0, preferEnd };
+}
+
+function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, viewportAnchorRatio) {
+  const maxScroll = content.scrollHeight - content.clientHeight;
+  if (maxScroll <= 0) {
+    content.scrollTop = 0;
+    return;
+  }
+
+  const anchor = mapSourceCharToOutputAnchor(sourceEl.value, outputVal, sourceChar);
+  if (anchor.kind === "top") {
+    content.scrollTop = 0;
+    return;
+  }
+  if (anchor.kind === "bottom") {
+    content.scrollTop = maxScroll;
+    return;
+  }
+  if (anchor.kind === "range" && content.firstChild) {
+    const rect = measureWordRectInNode(content.firstChild, anchor.start, anchor.end, anchor.preferEnd);
+    if (rect) {
+      const contentRect = content.getBoundingClientRect();
+      const computedLine = parseFloat(window.getComputedStyle(content).lineHeight);
+      const linePx = Number.isFinite(computedLine) ? computedLine : (rect.height || 26);
+      const wordTopInContent = (rect.top - contentRect.top) + content.scrollTop + (anchor.lineDelta * linePx);
+      const wordHeight = rect.height || linePx;
+      const desiredOffset = viewportAnchorRatio * Math.max(0, content.clientHeight - wordHeight);
+      const targetScroll = Math.round(wordTopInContent - desiredOffset);
+      content.scrollTop = Math.max(0, Math.min(maxScroll, targetScroll));
+      return;
+    }
+  }
+
+  const fallbackRatio = anchor.kind === "ratio"
+    ? anchor.ratio
+    : (sourceEl.value.length > 0 ? Math.min(1, Math.max(0, sourceChar / sourceEl.value.length)) : 0);
+  content.scrollTop = Math.max(0, Math.min(maxScroll, Math.round(fallbackRatio * maxScroll)));
+}
+
+function syncQuickViewScroll(mode = "caret") {
+  const content = $("quickViewContent");
+  if (!content || !quickViewOpen || !activeMobileField) return;
+  const sourceEl = $(activeMobileField);
+  if (!sourceEl) return;
+
+  const maxScroll = content.scrollHeight - content.clientHeight;
+  if (maxScroll <= 0) {
+    content.scrollTop = 0;
+    return;
+  }
+
+  const showingUnicode = activeMobileField === "legacy_text";
+  const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
+  if (!outputVal) {
+    content.scrollTop = 0;
+    return;
+  }
+
+  if (mode === "scroll") {
+    const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
+    if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
+      content.scrollTop = 0;
+      return;
+    }
+    if (sourceEl.scrollTop >= sourceMax - 1) {
+      content.scrollTop = maxScroll;
+      return;
+    }
+    const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
+    const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
+    const sourceChar = findSourceCharAtScrollY(sourceEl, sampleY);
+    if (sourceChar !== null) {
+      scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, scrollFraction);
+    } else {
+      content.scrollTop = Math.round(scrollFraction * maxScroll);
+    }
+    return;
+  }
+
+  const caret = sourceEl.selectionEnd ?? sourceEl.value.length;
+  scrollQuickViewToSourceChar(sourceEl, content, outputVal, caret, 0.5);
+}
+
+function scheduleQuickViewScroll(mode = "caret") {
+  if (!quickViewOpen || !activeMobileField) return;
+  // Let pending caret sync win over concurrent browser-triggered scroll events
+  if (mode === "scroll" && quickViewPendingMode === "caret") return;
+  quickViewPendingMode = mode;
+
+  if (mode === "caret") {
+    syncQuickViewScroll("caret");
+  }
+  if (typeof requestAnimationFrame === "function") {
+    if (quickViewScrollRaf !== null) cancelAnimationFrame(quickViewScrollRaf);
+    quickViewScrollRaf = requestAnimationFrame(() => {
+      const runMode = quickViewPendingMode || mode;
+      quickViewScrollRaf = null;
+      quickViewPendingMode = null;
+      syncQuickViewScroll(runMode);
+    });
+  } else {
+    quickViewPendingMode = null;
+    if (mode !== "caret") syncQuickViewScroll(mode);
+  }
+}
+
+function updateQuickView(shouldSyncScroll = true) {
   const drawer = $("quickViewDrawer");
   const content = $("quickViewContent");
   if (!drawer || !content || !quickViewOpen || !activeMobileField) return;
@@ -321,22 +646,39 @@ function updateQuickView() {
   $("quickViewCount").textContent = len + (len === 1 ? " char" : " chars");
 
   if (outputVal) {
-    content.textContent = outputVal;
+    if (content.textContent !== outputVal) {
+      content.textContent = outputVal;
+    }
     content.classList.remove("empty");
     content.classList.toggle("legacy-font", !showingUnicode);
     content.lang = showingUnicode ? "hi" : "";
   } else {
-    content.textContent = autoConvertEnabled
+    const emptyMsg = autoConvertEnabled
       ? "Live converted output will appear here…"
       : "Tap Convert to preview output…";
+    if (content.textContent !== emptyMsg) {
+      content.textContent = emptyMsg;
+    }
     content.classList.add("empty");
     content.classList.remove("legacy-font");
     content.lang = "";
+  }
+
+  if (shouldSyncScroll) {
+    scheduleQuickViewScroll("caret");
   }
 }
 
 function setQuickViewOpen(open) {
   quickViewOpen = Boolean(open && activeMobileField);
+  if (!quickViewOpen) {
+    if (quickViewScrollRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(quickViewScrollRaf);
+      quickViewScrollRaf = null;
+    }
+    quickViewPendingMode = null;
+    clearQuickViewMirror();
+  }
   document.body.classList.toggle("quick-view-open", quickViewOpen);
   const drawer = $("quickViewDrawer");
   if (drawer) drawer.setAttribute("aria-hidden", String(!quickViewOpen));
@@ -345,7 +687,7 @@ function setQuickViewOpen(open) {
     btn.setAttribute("aria-pressed", String(isActive));
   });
   if (quickViewOpen) {
-    updateQuickView();
+    updateQuickView(true);
   }
 }
 
@@ -1275,6 +1617,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("legacy_text").addEventListener("input", e => {
+    lastQuickViewInputTs = Date.now();
     updateCount();
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -1284,6 +1627,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   $("unicode_text").addEventListener("input", e => {
+    lastQuickViewInputTs = Date.now();
     updateCount();
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -1417,14 +1761,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
   ["legacy_text", "unicode_text", "fullEditor"].forEach(id => enableTabAsSpaces($(id)));
   ["legacy_text", "unicode_text"].forEach(id => {
-    $(id).addEventListener("focus", () => {
+    const el = $(id);
+    el.addEventListener("focus", () => {
       setAppHeight();
       setTimeout(setAppHeight, 120);
     });
-    $(id).addEventListener("blur", () => {
+    el.addEventListener("blur", () => {
       clearTimeout(kbFocusBlurTimer);
       kbFocusBlurTimer = setTimeout(setAppHeight, 140);
     });
+    el.addEventListener("scroll", () => {
+      if (quickViewOpen && activeMobileField === id && (Date.now() - lastQuickViewInputTs) > 250) {
+        scheduleQuickViewScroll("scroll");
+      }
+    }, { passive: true });
+    el.addEventListener("click", () => {
+      if (quickViewOpen && activeMobileField === id) {
+        scheduleQuickViewScroll("caret");
+      }
+    });
+    el.addEventListener("keyup", () => {
+      if (quickViewOpen && activeMobileField === id) {
+        scheduleQuickViewScroll("caret");
+      }
+    });
+  });
+
+  document.addEventListener("selectionchange", () => {
+    if (!quickViewOpen || !activeMobileField) return;
+    if (document.activeElement && document.activeElement.id === activeMobileField) {
+      scheduleQuickViewScroll("caret");
+    }
   });
 
   if (window.visualViewport) {
