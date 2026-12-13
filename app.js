@@ -92,7 +92,11 @@ let qvLineRenderState = createLineRenderState();
 let paneLineMirrorState = createLineRenderState();
 const QUICKVIEW_PAUSE_MS = 380;
 const QV_SCROLL_DEADZONE_PX = 4;
-const QV_MAX_VLINE_WORDS = 1200;
+const QV_MAX_VLINE_WORDS_DESKTOP = 6000;
+const QV_MAX_VLINE_WORDS_MOBILE = 3500;
+function getMaxVLineWords() {
+  return window.innerWidth >= 900 ? QV_MAX_VLINE_WORDS_DESKTOP : QV_MAX_VLINE_WORDS_MOBILE;
+}
 const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 const DEVANAGARI_RE = /[\u0900-\u097F]/g;
 const HAS_DEVANAGARI_RE = /[\u0900-\u097F]/;
@@ -385,6 +389,7 @@ function syncActionButtonStates() {
   if ($("toUnicode")) $("toUnicode").disabled = !legacyVal.trim();
   if ($("toLegacy")) $("toLegacy").disabled = !unicodeVal.trim();
   if ($("clear")) $("clear").disabled = !hasAny;
+  if ($("saveDraftBtn")) $("saveDraftBtn").disabled = !Boolean(legacyVal.trim() || unicodeVal.trim());
 
   const qvCopy = $("quickViewCopy");
   if (qvCopy) {
@@ -584,6 +589,7 @@ function editorCount() {
   if (edCopy) edCopy.disabled = !hasText;
   if (edClear) edClear.disabled = !hasText;
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
+  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
 }
 
@@ -993,11 +999,12 @@ function measureWordRectInNode(textNode, start, end, preferEnd) {
 function extractSourceVisualLines(sourceEl, srcIsLegacy) {
   const entry = ensurePaneMirror(sourceEl);
   if (entry.vlines) return entry.vlines;
-  if (entry.words.length > QV_MAX_VLINE_WORDS) return null;
+  if (entry.words.length > getMaxVLineWords()) return null;
 
   const mirror = entry.el;
   const text = sourceEl.value;
   const textNode = mirror.firstChild;
+  const nodeLen = (textNode && textNode.nodeType === 3 && textNode.nodeValue) ? textNode.nodeValue.length : 0;
   const cs = window.getComputedStyle(sourceEl);
   const fontPx = parseFloat(cs.fontSize) || (srcIsLegacy ? 23 : 19);
   const parsedLH = parseFloat(cs.lineHeight);
@@ -1006,18 +1013,37 @@ function extractSourceVisualLines(sourceEl, srcIsLegacy) {
   const mirrorTop = mirror.getBoundingClientRect().top;
   const lineTol = Math.max(4, linePx * 0.45);
 
+  // Reuse a single Range object across the entire document to avoid thousands of allocations
+  const range = (textNode && nodeLen > 0) ? document.createRange() : null;
+  const measureToken = (paraStart, tok) => {
+    if (!range) return null;
+    const s = Math.max(0, Math.min(nodeLen - 1, paraStart + tok.start));
+    const e = Math.max(s + 1, Math.min(nodeLen, paraStart + tok.end));
+    range.setStart(textNode, s);
+    range.setEnd(textNode, e);
+    const rects = range.getClientRects();
+    const rect = (rects && rects.length > 0) ? rects[0] : range.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+    return {
+      top: rect.top - mirrorTop,
+      height: rect.height > 0 ? rect.height : linePx
+    };
+  };
+
   const paragraphs = text.split("\n");
   const vlines = [];
   let charOffset = 0;
   let lastBottomY = padTop;
+  let estWordsPerLine = 10;
 
   for (let p = 0; p < paragraphs.length; p++) {
     const para = paragraphs[p];
     const paraStart = charOffset;
     const paraEnd = paraStart + para.length;
     const tokens = tokenizeLineForAlignment(para, srcIsLegacy);
+    const n = tokens.length;
 
-    if (!tokens.length || !textNode) {
+    if (!n || !range) {
       const topY = lastBottomY;
       vlines.push({
         paraIdx: p,
@@ -1032,56 +1058,111 @@ function extractSourceVisualLines(sourceEl, srcIsLegacy) {
       });
       lastBottomY = topY + linePx;
     } else {
-      const paraLines = [];
-      let curStartIdx = 0;
-      let curTop = null;
-      let curHeight = linePx;
+      const firstM = measureToken(paraStart, tokens[0]);
+      const firstTop = firstM ? firstM.top : lastBottomY;
+      const firstH = firstM ? firstM.height : linePx;
 
-      for (let i = 0; i < tokens.length; i++) {
-        const tok = tokens[i];
-        const rect = measureWordRectInNode(textNode, paraStart + tok.start, paraStart + tok.end, false);
-        const relTop = rect ? (rect.top - mirrorTop) : lastBottomY;
-        const h = (rect && rect.height > 0) ? rect.height : linePx;
-
-        if (curTop === null) {
-          curTop = relTop;
-          curHeight = h;
-          curStartIdx = i;
-        } else if (Math.abs(relTop - curTop) > lineTol) {
-          paraLines.push({
-            paraIdx: p,
-            startChar: curStartIdx === 0 ? paraStart : (paraStart + tokens[curStartIdx].start),
-            endChar: paraStart + tokens[i - 1].end,
-            wordStart: curStartIdx,
-            wordEnd: i,
-            isBlank: false,
-            isWrapped: true,
-            topY: curTop,
-            midY: curTop + curHeight * 0.5
-          });
-          curStartIdx = i;
-          curTop = relTop;
-          curHeight = h;
-        }
-      }
-
-      if (curTop !== null) {
-        paraLines.push({
+      // Fast path: check if entire paragraph fits on a single visual line (2 DOM queries total)
+      if (n === 1) {
+        vlines.push({
           paraIdx: p,
-          startChar: curStartIdx === 0 ? paraStart : (paraStart + tokens[curStartIdx].start),
+          startChar: paraStart,
           endChar: paraEnd,
-          wordStart: curStartIdx,
-          wordEnd: tokens.length,
+          wordStart: 0,
+          wordEnd: 1,
           isBlank: false,
           isWrapped: false,
-          topY: curTop,
-          midY: curTop + curHeight * 0.5
+          topY: firstTop,
+          midY: firstTop + firstH * 0.5
         });
-        lastBottomY = curTop + Math.max(curHeight, linePx);
-      }
+        lastBottomY = firstTop + Math.max(firstH, linePx);
+      } else {
+        const lastM = measureToken(paraStart, tokens[n - 1]);
+        const lastTop = lastM ? lastM.top : firstTop;
 
-      for (let k = 0; k < paraLines.length; k++) {
-        vlines.push(paraLines[k]);
+        if (Math.abs(lastTop - firstTop) <= lineTol) {
+          vlines.push({
+            paraIdx: p,
+            startChar: paraStart,
+            endChar: paraEnd,
+            wordStart: 0,
+            wordEnd: n,
+            isBlank: false,
+            isWrapped: false,
+            topY: firstTop,
+            midY: firstTop + firstH * 0.5
+          });
+          lastBottomY = firstTop + Math.max(firstH, linePx);
+        } else {
+          // Adaptive galloping + binary search: O(lines * log(wordsPerLine)) instead of O(words)
+          let curStartIdx = 0;
+          let curTop = firstTop;
+          let curHeight = firstH;
+
+          while (curStartIdx < n) {
+            if (curStartIdx === n - 1 || Math.abs(lastTop - curTop) <= lineTol) {
+              vlines.push({
+                paraIdx: p,
+                startChar: curStartIdx === 0 ? paraStart : (paraStart + tokens[curStartIdx].start),
+                endChar: paraEnd,
+                wordStart: curStartIdx,
+                wordEnd: n,
+                isBlank: false,
+                isWrapped: false,
+                topY: curTop,
+                midY: curTop + curHeight * 0.5
+              });
+              lastBottomY = curTop + Math.max(curHeight, linePx);
+              break;
+            }
+
+            let lo = curStartIdx;
+            let step = Math.max(2, estWordsPerLine);
+            let hi = Math.min(n - 1, curStartIdx + step);
+            let hiM = measureToken(paraStart, tokens[hi]);
+            let hiTop = hiM ? hiM.top : lastTop;
+
+            while (hi < n - 1 && Math.abs(hiTop - curTop) <= lineTol) {
+              lo = hi;
+              step = Math.min(step * 2, n - 1 - lo);
+              hi = Math.min(n - 1, lo + Math.max(1, step));
+              hiM = measureToken(paraStart, tokens[hi]);
+              hiTop = hiM ? hiM.top : lastTop;
+            }
+
+            let nextM = hiM;
+            while (lo + 1 < hi) {
+              const mid = (lo + hi) >> 1;
+              const midM = measureToken(paraStart, tokens[mid]);
+              const midTop = midM ? midM.top : curTop;
+              if (Math.abs(midTop - curTop) <= lineTol) {
+                lo = mid;
+              } else {
+                hi = mid;
+                nextM = midM;
+              }
+            }
+
+            const lineWordCount = hi - curStartIdx;
+            estWordsPerLine = Math.max(2, Math.round(estWordsPerLine * 0.7 + lineWordCount * 0.3));
+
+            vlines.push({
+              paraIdx: p,
+              startChar: curStartIdx === 0 ? paraStart : (paraStart + tokens[curStartIdx].start),
+              endChar: paraStart + tokens[hi - 1].end,
+              wordStart: curStartIdx,
+              wordEnd: hi,
+              isBlank: false,
+              isWrapped: true,
+              topY: curTop,
+              midY: curTop + curHeight * 0.5
+            });
+
+            curStartIdx = hi;
+            curTop = nextM ? nextM.top : (curTop + linePx);
+            curHeight = nextM ? nextM.height : linePx;
+          }
+        }
       }
     }
 
@@ -3523,6 +3604,80 @@ function saveRecentDraft(legacyVal, unicodeVal) {
   } catch (e) {}
 }
 
+function saveMainDraftSnapshot() {
+  if (autoConvertEnabled) flushAutoConvert();
+  const legacy = $("legacy_text").value || "";
+  const unicode = $("unicode_text").value || "";
+  if (!legacy.trim() && !unicode.trim()) {
+    flash("Nothing to save");
+    return;
+  }
+  saveDraft();
+  saveRecentDraft(legacy, unicode);
+  triggerRecentPulse();
+  flash("Saved to Recent drafts", {
+    actionLabel: "Open",
+    onAction: () => {
+      hideToast();
+      openRecentModal();
+    },
+    duration: 3600
+  });
+}
+
+function saveEditorDraftSnapshot() {
+  const fullEditor = $("fullEditor");
+  if (!fullEditor || !fullEditor.value.trim()) {
+    flash("Nothing to save");
+    return;
+  }
+  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(fullEditor.value)) {
+    handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
+  }
+  let val = fullEditor.value;
+  let mixedUpgraded = false;
+  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(val) && detectPastedScript(val) !== "unicode") {
+    val = convertDevlysSegmentsToUnicode(val);
+    mixedUpgraded = true;
+  }
+  const detected = mixedUpgraded ? "unicode" : detectPastedScript(val);
+  const resolvedField = detected === "unicode"
+    ? "unicode_text"
+    : (detected === "legacy" ? "legacy_text" : activeField);
+
+  if (resolvedField === "legacy_text") {
+    const pairedUnicode = (typeof devlysToUnicode === "function") ? devlysToUnicode(val) : "";
+    saveRecentDraft(val, pairedUnicode);
+  } else {
+    const pairedLegacy = (typeof unicodeToDevlys === "function") ? unicodeToDevlys(val) : "";
+    saveRecentDraft(pairedLegacy, val);
+  }
+
+  flash("Saved to Recent drafts", {
+    actionLabel: "Open",
+    onAction: () => {
+      hideToast();
+      closeRecentModal(false);
+      if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").focus();
+    },
+    duration: 3600
+  });
+  const btn = $("editorSaveDraftBtn");
+  if (btn) {
+    markButtonCopied(btn);
+    const lbl = btn.querySelector(".editor-btn-label");
+    if (lbl) {
+      btn.dataset.origLabel = lbl.textContent.trim() || "Save Draft";
+      lbl.textContent = "Saved ✓";
+      clearTimeout(btn._draftSavedTimer);
+      btn._draftSavedTimer = setTimeout(() => {
+        lbl.textContent = btn.dataset.origLabel || "Save Draft";
+        btn.classList.remove("copied");
+      }, 1500);
+    }
+  }
+}
+
 function restoreRecentDraftsList(backup, message) {
   if (!Array.isArray(backup)) return;
   try {
@@ -4320,6 +4475,7 @@ function closeEditorFind(restoreEditorFocus = true) {
 
 function hideEditorOverlay(restoreFocus = true) {
   closeEditorFind(false);
+  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
   if ($("editorFindInput")) $("editorFindInput").value = "";
   if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
   findInputStates.editorFindInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
@@ -5150,6 +5306,11 @@ document.addEventListener("DOMContentLoaded", () => {
   $("clear").addEventListener("click", clearAllTextareas);
 
   $("recentBtn").addEventListener("click", openRecentModal);
+  bindKeepMobileFocus($("saveDraftBtn"));
+  $("saveDraftBtn").addEventListener("click", () => {
+    saveMainDraftSnapshot();
+    restoreMobileFocusIfNeeded();
+  });
   $("recentClose").addEventListener("click", () => closeRecentModal());
   $("recentOverlay").addEventListener("click", e => {
     if (e.target === $("recentOverlay")) closeRecentModal();
@@ -5239,6 +5400,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("editorConvert").addEventListener("click", convertFromEditor);
   $("editorUndo").addEventListener("click", performEditorUndo);
   $("editorRedo").addEventListener("click", performEditorRedo);
+  $("editorSaveDraftBtn").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText($("fullEditor").value));
   $("editorFindBtn").addEventListener("click", () => {
     if (isEditorFindOpen()) {
@@ -5342,6 +5504,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const key = e.key.toLowerCase();
     const focusedId = document.activeElement ? document.activeElement.id : "";
     const inFindInput = focusedId === "editorFindInput" || focusedId === "editorReplaceInput";
+    if (key === "s" && !e.shiftKey) {
+      e.preventDefault();
+      if (editorOpen) saveEditorDraftSnapshot();
+      else saveMainDraftSnapshot();
+      return;
+    }
     if (editorOpen && key === "f") {
       e.preventDefault();
       openEditorFind(false);
