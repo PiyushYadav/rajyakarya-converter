@@ -33,6 +33,7 @@
     <label for="pwd" class="sr-only">Password</label>
     <div class="pwd-field">
       <input id="pwd" type="password" placeholder="Enter Password" autocomplete="current-password" aria-describedby="msg">
+      <span id="capsLockBadge" class="caps-lock-badge" title="Caps Lock is on" aria-live="polite" hidden>CAPS</span>
       <button type="button" id="togglePwd" class="pwd-toggle" aria-label="Show password" aria-pressed="false" title="Show password">
         <svg class="pwd-eye-ic" viewBox="0 0 24 24" aria-hidden="true">
           <path class="eye-outline" d="M2.2 12C4.6 7.5 8.1 5.6 12 5.6s7.4 1.9 9.8 6.4c-2.4 4.5-5.9 6.4-9.8 6.4S4.6 16.5 2.2 12Z"/>
@@ -83,6 +84,10 @@
       <button type="button" id="recentBtn" class="cmd-btn ghost-cmd" title="Recent drafts" aria-label="Recent drafts">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
         <span class="cmd-label">Recent</span>
+      </button>
+      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save snapshot to Recent drafts (Ctrl+S)" aria-label="Save to draft" aria-keyshortcuts="Control+S" disabled>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        <span class="cmd-label">Save Draft</span>
       </button>
     </div>
 
@@ -232,6 +237,10 @@
           <button type="button" id="editorFindBtn" class="editor-tool-btn ghost-tool" title="Find & Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             <span class="editor-btn-label">Find</span>
+          </button>
+          <button type="button" id="editorSaveDraftBtn" class="editor-tool-btn ghost-tool" title="Save snapshot to Recent drafts (Ctrl+S)" aria-label="Save to draft" aria-keyshortcuts="Control+S" disabled>
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <span class="editor-btn-label">Save Draft</span>
           </button>
           <button type="button" id="editorShare" class="editor-tool-btn ghost-tool" title="Share or download text" aria-label="Share">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>

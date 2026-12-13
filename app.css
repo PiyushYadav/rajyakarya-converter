@@ -1276,12 +1276,40 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .password-card input {
   width: 100%;
   height: 44px;
-  padding: 0 46px 0 14px;
+  padding: 0 44px 0 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 16px;
   background: var(--surface-alt);
   color: var(--text);
+  transition: padding-right 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pwd-field.has-caps input {
+  padding-right: 98px;
+}
+
+.caps-lock-badge {
+  position: absolute;
+  top: 50%;
+  right: 44px;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border: 1px solid var(--primary-soft-border);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.caps-lock-badge[hidden] {
+  display: none;
 }
 
 .password-card input::placeholder {
@@ -1364,8 +1392,8 @@ html[data-theme="dark"] .pwd-toggle:hover {
   stroke: var(--pwd-toggle-bg);
   stroke-width: 4.5;
   stroke-dasharray: 24;
-  stroke-dashoffset: 24;
-  opacity: 0;
+  stroke-dashoffset: 0;
+  opacity: 1;
   transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, stroke 0.15s ease;
 }
 
@@ -1373,29 +1401,29 @@ html[data-theme="dark"] .pwd-toggle:hover {
   stroke: currentColor;
   stroke-width: 1.95;
   stroke-dasharray: 24;
-  stroke-dashoffset: 24;
-  opacity: 0;
+  stroke-dashoffset: 0;
+  opacity: 1;
   transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 
-.pwd-toggle[aria-pressed="true"] .eye-outline {
+.pwd-toggle:not([aria-pressed="true"]) .eye-outline {
   transform: scaleY(0.92);
 }
 
-.pwd-toggle[aria-pressed="true"] .eye-pupil {
+.pwd-toggle:not([aria-pressed="true"]) .eye-pupil {
   transform: scale(0.84);
   opacity: 0.78;
 }
 
-.pwd-toggle[aria-pressed="true"] .eye-dot {
+.pwd-toggle:not([aria-pressed="true"]) .eye-dot {
   transform: scale(0);
   opacity: 0;
 }
 
 .pwd-toggle[aria-pressed="true"] .eye-slash-gap,
 .pwd-toggle[aria-pressed="true"] .eye-slash {
-  stroke-dashoffset: 0;
-  opacity: 1;
+  stroke-dashoffset: 24;
+  opacity: 0;
 }
 
 .password-card .btn-primary {

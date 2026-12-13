@@ -189,6 +189,23 @@ function syncInertState() {
   setBackgroundInert(locked || editorOpen || recentOpen);
 }
 
+function setCapsLockActive(active) {
+  const badge = $("capsLockBadge");
+  const input = $("pwd");
+  const field = input ? input.closest(".pwd-field") : null;
+  const on = Boolean(active);
+  if (badge) badge.hidden = !on;
+  if (field) field.classList.toggle("has-caps", on);
+}
+
+function syncCapsLockState(e) {
+  if (e && typeof e.getModifierState === "function") {
+    setCapsLockActive(e.getModifierState("CapsLock"));
+  } else {
+    setCapsLockActive(false);
+  }
+}
+
 function setPasswordVisible(visible) {
   const input = $("pwd");
   const btn = $("togglePwd");
@@ -242,6 +259,7 @@ function lockApp() {
   $("pwd").value = "";
   $("msg").textContent = "";
   setPasswordVisible(false);
+  setCapsLockActive(false);
   $("passwordOverlay").style.display = "flex";
   syncInertState();
   setTimeout(() => $("pwd").focus(), 30);
@@ -252,6 +270,7 @@ function unlockAndResume(showToastMsg) {
   $("pwd").value = "";
   $("msg").textContent = "";
   setPasswordVisible(false);
+  setCapsLockActive(false);
   syncInertState();
 
   const restored = restoreDraft();
@@ -5190,10 +5209,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("passwordOpen").addEventListener("click", checkPassword);
   $("pwd").addEventListener("keydown", e => {
+    syncCapsLockState(e);
     if (e.key === "Enter") {
       e.preventDefault();
       checkPassword();
     }
+  });
+  $("pwd").addEventListener("keyup", e => {
+    syncCapsLockState(e);
+  });
+  $("pwd").addEventListener("input", e => {
+    syncCapsLockState(e);
   });
   const syncPasswordOverlayPosition = () => {
     setAppHeight();
@@ -5202,12 +5228,14 @@ document.addEventListener("DOMContentLoaded", () => {
       overlay.scrollTop = overlay.scrollHeight;
     }
   };
-  $("pwd").addEventListener("focus", () => {
+  $("pwd").addEventListener("focus", e => {
+    syncCapsLockState(e);
     syncPasswordOverlayPosition();
     setTimeout(syncPasswordOverlayPosition, 120);
     setTimeout(syncPasswordOverlayPosition, 300);
   });
   $("pwd").addEventListener("blur", () => {
+    setCapsLockActive(false);
     setTimeout(setAppHeight, 120);
   });
 
