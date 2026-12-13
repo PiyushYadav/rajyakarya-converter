@@ -35,18 +35,37 @@ let quickViewOpen = false;
 let activeMobileField = null;
 let quickViewScrollRaf = null;
 let quickViewPendingMode = null;
+let quickViewPendingInstant = false;
 let lastQuickViewInputTs = 0;
 let lastManualScrollTs = 0;
 let lastSyncedCaret = { field: null, start: -1, end: -1 };
 let autoConvertFirstPendingTs = 0;
+let autoConvertPendingSource = null;
+let qvPauseTimer = null;
+let qvScrollAnimRaf = null;
+let qvScrollTargetTop = null;
+let qvScrollAnimMode = null;
 let lastAppliedVh = 0;
 let lastAppliedVw = 0;
 let qvMirrorEl = null;
 let qvMirrorCache = { key: "", words: [], vlines: null };
 let qvMeasureSpan = null;
 let qvFontCalibrationCache = {};
-let qvLineRenderState = { key: "", mode: "plain", vlines: [], activeIdx: -1, basePx: 18 };
+let qvLineRenderState = {
+  key: "",
+  mode: "plain",
+  field: null,
+  innerW: 0,
+  basePx: 18,
+  rowPx: 27,
+  vlines: [],
+  items: [],
+  activeIdx: -1
+};
+const QUICKVIEW_PAUSE_MS = 380;
+const QV_SCROLL_DEADZONE_PX = 4;
 const QV_MAX_VLINE_WORDS = 450;
+const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 const QV_CAL_UNICODE = "कार्यालय आदेश दिनांक उपर्युक्त विषयान्तर्गत संबंधित अधिकारियों को सूचित किया जाता है";
 const QV_CAL_LEGACY = "dk;kZy; vkns'k fnukad mi;qZä fo\"k;kUrxZr lacaf/kr vf/kdkfj;ksa dks lwfpr fd;k tkrk gS";
 
@@ -138,7 +157,9 @@ function isUnlocked() {
 }
 
 function lockApp() {
-  clearTimeout(autoConvertTimer);
+  flushAutoConvert();
+  clearTimeout(qvPauseTimer);
+  qvPauseTimer = null;
   saveDraft();
   try { localStorage.removeItem(AUTH_KEY); } catch (e) {}
 
@@ -215,7 +236,7 @@ async function checkPassword() {
   }
 }
 
-function updateCount() {
+function updateCount(options) {
   const legacyVal = $("legacy_text").value;
   const unicodeVal = $("unicode_text").value;
   const l = legacyVal.length;
@@ -226,7 +247,10 @@ function updateCount() {
   $("lblcount1").textContent = `Words: ${words} · Lines: ${lines}`;
   if ($("legacyCount")) $("legacyCount").textContent = l + (l === 1 ? " char" : " chars");
   if ($("unicodeCount")) $("unicodeCount").textContent = u + (u === 1 ? " char" : " chars");
-  updateQuickView();
+  const shouldSyncQV = !options || options.syncQuickView !== false;
+  if (shouldSyncQV) {
+    updateQuickView(true, options && options.instantScroll);
+  }
 }
 
 function saveDraft() {
@@ -324,7 +348,121 @@ function editorCount() {
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
 }
 
-// Mobile Quick View live output drawer (1:1 visual-line mirrored, font-calibrated & justify-aware)
+// Mobile Quick View live output drawer (pause-based, in-place diffed, font-calibrated & smoothly scrolled)
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+function setQuickViewPending(pending) {
+  const drawer = $("quickViewDrawer");
+  if (!drawer) return;
+  drawer.classList.toggle("qv-pending", Boolean(pending && quickViewOpen));
+}
+
+function cancelQuickViewScrollAnim() {
+  if (qvScrollAnimRaf !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(qvScrollAnimRaf);
+    qvScrollAnimRaf = null;
+  }
+  qvScrollTargetTop = null;
+  qvScrollAnimMode = null;
+}
+
+function animateQuickViewScroll(content, targetTop, options) {
+  const maxScroll = Math.max(0, content.scrollHeight - content.clientHeight);
+  const clamped = Math.max(0, Math.min(maxScroll, Math.round(targetTop)));
+  const current = content.scrollTop;
+  const diff = clamped - current;
+  const instant = Boolean(options && options.instant) || prefersReducedMotion() || typeof requestAnimationFrame !== "function";
+  const follow = Boolean(options && options.follow);
+
+  if (instant) {
+    cancelQuickViewScrollAnim();
+    content.scrollTop = clamped;
+    return;
+  }
+
+  if (Math.abs(diff) < (follow ? 1 : QV_SCROLL_DEADZONE_PX)) {
+    if (follow && Math.abs(diff) >= 0.5) {
+      content.scrollTop = clamped;
+    }
+    return;
+  }
+
+  // Mode 1: Continuous damped follower while user drags/scrolls the typing textarea (zero staircase lag)
+  if (follow) {
+    qvScrollTargetTop = clamped;
+    if (qvScrollAnimRaf !== null && qvScrollAnimMode === "follow") {
+      return;
+    }
+    cancelQuickViewScrollAnim();
+    qvScrollTargetTop = clamped;
+    qvScrollAnimMode = "follow";
+    const stepFollow = () => {
+      if (!quickViewOpen || qvScrollTargetTop === null) {
+        qvScrollAnimRaf = null;
+        qvScrollAnimMode = null;
+        return;
+      }
+      const cur = content.scrollTop;
+      const delta = qvScrollTargetTop - cur;
+      if (Math.abs(delta) <= 0.75) {
+        content.scrollTop = qvScrollTargetTop;
+        qvScrollAnimRaf = null;
+        qvScrollTargetTop = null;
+        qvScrollAnimMode = null;
+        return;
+      }
+      content.scrollTop = cur + delta * 0.36;
+      qvScrollAnimRaf = requestAnimationFrame(stepFollow);
+    };
+    qvScrollAnimRaf = requestAnimationFrame(stepFollow);
+    return;
+  }
+
+  // Mode 2: Smooth cubic-out glide after typing pause or cursor tap
+  cancelQuickViewScrollAnim();
+  const startTop = current;
+  const distance = clamped - startTop;
+  const duration = Math.max(170, Math.min(280, Math.round(150 + Math.abs(distance) * 0.35)));
+  const startTime = performance.now();
+  qvScrollTargetTop = clamped;
+  qvScrollAnimMode = "glide";
+
+  const stepGlide = now => {
+    if (!quickViewOpen || qvScrollAnimMode !== "glide") {
+      qvScrollAnimRaf = null;
+      return;
+    }
+    const elapsed = now - startTime;
+    const progress = Math.min(1, elapsed / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    content.scrollTop = Math.round(startTop + distance * eased);
+    if (progress < 1) {
+      qvScrollAnimRaf = requestAnimationFrame(stepGlide);
+    } else {
+      content.scrollTop = clamped;
+      qvScrollAnimRaf = null;
+      qvScrollTargetTop = null;
+      qvScrollAnimMode = null;
+    }
+  };
+  qvScrollAnimRaf = requestAnimationFrame(stepGlide);
+}
+
+function scheduleQuickViewPauseSync() {
+  clearTimeout(qvPauseTimer);
+  if (!quickViewOpen || !activeMobileField) return;
+  setQuickViewPending(true);
+  qvPauseTimer = setTimeout(() => {
+    qvPauseTimer = null;
+    setQuickViewPending(false);
+    if (quickViewOpen && activeMobileField) {
+      updateQuickView(true, false);
+    }
+  }, QUICKVIEW_PAUSE_MS);
+}
+
 function tokenizeWords(text) {
   const words = [];
   const re = /\S+/g;
@@ -361,6 +499,10 @@ function tokenizeLineForAlignment(line, isLegacy) {
 }
 
 function clearQuickViewMirror() {
+  cancelQuickViewScrollAnim();
+  clearTimeout(qvPauseTimer);
+  qvPauseTimer = null;
+  setQuickViewPending(false);
   if (qvMirrorEl) {
     qvMirrorEl.textContent = "";
   }
@@ -368,7 +510,17 @@ function clearQuickViewMirror() {
     qvMeasureSpan.textContent = "";
   }
   qvMirrorCache = { key: "", words: [], vlines: null };
-  qvLineRenderState = { key: "", mode: "plain", vlines: [], activeIdx: -1, basePx: 18 };
+  qvLineRenderState = {
+    key: "",
+    mode: "plain",
+    field: null,
+    innerW: 0,
+    basePx: 18,
+    rowPx: 27,
+    vlines: [],
+    items: [],
+    activeIdx: -1
+  };
 }
 
 function ensureQuickViewMirror(sourceEl) {
@@ -585,7 +737,7 @@ function extractSourceVisualLines(sourceEl, srcIsLegacy) {
   return vlines;
 }
 
-// Preserve leading Tab/space indentation as NBSP while keeping inter-word spaces as regular spaces for word-spacing
+// Preserve leading Tab/space indentation as NBSP while keeping inter-word spaces adjustable for word-spacing
 function formatQuickViewLineDisplay(seg) {
   if (!seg) return { display: "\u00A0", spaceCount: 0, isBlank: true };
   let lead = "";
@@ -596,7 +748,6 @@ function formatQuickViewLineDisplay(seg) {
   }
   const rest = seg.slice(i).trimEnd();
   if (!rest) return { display: "\u00A0", spaceCount: 0, isBlank: true };
-  // Collapse multi-space gaps cleanly so word-spacing distributes evenly; keep single ASCII spaces adjustable
   const normalized = rest.replace(/[ \t]+/g, " ");
   let spaceCount = 0;
   for (let j = 0; j < normalized.length; j++) {
@@ -611,7 +762,6 @@ function buildMappedQuickViewLines(sourceVal, outputVal, srcVLines, srcIsLegacy)
   const outParas = outputVal.split("\n");
   const sameParaCount = srcParas.length === outParas.length;
 
-  // Group visual lines by source paragraph index
   const byPara = new Map();
   for (let i = 0; i < srcVLines.length; i++) {
     const vl = srcVLines[i];
@@ -727,6 +877,7 @@ function computeLineFit(measuredW, boxW, spaceCount, isWrapped, basePx) {
   return { wordSpacing: "", fontSize: minPx.toFixed(1) + "px", allowWrap: true };
 }
 
+// In-place DOM diffing renderer: reuses existing .qv-line nodes and measures/styles only changed rows
 function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, basePx) {
   const srcIsLegacy = !showingUnicode;
   const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
@@ -743,68 +894,135 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
     return true;
   }
 
-  const mappedLines = buildMappedQuickViewLines(sourceEl.value, outputVal, srcVLines, srcIsLegacy);
-  const frag = document.createDocumentFragment();
-  const lineEntries = [];
-
-  for (let i = 0; i < srcVLines.length; i++) {
-    const vl = srcVLines[i];
-    const fmt = formatQuickViewLineDisplay(mappedLines[i] || "");
-    const rowEl = document.createElement("span");
-    rowEl.className = "qv-line";
-    rowEl.style.minHeight = rowPx + "px";
-    rowEl.style.lineHeight = rowPx + "px";
-
-    const textSpan = document.createElement("span");
-    textSpan.className = "qv-line-text";
-    textSpan.textContent = fmt.display;
-    rowEl.appendChild(textSpan);
-    frag.appendChild(rowEl);
-
-    lineEntries.push({
-      rowEl,
-      textSpan,
-      spaceCount: fmt.spaceCount,
-      isBlank: fmt.isBlank,
-      isWrapped: vl.isWrapped
-    });
-  }
-
-  content.classList.add("qv-line-mode");
-  content.style.fontSize = basePx + "px";
-  content.style.lineHeight = String(lineHeightRatio);
-  content.textContent = "";
-  content.appendChild(frag);
-
-  // Single batched READ pass to avoid layout thrashing
   const cs = window.getComputedStyle(content);
   const padL = parseFloat(cs.paddingLeft) || 12;
   const padR = parseFloat(cs.paddingRight) || 12;
   const innerW = Math.max(40, content.clientWidth - padL - padR - 2);
-  const widths = new Array(lineEntries.length);
-  for (let i = 0; i < lineEntries.length; i++) {
-    widths[i] = lineEntries[i].isBlank ? 0 : lineEntries[i].textSpan.getBoundingClientRect().width;
+
+  const canReuse = qvLineRenderState.mode === "lines" && qvLineRenderState.field === sourceEl.id;
+  const layoutChanged = !canReuse || qvLineRenderState.innerW !== innerW || qvLineRenderState.basePx !== basePx || qvLineRenderState.rowPx !== rowPx;
+
+  content.classList.add("qv-line-mode");
+  content.style.fontSize = basePx + "px";
+  content.style.lineHeight = String(lineHeightRatio);
+
+  let items;
+  let activeIdx = canReuse ? qvLineRenderState.activeIdx : -1;
+  if (!canReuse) {
+    content.textContent = "";
+    items = [];
+  } else {
+    items = qvLineRenderState.items;
   }
 
-  // Single batched WRITE pass applying word-spacing / gentle font-size fit
-  for (let i = 0; i < lineEntries.length; i++) {
-    const entry = lineEntries[i];
-    if (entry.isBlank || widths[i] <= 0) continue;
-    const fit = computeLineFit(widths[i], innerW, entry.spaceCount, entry.isWrapped, basePx);
-    if (fit.wordSpacing) entry.rowEl.style.wordSpacing = fit.wordSpacing;
-    if (fit.fontSize) entry.rowEl.style.fontSize = fit.fontSize;
-    if (fit.allowWrap) {
-      entry.rowEl.classList.add("qv-line-wrap");
-      entry.rowEl.style.lineHeight = String(lineHeightRatio);
+  const mappedLines = buildMappedQuickViewLines(sourceEl.value, outputVal, srcVLines, srcIsLegacy);
+  const newCount = srcVLines.length;
+  const oldCount = items.length;
+  const dirtyEntries = [];
+  let appendFrag = null;
+
+  for (let i = 0; i < newCount; i++) {
+    const vl = srcVLines[i];
+    const fmt = formatQuickViewLineDisplay(mappedLines[i] || "");
+    let item = items[i];
+    let isNew = false;
+
+    if (!item) {
+      const rowEl = document.createElement("span");
+      rowEl.className = canReuse ? "qv-line qv-line-enter" : "qv-line";
+      rowEl.style.minHeight = rowPx + "px";
+      rowEl.style.lineHeight = rowPx + "px";
+
+      const textSpan = document.createElement("span");
+      textSpan.className = "qv-line-text";
+      textSpan.textContent = fmt.display;
+      rowEl.appendChild(textSpan);
+
+      if (!appendFrag) appendFrag = document.createDocumentFragment();
+      appendFrag.appendChild(rowEl);
+
+      item = {
+        rowEl,
+        textSpan,
+        display: fmt.display,
+        spaceCount: fmt.spaceCount,
+        isBlank: fmt.isBlank,
+        isWrapped: vl.isWrapped
+      };
+      items[i] = item;
+      isNew = true;
+    }
+
+    const contentChanged = isNew || item.display !== fmt.display || item.isWrapped !== vl.isWrapped || item.isBlank !== fmt.isBlank;
+    if (contentChanged || layoutChanged) {
+      if (!isNew) {
+        if (item.display !== fmt.display) {
+          item.textSpan.textContent = fmt.display;
+          item.display = fmt.display;
+        }
+        item.spaceCount = fmt.spaceCount;
+        item.isBlank = fmt.isBlank;
+        item.isWrapped = vl.isWrapped;
+        // Reset inline fit styles before measuring natural width
+        item.rowEl.style.wordSpacing = "";
+        item.rowEl.style.fontSize = "";
+        item.rowEl.classList.remove("qv-line-wrap");
+        item.rowEl.style.minHeight = rowPx + "px";
+        item.rowEl.style.lineHeight = rowPx + "px";
+      }
+      if (!item.isBlank) {
+        dirtyEntries.push(item);
+      }
+    }
+  }
+
+  if (appendFrag) {
+    content.appendChild(appendFrag);
+  }
+
+  // Remove extra trailing rows if text became shorter
+  if (oldCount > newCount) {
+    for (let i = oldCount - 1; i >= newCount; i--) {
+      if (items[i] && items[i].rowEl && items[i].rowEl.parentNode === content) {
+        content.removeChild(items[i].rowEl);
+      }
+    }
+    items.length = newCount;
+    if (activeIdx >= newCount) {
+      activeIdx = -1;
+    }
+  }
+
+  // Single batched READ pass for dirty rows only (zero layout thrashing)
+  if (dirtyEntries.length > 0) {
+    const widths = new Array(dirtyEntries.length);
+    for (let i = 0; i < dirtyEntries.length; i++) {
+      widths[i] = dirtyEntries[i].textSpan.getBoundingClientRect().width;
+    }
+    // Single batched WRITE pass for dirty rows only
+    for (let i = 0; i < dirtyEntries.length; i++) {
+      const entry = dirtyEntries[i];
+      if (widths[i] <= 0) continue;
+      const fit = computeLineFit(widths[i], innerW, entry.spaceCount, entry.isWrapped, basePx);
+      if (fit.wordSpacing) entry.rowEl.style.wordSpacing = fit.wordSpacing;
+      if (fit.fontSize) entry.rowEl.style.fontSize = fit.fontSize;
+      if (fit.allowWrap) {
+        entry.rowEl.classList.add("qv-line-wrap");
+        entry.rowEl.style.lineHeight = String(lineHeightRatio);
+      }
     }
   }
 
   qvLineRenderState = {
     key: renderKey,
     mode: "lines",
+    field: sourceEl.id,
+    innerW,
+    basePx,
+    rowPx,
     vlines: srcVLines,
-    activeIdx: -1,
-    basePx
+    items,
+    activeIdx
   };
   return true;
 }
@@ -834,37 +1052,40 @@ function findVisualLineForCaret(vlines, caret, totalLen) {
   return vlines.length - 1;
 }
 
-function findVisualLineAtScrollY(sourceEl, vlines, targetY) {
-  if (!vlines.length) return 0;
+// Continuous fractional visual-line lookup for silky pixel-by-pixel scroll sync (no staircase stepping)
+function findFractionalVisualLineAtScrollY(sourceEl, vlines, targetY) {
+  const n = vlines.length;
+  if (n <= 1) return { idxA: 0, idxB: 0, t: 0 };
+
   const mirror = ensureQuickViewMirror(sourceEl);
   const mirrorH = mirror.scrollHeight;
   const sourceH = sourceEl.scrollHeight;
   const scaledY = (sourceH > 0 && mirrorH > 0) ? (targetY * (mirrorH / sourceH)) : targetY;
 
+  if (scaledY <= vlines[0].midY) return { idxA: 0, idxB: 0, t: 0 };
+  if (scaledY >= vlines[n - 1].midY) return { idxA: n - 1, idxB: n - 1, t: 0 };
+
   let lo = 0;
-  let hi = vlines.length - 1;
-  let bestIdx = 0;
-  let bestDist = Infinity;
+  let hi = n - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    const dist = Math.abs(vlines[mid].midY - scaledY);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestIdx = mid;
-    }
-    if (vlines[mid].midY < scaledY) {
+    if (vlines[mid].midY <= scaledY) {
       lo = mid + 1;
     } else {
       hi = mid - 1;
     }
   }
-  return bestIdx;
+  const idxA = Math.max(0, Math.min(n - 2, hi));
+  const idxB = idxA + 1;
+  const span = vlines[idxB].midY - vlines[idxA].midY;
+  const t = span > 0.5 ? Math.max(0, Math.min(1, (scaledY - vlines[idxA].midY) / span)) : 0;
+  return { idxA, idxB, t };
 }
 
-function scrollQuickViewToLineIndex(content, vIdx, viewportAnchorRatio) {
+function scrollQuickViewToLineIndex(content, vIdx, viewportAnchorRatio, animOptions) {
   const maxScroll = content.scrollHeight - content.clientHeight;
   if (maxScroll <= 0) {
-    content.scrollTop = 0;
+    animateQuickViewScroll(content, 0, { instant: true });
     return;
   }
   const lineEl = content.children[vIdx];
@@ -872,7 +1093,23 @@ function scrollQuickViewToLineIndex(content, vIdx, viewportAnchorRatio) {
   const targetTop = Math.round(
     lineEl.offsetTop - viewportAnchorRatio * Math.max(0, content.clientHeight - lineEl.offsetHeight)
   );
-  content.scrollTop = Math.max(0, Math.min(maxScroll, targetTop));
+  animateQuickViewScroll(content, targetTop, animOptions);
+}
+
+function scrollQuickViewToFractionalLine(content, fracPos, viewportAnchorRatio) {
+  const maxScroll = content.scrollHeight - content.clientHeight;
+  if (maxScroll <= 0) {
+    animateQuickViewScroll(content, 0, { instant: true });
+    return;
+  }
+  const elA = content.children[fracPos.idxA];
+  const elB = content.children[fracPos.idxB] || elA;
+  if (!elA) return;
+
+  const interpTop = elA.offsetTop + fracPos.t * (elB.offsetTop - elA.offsetTop);
+  const interpH = elA.offsetHeight + fracPos.t * (elB.offsetHeight - elA.offsetHeight);
+  const targetTop = interpTop - viewportAnchorRatio * Math.max(0, content.clientHeight - interpH);
+  animateQuickViewScroll(content, targetTop, { follow: true });
 }
 
 // Fallback scroll sync for very large documents (> QV_MAX_VLINE_WORDS words)
@@ -1021,20 +1258,20 @@ function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
   return { kind: "range", start: base + targetWord.start, end: base + targetWord.end, lineDelta: 0, preferEnd };
 }
 
-function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, viewportAnchorRatio) {
+function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, viewportAnchorRatio, animOptions) {
   const maxScroll = content.scrollHeight - content.clientHeight;
   if (maxScroll <= 0) {
-    content.scrollTop = 0;
+    animateQuickViewScroll(content, 0, { instant: true });
     return;
   }
 
   const anchor = mapSourceCharToOutputAnchor(sourceEl.value, outputVal, sourceChar);
   if (anchor.kind === "top") {
-    content.scrollTop = 0;
+    animateQuickViewScroll(content, 0, animOptions);
     return;
   }
   if (anchor.kind === "bottom") {
-    content.scrollTop = maxScroll;
+    animateQuickViewScroll(content, maxScroll, animOptions);
     return;
   }
   if (anchor.kind === "range" && content.firstChild) {
@@ -1047,7 +1284,7 @@ function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, v
       const wordHeight = rect.height || linePx;
       const desiredOffset = viewportAnchorRatio * Math.max(0, content.clientHeight - wordHeight);
       const targetScroll = Math.round(wordTopInContent - desiredOffset);
-      content.scrollTop = Math.max(0, Math.min(maxScroll, targetScroll));
+      animateQuickViewScroll(content, targetScroll, animOptions);
       return;
     }
   }
@@ -1055,10 +1292,10 @@ function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, v
   const fallbackRatio = anchor.kind === "ratio"
     ? anchor.ratio
     : (sourceEl.value.length > 0 ? Math.min(1, Math.max(0, sourceChar / sourceEl.value.length)) : 0);
-  content.scrollTop = Math.max(0, Math.min(maxScroll, Math.round(fallbackRatio * maxScroll)));
+  animateQuickViewScroll(content, Math.round(fallbackRatio * maxScroll), animOptions);
 }
 
-function syncQuickViewScroll(mode = "caret") {
+function syncQuickViewScroll(mode = "caret", instant = false) {
   const content = $("quickViewContent");
   if (!content || !quickViewOpen || !activeMobileField) return;
   const sourceEl = $(activeMobileField);
@@ -1067,33 +1304,34 @@ function syncQuickViewScroll(mode = "caret") {
   const showingUnicode = activeMobileField === "legacy_text";
   const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
   if (!outputVal) {
-    content.scrollTop = 0;
+    animateQuickViewScroll(content, 0, { instant: true });
     return;
   }
 
   const maxScroll = content.scrollHeight - content.clientHeight;
+  const caretAnim = instant ? { instant: true } : { follow: false };
 
-  // Fast, exact 1:1 visual-line sync when in line mode
+  // Exact 1:1 visual-line sync when in line mode
   if (qvLineRenderState.mode === "lines" && qvLineRenderState.vlines.length > 0) {
     const vlines = qvLineRenderState.vlines;
     if (mode === "scroll") {
       if (maxScroll <= 0) {
-        content.scrollTop = 0;
+        animateQuickViewScroll(content, 0, { instant: true });
         return;
       }
       const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
       if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
-        content.scrollTop = 0;
+        animateQuickViewScroll(content, 0, { follow: true });
         return;
       }
       if (sourceEl.scrollTop >= sourceMax - 1) {
-        content.scrollTop = maxScroll;
+        animateQuickViewScroll(content, maxScroll, { follow: true });
         return;
       }
       const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
       const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
-      const vIdx = findVisualLineAtScrollY(sourceEl, vlines, sampleY);
-      scrollQuickViewToLineIndex(content, vIdx, scrollFraction);
+      const fracPos = findFractionalVisualLineAtScrollY(sourceEl, vlines, sampleY);
+      scrollQuickViewToFractionalLine(content, fracPos, scrollFraction);
       return;
     }
 
@@ -1104,42 +1342,42 @@ function syncQuickViewScroll(mode = "caret") {
     setQuickViewActiveLine(content, vIdx);
 
     if (maxScroll <= 0) {
-      content.scrollTop = 0;
+      animateQuickViewScroll(content, 0, { instant: true });
       return;
     }
     if (vIdx <= 0) {
-      content.scrollTop = 0;
+      animateQuickViewScroll(content, 0, caretAnim);
     } else if (vIdx >= vlines.length - 1 || !sourceEl.value.slice(caret).trim()) {
-      content.scrollTop = maxScroll;
+      animateQuickViewScroll(content, maxScroll, caretAnim);
     } else {
-      scrollQuickViewToLineIndex(content, vIdx, 0.5);
+      scrollQuickViewToLineIndex(content, vIdx, 0.5, caretAnim);
     }
     return;
   }
 
   // Large-document fallback (> QV_MAX_VLINE_WORDS words)
   if (maxScroll <= 0) {
-    content.scrollTop = 0;
+    animateQuickViewScroll(content, 0, { instant: true });
     return;
   }
 
   if (mode === "scroll") {
     const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
     if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
-      content.scrollTop = 0;
+      animateQuickViewScroll(content, 0, { follow: true });
       return;
     }
     if (sourceEl.scrollTop >= sourceMax - 1) {
-      content.scrollTop = maxScroll;
+      animateQuickViewScroll(content, maxScroll, { follow: true });
       return;
     }
     const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
     const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
     const sourceChar = findSourceCharAtScrollY(sourceEl, sampleY);
     if (sourceChar !== null) {
-      scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, scrollFraction);
+      scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, scrollFraction, { follow: true });
     } else {
-      content.scrollTop = Math.round(scrollFraction * maxScroll);
+      animateQuickViewScroll(content, Math.round(scrollFraction * maxScroll), { follow: true });
     }
     return;
   }
@@ -1147,30 +1385,34 @@ function syncQuickViewScroll(mode = "caret") {
   const start = sourceEl.selectionStart ?? sourceEl.value.length;
   const caret = sourceEl.selectionEnd ?? sourceEl.value.length;
   lastSyncedCaret = { field: activeMobileField, start, end: caret };
-  scrollQuickViewToSourceChar(sourceEl, content, outputVal, caret, 0.5);
+  scrollQuickViewToSourceChar(sourceEl, content, outputVal, caret, 0.5, caretAnim);
 }
 
-function scheduleQuickViewScroll(mode = "caret") {
+function scheduleQuickViewScroll(mode = "caret", instant = false) {
   if (!quickViewOpen || !activeMobileField) return;
   const recentManualScroll = (Date.now() - lastManualScrollTs) < 1200;
   if (mode === "scroll" && quickViewPendingMode === "caret" && !recentManualScroll) return;
   quickViewPendingMode = mode;
+  quickViewPendingInstant = Boolean(instant || (quickViewPendingInstant && mode === "caret"));
 
-  syncQuickViewScroll(mode);
   if (typeof requestAnimationFrame === "function") {
     if (quickViewScrollRaf !== null) cancelAnimationFrame(quickViewScrollRaf);
     quickViewScrollRaf = requestAnimationFrame(() => {
       const runMode = quickViewPendingMode || mode;
+      const runInstant = quickViewPendingInstant;
       quickViewScrollRaf = null;
       quickViewPendingMode = null;
-      syncQuickViewScroll(runMode);
+      quickViewPendingInstant = false;
+      syncQuickViewScroll(runMode, runInstant);
     });
   } else {
     quickViewPendingMode = null;
+    quickViewPendingInstant = false;
+    syncQuickViewScroll(mode, instant);
   }
 }
 
-function updateQuickView(shouldSyncScroll = true) {
+function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
   const drawer = $("quickViewDrawer");
   const content = $("quickViewContent");
   if (!drawer || !content || !quickViewOpen || !activeMobileField) return;
@@ -1197,7 +1439,17 @@ function updateQuickView(shouldSyncScroll = true) {
       if (qvLineRenderState.mode !== "plain" || content.textContent !== outputVal) {
         content.textContent = outputVal;
       }
-      qvLineRenderState = { key: "", mode: "plain", vlines: [], activeIdx: -1, basePx };
+      qvLineRenderState = {
+        key: "",
+        mode: "plain",
+        field: sourceEl.id,
+        innerW: 0,
+        basePx,
+        rowPx: Math.round(basePx * (showingUnicode ? 1.5 : 1.45)),
+        vlines: [],
+        items: [],
+        activeIdx: -1
+      };
     }
   } else {
     content.classList.remove("qv-line-mode", "legacy-font");
@@ -1211,22 +1463,35 @@ function updateQuickView(shouldSyncScroll = true) {
     if (qvLineRenderState.mode !== "empty" || content.textContent !== emptyMsg) {
       content.textContent = emptyMsg;
     }
-    qvLineRenderState = { key: "", mode: "empty", vlines: [], activeIdx: -1, basePx: 18 };
+    qvLineRenderState = {
+      key: "",
+      mode: "empty",
+      field: sourceEl.id,
+      innerW: 0,
+      basePx: 18,
+      rowPx: 27,
+      vlines: [],
+      items: [],
+      activeIdx: -1
+    };
   }
 
   if (shouldSyncScroll) {
-    scheduleQuickViewScroll("caret");
+    scheduleQuickViewScroll("caret", instantScroll);
   }
 }
 
 function setQuickViewOpen(open) {
-  quickViewOpen = Boolean(open && activeMobileField);
+  const nextOpen = Boolean(open && activeMobileField);
+  const wasOpen = quickViewOpen;
+  quickViewOpen = nextOpen;
   if (!quickViewOpen) {
     if (quickViewScrollRaf !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(quickViewScrollRaf);
       quickViewScrollRaf = null;
     }
     quickViewPendingMode = null;
+    quickViewPendingInstant = false;
     lastSyncedCaret = { field: null, start: -1, end: -1 };
     clearQuickViewMirror();
   }
@@ -1238,7 +1503,8 @@ function setQuickViewOpen(open) {
     btn.setAttribute("aria-pressed", String(isActive));
   });
   if (quickViewOpen) {
-    updateQuickView(true);
+    flushAutoConvert();
+    updateQuickView(true, !wasOpen);
   }
 }
 
@@ -1311,7 +1577,7 @@ function setAppHeight() {
     document.documentElement.style.setProperty("--app-height", `${vh}px`);
     document.documentElement.style.setProperty("--qv-height", `${qvHeight}px`);
     if (quickViewOpen && activeMobileField) {
-      updateQuickView(true);
+      updateQuickView(true, true);
     }
   }
   if (window.scrollY !== 0) window.scrollTo(0, 0);
@@ -1462,7 +1728,7 @@ function commitEditorSnapshot() {
 
 function applyMainSnapshot(snap, message) {
   if (!snap) return;
-  clearTimeout(autoConvertTimer);
+  cancelPendingConversions();
   isProgrammaticEdit = true;
   try {
     $("legacy_text").value = snap.legacy;
@@ -1591,41 +1857,69 @@ function applyAutoConvert(enabled, save = true) {
   }
 }
 
+function runAutoConvertNow(sourceId) {
+  if (!sourceId || !autoConvertEnabled || isAutoConverting) return;
+  clearTimeout(autoConvertTimer);
+  autoConvertTimer = null;
+  autoConvertFirstPendingTs = 0;
+  autoConvertPendingSource = null;
+  setQuickViewPending(false);
+  isAutoConverting = true;
+  try {
+    if (sourceId === "legacy_text") {
+      convert_to_unicode();
+    } else {
+      Convert_to_Kritidev_010();
+    }
+    updateCount({ syncQuickView: true });
+    saveDraft();
+    if (!mainHistory.pending) {
+      mainHistory.replaceCurrent(captureMainState(sourceId));
+    }
+  } finally {
+    isAutoConverting = false;
+  }
+}
+
+function cancelPendingConversions() {
+  clearTimeout(autoConvertTimer);
+  autoConvertTimer = null;
+  autoConvertFirstPendingTs = 0;
+  autoConvertPendingSource = null;
+  clearTimeout(qvPauseTimer);
+  qvPauseTimer = null;
+  setQuickViewPending(false);
+}
+
+function flushAutoConvert() {
+  if (autoConvertTimer && autoConvertPendingSource) {
+    runAutoConvertNow(autoConvertPendingSource);
+  }
+}
+
 function scheduleAutoConvert(sourceId, immediate = false) {
   if (!autoConvertEnabled || isAutoConverting) return;
   clearTimeout(autoConvertTimer);
-  const run = () => {
-    autoConvertFirstPendingTs = 0;
-    isAutoConverting = true;
-    try {
-      if (sourceId === "legacy_text") {
-        convert_to_unicode();
-      } else {
-        Convert_to_Kritidev_010();
-      }
-      updateCount();
-      saveDraft();
-      if (!mainHistory.pending) {
-        mainHistory.replaceCurrent(captureMainState(sourceId));
-      }
-    } finally {
-      isAutoConverting = false;
-    }
-  };
+  autoConvertTimer = null;
   if (immediate) {
-    run();
+    runAutoConvertNow(sourceId);
+    return;
+  }
+  autoConvertPendingSource = sourceId;
+  // Pure pause-based debounce when QuickView is open so preview stays calm while actively typing
+  if (quickViewOpen) {
+    setQuickViewPending(true);
+    autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId), QUICKVIEW_PAUSE_MS);
     return;
   }
   const now = Date.now();
   if (!autoConvertFirstPendingTs) {
     autoConvertFirstPendingTs = now;
   }
-  const delay = quickViewOpen ? 90 : 180;
-  const maxWait = quickViewOpen ? 140 : 400;
-  if ((now - autoConvertFirstPendingTs) >= maxWait) {
-    run();
+  if ((now - autoConvertFirstPendingTs) >= 400) {
+    runAutoConvertNow(sourceId);
   } else {
-    autoConvertTimer = setTimeout(run, delay);
+    autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId), 180);
   }
 }
 
@@ -1760,6 +2054,7 @@ function renderRecentList() {
     btn.appendChild(preview);
     btn.appendChild(meta);
     btn.addEventListener("click", () => {
+      cancelPendingConversions();
       mainHistory.flush(() => captureMainState());
       isProgrammaticEdit = true;
       try {
@@ -1810,6 +2105,7 @@ function closeRecentModal(restoreFocus = true) {
 
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves)
 function openEditor(id) {
+  flushAutoConvert();
   lastFocusedBeforeEditor = document.activeElement;
   mainHistory.flush(() => captureMainState());
   const initialValue = $(id).value;
@@ -1868,9 +2164,10 @@ function saveAndCloseEditor() {
       $(activeField).value = nextValue;
       if (autoConvertEnabled) {
         scheduleAutoConvert(activeField, true);
+      } else {
+        updateCount();
+        saveDraft();
       }
-      updateCount();
-      saveDraft();
     } finally {
       isProgrammaticEdit = false;
     }
@@ -2018,12 +2315,11 @@ async function pasteIntoTextarea(textarea) {
       textarea.setRangeText(text, start, end, "end");
       if (textarea.id === "fullEditor") {
         editorCount();
+      } else if (autoConvertEnabled) {
+        scheduleAutoConvert(textarea.id, true);
       } else {
         updateCount();
         saveDraft();
-        if (autoConvertEnabled) {
-          scheduleAutoConvert(textarea.id, true);
-        }
       }
     } finally {
       isProgrammaticEdit = false;
@@ -2042,6 +2338,7 @@ async function pasteIntoTextarea(textarea) {
 }
 
 function clearAllTextareas() {
+  cancelPendingConversions();
   if (!$("legacy_text").value && !$("unicode_text").value) return;
   saveRecentDraft();
   mainHistory.flush(() => captureMainState());
@@ -2108,9 +2405,15 @@ function enableTabAsSpaces(textarea) {
       if (this.id === "fullEditor") {
         editorCount();
       } else {
-        updateCount();
+        lastQuickViewInputTs = Date.now();
+        lastManualScrollTs = 0;
+        updateCount({ syncQuickView: false });
         scheduleSaveDraft();
-        scheduleAutoConvert(this.id);
+        if (autoConvertEnabled) {
+          scheduleAutoConvert(this.id);
+        } else if (quickViewOpen) {
+          scheduleQuickViewPauseSync();
+        }
       }
     } finally {
       isProgrammaticEdit = false;
@@ -2193,10 +2496,14 @@ document.addEventListener("DOMContentLoaded", () => {
   $("legacy_text").addEventListener("input", e => {
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
-    updateCount();
+    updateCount({ syncQuickView: false });
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
-      scheduleAutoConvert("legacy_text");
+      if (autoConvertEnabled) {
+        scheduleAutoConvert("legacy_text");
+      } else if (quickViewOpen) {
+        scheduleQuickViewPauseSync();
+      }
       mainHistory.recordTyping(() => captureMainState("legacy_text"), e, "legacy_text", updateUndoButtons);
       updateUndoButtons();
     }
@@ -2204,10 +2511,14 @@ document.addEventListener("DOMContentLoaded", () => {
   $("unicode_text").addEventListener("input", e => {
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
-    updateCount();
+    updateCount({ syncQuickView: false });
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
-      scheduleAutoConvert("unicode_text");
+      if (autoConvertEnabled) {
+        scheduleAutoConvert("unicode_text");
+      } else if (quickViewOpen) {
+        scheduleQuickViewPauseSync();
+      }
       mainHistory.recordTyping(() => captureMainState("unicode_text"), e, "unicode_text", updateUndoButtons);
       updateUndoButtons();
     }
@@ -2221,6 +2532,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("toUnicode").addEventListener("click", () => {
+    cancelPendingConversions();
     mainHistory.flush(() => captureMainState("legacy_text"));
     convert_to_unicode();
     updateCount();
@@ -2230,6 +2542,7 @@ document.addEventListener("DOMContentLoaded", () => {
     flash("Converted to Unicode");
   });
   $("toLegacy").addEventListener("click", () => {
+    cancelPendingConversions();
     mainHistory.flush(() => captureMainState("unicode_text"));
     Convert_to_Kritidev_010();
     updateCount();
@@ -2260,7 +2573,10 @@ document.addEventListener("DOMContentLoaded", () => {
     b.addEventListener("click", () => pasteIntoTextarea($(b.dataset.paste)))
   );
   document.querySelectorAll("[data-copy]").forEach(b =>
-    b.addEventListener("click", () => copyValue($(b.dataset.copy).value, b))
+    b.addEventListener("click", () => {
+      if (b.dataset.copy !== "fullEditor") flushAutoConvert();
+      copyValue($(b.dataset.copy).value, b);
+    })
   );
   document.querySelectorAll("[data-expand]").forEach(b =>
     b.addEventListener("click", () => openEditor(b.dataset.expand))
@@ -2275,9 +2591,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("quickViewClose").addEventListener("click", () => setQuickViewOpen(false));
   $("quickViewCopy").addEventListener("mousedown", e => e.preventDefault());
   $("quickViewCopy").addEventListener("click", () => {
+    flushAutoConvert();
     const val = activeMobileField === "legacy_text" ? $("unicode_text").value : $("legacy_text").value;
     copyValue(val, $("quickViewCopy"));
   });
+  // Cancel any in-flight scroll glide if user manually touches/scrolls inside QuickView
+  $("quickViewContent").addEventListener("touchstart", cancelQuickViewScrollAnim, { passive: true });
+  $("quickViewContent").addEventListener("wheel", cancelQuickViewScrollAnim, { passive: true });
 
   $("editorBack").addEventListener("click", discardAndCloseEditor);
   $("editorDone").addEventListener("click", saveAndCloseEditor);
@@ -2358,7 +2678,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!quickViewOpen || activeMobileField !== id) return;
       const now = Date.now();
       const manualScroll = (now - lastManualScrollTs) < 1500;
-      if (manualScroll || (now - lastQuickViewInputTs) > 150) {
+      const waitingOnTypingPause = Boolean(autoConvertTimer || qvPauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60));
+      if (manualScroll || !waitingOnTypingPause) {
         scheduleQuickViewScroll("scroll");
       }
     }, { passive: true });
@@ -2368,8 +2689,8 @@ document.addEventListener("DOMContentLoaded", () => {
         scheduleQuickViewScroll("caret");
       }
     });
-    el.addEventListener("keyup", () => {
-      if (quickViewOpen && activeMobileField === id) {
+    el.addEventListener("keyup", e => {
+      if (quickViewOpen && activeMobileField === id && NAV_KEYS.has(e.key)) {
         lastManualScrollTs = 0;
         scheduleQuickViewScroll("caret");
       }
@@ -2380,6 +2701,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!quickViewOpen || !activeMobileField) return;
     const active = document.activeElement;
     if (!active || active.id !== activeMobileField) return;
+    // Stay calm while waiting for a typing pause to finish
+    if (autoConvertTimer || qvPauseTimer || (Date.now() - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)) {
+      return;
+    }
     const start = active.selectionStart ?? -1;
     const end = active.selectionEnd ?? -1;
     if (
@@ -2411,6 +2736,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("pagehide", () => {
     if (isUnlocked()) {
+      flushAutoConvert();
       saveDraft();
       saveRecentDraft();
     }
