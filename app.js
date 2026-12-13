@@ -51,22 +51,28 @@ const paneMirrors = { legacy_text: null, unicode_text: null };
 let lastAppliedVh = 0;
 let lastAppliedVw = 0;
 let lastCalibratedPaneKey = "";
+let lastMasterPane = "legacy_text";
 let qvMeasureSpan = null;
 let qvFontCalibrationCache = {};
-let qvLineRenderState = {
-  key: "",
-  mode: "plain",
-  field: null,
-  innerW: 0,
-  basePx: 18,
-  rowPx: 27,
-  vlines: [],
-  items: [],
-  activeIdx: -1
-};
+function createLineRenderState() {
+  return {
+    key: "",
+    mode: "plain",
+    field: null,
+    targetId: null,
+    innerW: 0,
+    basePx: 18,
+    rowPx: 27,
+    vlines: [],
+    items: [],
+    activeIdx: -1
+  };
+}
+let qvLineRenderState = createLineRenderState();
+let paneLineMirrorState = createLineRenderState();
 const QUICKVIEW_PAUSE_MS = 380;
 const QV_SCROLL_DEADZONE_PX = 4;
-const QV_MAX_VLINE_WORDS = 450;
+const QV_MAX_VLINE_WORDS = 1200;
 const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 const QV_CAL_UNICODE = "कार्यालय आदेश दिनांक उपर्युक्त विषयान्तर्गत संबंधित अधिकारियों को सूचित किया जाता है";
 const QV_CAL_LEGACY = "dk;kZy; vkns'k fnukad mi;qZä fo\"k;kUrxZr lacaf/kr vf/kdkfj;ksa dks lwfpr fd;k tkrk gS";
@@ -210,6 +216,7 @@ function unlockAndResume(showToastMsg) {
   updateCount();
   updateUndoButtons();
   updateQuickView();
+  refreshMainPaneMirror(lastMasterPane, true);
   if (showToastMsg) {
     flash(showToastMsg);
   } else if (restored) {
@@ -350,13 +357,21 @@ function editorCount() {
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
 }
 
-// Unified smooth scroll, font calibration, QuickView & dual-pane mirror sync engine
+// Unified smooth scroll, font calibration, QuickView & 1:1 line-mirrored dual-pane sync engine
 function prefersReducedMotion() {
   return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
 function otherPaneId(id) {
   return id === "legacy_text" ? "unicode_text" : "legacy_text";
+}
+
+function mirrorIdForPane(paneId) {
+  return paneId === "legacy_text" ? "legacy_mirror" : "unicode_mirror";
+}
+
+function cardForPane(paneId) {
+  return document.querySelector(paneId === "legacy_text" ? ".card-legacy" : ".card-unicode");
 }
 
 function isOppositePaneVisible(sourceId) {
@@ -525,6 +540,7 @@ function tokenizeWords(text) {
   return words;
 }
 
+// Keep colon pairs 1:1 across DevLys ('fo"k; %') and Unicode ('विषय:' / 'विषय :')
 function tokenizeLineForAlignment(line, isLegacy) {
   const raw = [];
   const re = /\S+/g;
@@ -532,11 +548,12 @@ function tokenizeLineForAlignment(line, isLegacy) {
   while ((match = re.exec(line)) !== null) {
     raw.push({ start: match.index, end: match.index + match[0].length, text: match[0] });
   }
-  if (!isLegacy || raw.length <= 1) return raw;
+  if (raw.length <= 1) return raw;
+  const attachTok = isLegacy ? "%" : ":";
   const merged = [];
   for (let i = 0; i < raw.length; i++) {
     const tok = raw[i];
-    if (tok.text === "%" && merged.length > 0) {
+    if (tok.text === attachTok && merged.length > 0) {
       const prev = merged[merged.length - 1];
       merged[merged.length - 1] = {
         start: prev.start,
@@ -555,17 +572,25 @@ function clearQuickViewMirror() {
   clearTimeout(qvPauseTimer);
   qvPauseTimer = null;
   setQuickViewPending(false);
-  qvLineRenderState = {
-    key: "",
-    mode: "plain",
-    field: null,
-    innerW: 0,
-    basePx: 18,
-    rowPx: 27,
-    vlines: [],
-    items: [],
-    activeIdx: -1
-  };
+  qvLineRenderState = createLineRenderState();
+}
+
+function clearPaneLineMirror(paneId, wipeDom = false) {
+  const card = cardForPane(paneId);
+  const mirrorEl = $(mirrorIdForPane(paneId));
+  if (card) card.classList.remove("pane-synced");
+  if (mirrorEl) {
+    cancelElementScrollAnim(mirrorEl);
+    if (wipeDom) mirrorEl.textContent = "";
+  }
+  if (paneLineMirrorState.targetId === paneId) {
+    paneLineMirrorState = createLineRenderState();
+  }
+}
+
+function clearAllPaneLineMirrors(wipeDom = false) {
+  clearPaneLineMirror("legacy_text", wipeDom);
+  clearPaneLineMirror("unicode_text", wipeDom);
 }
 
 function invalidatePaneMirrors() {
@@ -577,10 +602,12 @@ function invalidatePaneMirrors() {
       entry.vlines = null;
     }
   });
+  paneLineMirrorState.key = "";
 }
 
 function clearAllMirrors() {
   clearQuickViewMirror();
+  clearAllPaneLineMirrors(true);
   clearTimeout(panePauseTimer);
   panePauseTimer = null;
   if (paneSyncRaf !== null && typeof cancelAnimationFrame === "function") {
@@ -693,7 +720,7 @@ function measureUnicodeToLegacyWidthRatio(refPx, fontWeight) {
   return ratio;
 }
 
-// Calibrate #legacy_text font-size & shared pixel line-height so DevLys and Unicode wrap & align row-for-row
+// Calibrate #legacy_text font-size & shared pixel line-height so DevLys and Unicode share exact row pitch
 function calibrateMainPanesTypography(force = false) {
   const unicodeEl = $("unicode_text");
   if (!unicodeEl) return;
@@ -873,11 +900,18 @@ function formatQuickViewLineDisplay(seg) {
   return { display: lead + normalized, spaceCount, isBlank: false };
 }
 
-// Map source visual lines 1:1 onto output paragraph tokens
-function buildMappedQuickViewLines(sourceVal, outputVal, srcVLines, srcIsLegacy) {
+// Map source visual lines 1:1 onto output paragraph tokens (also returning exact character spans in outputVal)
+function buildMappedLineSegments(sourceVal, outputVal, srcVLines, srcIsLegacy) {
   const srcParas = sourceVal.split("\n");
   const outParas = outputVal.split("\n");
   const sameParaCount = srcParas.length === outParas.length;
+
+  const outStarts = new Array(outParas.length);
+  let acc = 0;
+  for (let i = 0; i < outParas.length; i++) {
+    outStarts[i] = acc;
+    acc += outParas[i].length + 1;
+  }
 
   const byPara = new Map();
   for (let i = 0; i < srcVLines.length; i++) {
@@ -902,12 +936,13 @@ function buildMappedQuickViewLines(sourceVal, outputVal, srcVLines, srcIsLegacy)
         : Math.min(outParas.length - 1, Math.round((p / (srcParas.length - 1)) * (outParas.length - 1)));
     }
     const outPara = outParas[outParaIdx] || "";
+    const outParaBase = outStarts[outParaIdx] || 0;
     const srcTokens = tokenizeLineForAlignment(srcParas[p], srcIsLegacy);
     const outTokens = tokenizeLineForAlignment(outPara, !srcIsLegacy);
 
     if (!outTokens.length) {
       for (let k = 0; k < indices.length; k++) {
-        mapped[indices[k]] = "";
+        mapped[indices[k]] = { seg: "", outStart: outParaBase, outEnd: outParaBase + outPara.length };
       }
       continue;
     }
@@ -937,13 +972,23 @@ function buildMappedQuickViewLines(sourceVal, outputVal, srcVLines, srcIsLegacy)
       prevOutEnd = owEnd;
 
       let seg = "";
+      let outStart = outParaBase;
+      let outEnd = outParaBase;
       if (owStart < owEnd) {
-        seg = outPara.slice(outTokens[owStart].start, outTokens[owEnd - 1].end);
+        const sRel = outTokens[owStart].start;
+        const eRel = outTokens[owEnd - 1].end;
+        seg = outPara.slice(sRel, eRel);
+        outStart = outParaBase + (k === 0 ? 0 : sRel);
+        outEnd = outParaBase + eRel;
+      } else {
+        const anchorRel = owStart < nOut ? outTokens[owStart].start : outPara.length;
+        outStart = outParaBase + anchorRel;
+        outEnd = outStart;
       }
       if (k === 0 && leadIndent && seg) {
         seg = leadIndent + seg;
       }
-      mapped[vIdx] = seg;
+      mapped[vIdx] = { seg, outStart, outEnd };
     }
   }
   return mapped;
@@ -994,45 +1039,44 @@ function computeLineFit(measuredW, boxW, spaceCount, isWrapped, basePx) {
   return { wordSpacing: "", fontSize: minPx.toFixed(1) + "px", allowWrap: true };
 }
 
-// In-place DOM diffing renderer for QuickView: reuses existing .qv-line nodes and styles only changed rows
-function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, basePx) {
+// Shared in-place DOM diffing 1:1 line renderer (powers BOTH QuickView and side-by-side textbox mirrors)
+function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode, basePx, rowPx, stateObj, targetId) {
   const srcIsLegacy = !showingUnicode;
   const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
-  if (!srcVLines || !srcVLines.length) return false;
+  if (!srcVLines || !srcVLines.length) return null;
 
   const lineHeightRatio = showingUnicode ? 1.5 : 1.45;
-  const rowPx = Math.round(basePx * lineHeightRatio);
   const renderKey = [
-    sourceEl.id, sourceEl.clientWidth, content.clientWidth, basePx,
+    sourceEl.id, targetId || "", sourceEl.clientWidth, containerEl.clientWidth, basePx, rowPx,
     sourceEl.value, outputVal
   ].join("\u0001");
 
-  if (qvLineRenderState.mode === "lines" && qvLineRenderState.key === renderKey) {
-    return true;
+  if (stateObj.mode === "lines" && stateObj.key === renderKey) {
+    return stateObj;
   }
 
-  const cs = window.getComputedStyle(content);
+  const cs = window.getComputedStyle(containerEl);
   const padL = parseFloat(cs.paddingLeft) || 12;
   const padR = parseFloat(cs.paddingRight) || 12;
-  const innerW = Math.max(40, content.clientWidth - padL - padR - 2);
+  const estInnerW = Math.max(40, containerEl.clientWidth - padL - padR - 2);
 
-  const canReuse = qvLineRenderState.mode === "lines" && qvLineRenderState.field === sourceEl.id;
-  const layoutChanged = !canReuse || qvLineRenderState.innerW !== innerW || qvLineRenderState.basePx !== basePx || qvLineRenderState.rowPx !== rowPx;
+  const canReuse = stateObj.mode === "lines" && stateObj.field === sourceEl.id && stateObj.targetId === (targetId || null);
+  const preLayoutChanged = !canReuse || stateObj.innerW !== estInnerW || stateObj.basePx !== basePx || stateObj.rowPx !== rowPx;
 
-  content.classList.add("qv-line-mode");
-  content.style.fontSize = basePx + "px";
-  content.style.lineHeight = String(lineHeightRatio);
+  containerEl.classList.add("qv-line-mode");
+  containerEl.style.fontSize = basePx + "px";
+  containerEl.style.lineHeight = rowPx + "px";
 
   let items;
-  let activeIdx = canReuse ? qvLineRenderState.activeIdx : -1;
+  let activeIdx = canReuse ? stateObj.activeIdx : -1;
   if (!canReuse) {
-    content.textContent = "";
+    containerEl.textContent = "";
     items = [];
   } else {
-    items = qvLineRenderState.items;
+    items = stateObj.items;
   }
 
-  const mappedLines = buildMappedQuickViewLines(sourceEl.value, outputVal, srcVLines, srcIsLegacy);
+  const mappedLines = buildMappedLineSegments(sourceEl.value, outputVal, srcVLines, srcIsLegacy);
   const newCount = srcVLines.length;
   const oldCount = items.length;
   const dirtyEntries = [];
@@ -1040,13 +1084,16 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
 
   for (let i = 0; i < newCount; i++) {
     const vl = srcVLines[i];
-    const fmt = formatQuickViewLineDisplay(mappedLines[i] || "");
+    const mapped = mappedLines[i] || { seg: "", outStart: 0, outEnd: 0 };
+    const fmt = formatQuickViewLineDisplay(mapped.seg);
     let item = items[i];
     let isNew = false;
 
     if (!item) {
       const rowEl = document.createElement("span");
       rowEl.className = canReuse ? "qv-line qv-line-enter" : "qv-line";
+      rowEl.dataset.lineIdx = String(i);
+      rowEl.style.height = rowPx + "px";
       rowEl.style.minHeight = rowPx + "px";
       rowEl.style.lineHeight = rowPx + "px";
 
@@ -1064,14 +1111,19 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
         display: fmt.display,
         spaceCount: fmt.spaceCount,
         isBlank: fmt.isBlank,
-        isWrapped: vl.isWrapped
+        isWrapped: vl.isWrapped,
+        outStart: mapped.outStart,
+        outEnd: mapped.outEnd
       };
       items[i] = item;
       isNew = true;
+    } else {
+      item.outStart = mapped.outStart;
+      item.outEnd = mapped.outEnd;
     }
 
     const contentChanged = isNew || item.display !== fmt.display || item.isWrapped !== vl.isWrapped || item.isBlank !== fmt.isBlank;
-    if (contentChanged || layoutChanged) {
+    if (contentChanged || preLayoutChanged) {
       if (!isNew) {
         if (item.display !== fmt.display) {
           item.textSpan.textContent = fmt.display;
@@ -1083,6 +1135,7 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
         item.rowEl.style.wordSpacing = "";
         item.rowEl.style.fontSize = "";
         item.rowEl.classList.remove("qv-line-wrap");
+        item.rowEl.style.height = rowPx + "px";
         item.rowEl.style.minHeight = rowPx + "px";
         item.rowEl.style.lineHeight = rowPx + "px";
       }
@@ -1093,13 +1146,13 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
   }
 
   if (appendFrag) {
-    content.appendChild(appendFrag);
+    containerEl.appendChild(appendFrag);
   }
 
   if (oldCount > newCount) {
     for (let i = oldCount - 1; i >= newCount; i--) {
-      if (items[i] && items[i].rowEl && items[i].rowEl.parentNode === content) {
-        content.removeChild(items[i].rowEl);
+      if (items[i] && items[i].rowEl && items[i].rowEl.parentNode === containerEl) {
+        containerEl.removeChild(items[i].rowEl);
       }
     }
     items.length = newCount;
@@ -1108,28 +1161,48 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
     }
   }
 
-  if (dirtyEntries.length > 0) {
-    const widths = new Array(dirtyEntries.length);
-    for (let i = 0; i < dirtyEntries.length; i++) {
-      widths[i] = dirtyEntries[i].textSpan.getBoundingClientRect().width;
+  // Measure actual innerW AFTER appending/removing rows so scrollbar width is reflected accurately
+  const innerW = Math.max(40, containerEl.clientWidth - padL - padR - 2);
+  let entriesToFit = dirtyEntries;
+  if (innerW !== estInnerW) {
+    entriesToFit = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it || it.isBlank) continue;
+      it.rowEl.style.wordSpacing = "";
+      it.rowEl.style.fontSize = "";
+      it.rowEl.classList.remove("qv-line-wrap");
+      it.rowEl.style.height = rowPx + "px";
+      it.rowEl.style.minHeight = rowPx + "px";
+      it.rowEl.style.lineHeight = rowPx + "px";
+      entriesToFit.push(it);
     }
-    for (let i = 0; i < dirtyEntries.length; i++) {
-      const entry = dirtyEntries[i];
+  }
+
+  if (entriesToFit.length > 0) {
+    const widths = new Array(entriesToFit.length);
+    for (let i = 0; i < entriesToFit.length; i++) {
+      widths[i] = entriesToFit[i].textSpan.getBoundingClientRect().width;
+    }
+    for (let i = 0; i < entriesToFit.length; i++) {
+      const entry = entriesToFit[i];
       if (widths[i] <= 0) continue;
       const fit = computeLineFit(widths[i], innerW, entry.spaceCount, entry.isWrapped, basePx);
       if (fit.wordSpacing) entry.rowEl.style.wordSpacing = fit.wordSpacing;
       if (fit.fontSize) entry.rowEl.style.fontSize = fit.fontSize;
       if (fit.allowWrap) {
         entry.rowEl.classList.add("qv-line-wrap");
+        entry.rowEl.style.height = "auto";
         entry.rowEl.style.lineHeight = String(lineHeightRatio);
       }
     }
   }
 
-  qvLineRenderState = {
+  return {
     key: renderKey,
     mode: "lines",
     field: sourceEl.id,
+    targetId: targetId || null,
     innerW,
     basePx,
     rowPx,
@@ -1137,17 +1210,16 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
     items,
     activeIdx
   };
-  return true;
 }
 
-function setQuickViewActiveLine(content, idx) {
-  if (qvLineRenderState.mode !== "lines") return;
-  if (qvLineRenderState.activeIdx === idx) return;
-  const prev = qvLineRenderState.activeIdx >= 0 ? content.children[qvLineRenderState.activeIdx] : null;
+function setSyncedActiveLine(containerEl, stateObj, idx) {
+  if (!containerEl || stateObj.mode !== "lines") return;
+  if (stateObj.activeIdx === idx) return;
+  const prev = stateObj.activeIdx >= 0 ? containerEl.children[stateObj.activeIdx] : null;
   if (prev) prev.classList.remove("qv-line-active");
-  const next = idx >= 0 ? content.children[idx] : null;
+  const next = idx >= 0 ? containerEl.children[idx] : null;
   if (next) next.classList.add("qv-line-active");
-  qvLineRenderState.activeIdx = idx;
+  stateObj.activeIdx = idx;
 }
 
 function findVisualLineForCaret(vlines, caret, totalLen) {
@@ -1165,7 +1237,7 @@ function findVisualLineForCaret(vlines, caret, totalLen) {
   return vlines.length - 1;
 }
 
-// Continuous fractional visual-line lookup for silky pixel-by-pixel scroll sync
+// Continuous fractional visual-line lookup inside a source textarea (via its justified mirror)
 function findFractionalVisualLineAtScrollY(sourceEl, vlines, targetY) {
   const n = vlines.length;
   if (n <= 1) return { idxA: 0, idxB: 0, t: 0 };
@@ -1195,37 +1267,69 @@ function findFractionalVisualLineAtScrollY(sourceEl, vlines, targetY) {
   return { idxA, idxB, t };
 }
 
-function scrollQuickViewToLineIndex(content, vIdx, viewportAnchorRatio, animOptions) {
-  const maxScroll = content.scrollHeight - content.clientHeight;
-  if (maxScroll <= 0) {
-    animateQuickViewScroll(content, 0, { instant: true });
-    return;
+// Continuous fractional visual-line lookup inside a .qv-line container (for reverse scrolling passive mirror -> source textarea)
+function findFractionalVisualLineInContainer(containerEl, sampleY) {
+  const n = containerEl.children.length;
+  if (n <= 1) return { idxA: 0, idxB: 0, t: 0 };
+
+  const midOf = i => {
+    const el = containerEl.children[i];
+    return el.offsetTop + el.offsetHeight * 0.5;
+  };
+
+  if (sampleY <= midOf(0)) return { idxA: 0, idxB: 0, t: 0 };
+  if (sampleY >= midOf(n - 1)) return { idxA: n - 1, idxB: n - 1, t: 0 };
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (midOf(mid) <= sampleY) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
-  const lineEl = content.children[vIdx];
-  if (!lineEl) return;
-  const targetTop = Math.round(
-    lineEl.offsetTop - viewportAnchorRatio * Math.max(0, content.clientHeight - lineEl.offsetHeight)
-  );
-  animateQuickViewScroll(content, targetTop, animOptions);
+  const idxA = Math.max(0, Math.min(n - 2, hi));
+  const idxB = idxA + 1;
+  const y0 = midOf(idxA);
+  const y1 = midOf(idxB);
+  const span = y1 - y0;
+  const t = span > 0.5 ? Math.max(0, Math.min(1, (sampleY - y0) / span)) : 0;
+  return { idxA, idxB, t };
 }
 
-function scrollQuickViewToFractionalLine(content, fracPos, viewportAnchorRatio) {
-  const maxScroll = content.scrollHeight - content.clientHeight;
+function scrollLineContainerToIndex(containerEl, vIdx, viewportAnchorRatio, animOptions) {
+  const maxScroll = containerEl.scrollHeight - containerEl.clientHeight;
   if (maxScroll <= 0) {
-    animateQuickViewScroll(content, 0, { instant: true });
+    animateElementScroll(containerEl, 0, { instant: true });
     return;
   }
-  const elA = content.children[fracPos.idxA];
-  const elB = content.children[fracPos.idxB] || elA;
+  const lineEl = containerEl.children[vIdx];
+  if (!lineEl) return;
+  const targetTop = Math.round(
+    lineEl.offsetTop - viewportAnchorRatio * Math.max(0, containerEl.clientHeight - lineEl.offsetHeight)
+  );
+  animateElementScroll(containerEl, targetTop, animOptions);
+}
+
+function scrollLineContainerToFractionalLine(containerEl, fracPos, viewportAnchorRatio) {
+  const maxScroll = containerEl.scrollHeight - containerEl.clientHeight;
+  if (maxScroll <= 0) {
+    animateElementScroll(containerEl, 0, { instant: true });
+    return;
+  }
+  const elA = containerEl.children[fracPos.idxA];
+  const elB = containerEl.children[fracPos.idxB] || elA;
   if (!elA) return;
 
   const interpTop = elA.offsetTop + fracPos.t * (elB.offsetTop - elA.offsetTop);
   const interpH = elA.offsetHeight + fracPos.t * (elB.offsetHeight - elA.offsetHeight);
-  const targetTop = interpTop - viewportAnchorRatio * Math.max(0, content.clientHeight - interpH);
-  animateQuickViewScroll(content, targetTop, { follow: true });
+  const targetTop = interpTop - viewportAnchorRatio * Math.max(0, containerEl.clientHeight - interpH);
+  animateElementScroll(containerEl, targetTop, { follow: true });
 }
 
-// Mirror-based word lookup & Devanagari/DevLys alignment anchor mapper (shared by both panes & QuickView)
+// Mirror-based word lookup & Devanagari/DevLys alignment anchor mapper (fallback for docs > QV_MAX_VLINE_WORDS)
 function findSourceCharAtScrollY(sourceEl, targetY) {
   const entry = ensurePaneMirror(sourceEl);
   const mirror = entry.el;
@@ -1372,7 +1476,6 @@ function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar, srcIsLega
   return { kind: "range", start: base + targetWord.start, end: base + targetWord.end, lineDelta: 0, preferEnd };
 }
 
-// Measure exact rendered Y coordinate & height of a mapped anchor inside a target <textarea>'s justified mirror
 function measureAnchorInTextareaMirror(paneEl, anchor) {
   const entry = ensurePaneMirror(paneEl);
   const mirror = entry.el;
@@ -1409,7 +1512,6 @@ function measureAnchorInTextareaMirror(paneEl, anchor) {
   return null;
 }
 
-// Determine where the user's cursor currently sits vertically inside sourceEl (0 = top, 1 = bottom)
 function getSourceCaretViewportRatio(sourceEl, caret) {
   const val = sourceEl.value;
   if (!val) return 0.5;
@@ -1420,28 +1522,249 @@ function getSourceCaretViewportRatio(sourceEl, caret) {
   const denom = Math.max(1, sourceEl.clientHeight - pos.height);
   const ratio = (pos.top - sourceEl.scrollTop) / denom;
   if (ratio >= -0.05 && ratio <= 1.05) {
-    return Math.max(0.12, Math.min(0.88, ratio));
+    return Math.max(0.08, Math.min(0.92, ratio));
   }
   return 0.5;
 }
 
-// Bidirectional mirror-based justify-aware smooth sync between #legacy_text and #unicode_text
-function syncOppositePane(sourceId, mode = "caret", instant = false) {
-  if (!isOppositePaneVisible(sourceId)) return;
-  const sourceEl = $(sourceId);
-  const targetId = otherPaneId(sourceId);
-  const targetEl = $(targetId);
-  if (!sourceEl || !targetEl) return;
+// Activate a passive 1:1 synced pane for direct editing (placing caret right where user clicked)
+function activatePaneForEditing(paneId, pointerEvent) {
+  const paneEl = $(paneId);
+  const mirrorEl = $(mirrorIdForPane(paneId));
+  if (!paneEl) return;
 
-  const sourceVal = sourceEl.value;
-  const targetVal = targetEl.value;
-  const targetMax = targetEl.scrollHeight - targetEl.clientHeight;
-  if (!targetVal || targetMax <= 0) {
-    animateElementScroll(targetEl, 0, { instant: true });
+  const savedScrollTop = mirrorEl ? mirrorEl.scrollTop : paneEl.scrollTop;
+  let targetCaret = paneEl.value.length;
+
+  if (pointerEvent && mirrorEl && paneLineMirrorState.mode === "lines" && paneLineMirrorState.targetId === paneId) {
+    const lineEl = pointerEvent.target && pointerEvent.target.closest ? pointerEvent.target.closest(".qv-line") : null;
+    if (lineEl && lineEl.dataset.lineIdx !== undefined) {
+      const idx = Number(lineEl.dataset.lineIdx);
+      const item = paneLineMirrorState.items[idx];
+      if (item) {
+        const textSpan = item.textSpan;
+        const spanRect = textSpan ? textSpan.getBoundingClientRect() : lineEl.getBoundingClientRect();
+        const spanW = Math.max(1, spanRect.width);
+        const clickRatio = Math.max(0, Math.min(1, (pointerEvent.clientX - spanRect.left) / spanW));
+        targetCaret = Math.round(item.outStart + clickRatio * Math.max(0, item.outEnd - item.outStart));
+      }
+    }
+  }
+
+  const clickOffsetInBox = (pointerEvent && mirrorEl)
+    ? (pointerEvent.clientY - mirrorEl.getBoundingClientRect().top)
+    : null;
+
+  lastMasterPane = paneId;
+  clearPaneLineMirror(paneId, false);
+  try {
+    paneEl.focus({ preventScroll: true });
+  } catch (e) {
+    paneEl.focus();
+  }
+
+  let nextScrollTop = savedScrollTop;
+  if (clickOffsetInBox !== null && paneEl.value) {
+    const selfAnchor = mapSourceCharToOutputAnchor(paneEl.value, paneEl.value, targetCaret, paneId === "legacy_text");
+    const pos = measureAnchorInTextareaMirror(paneEl, selfAnchor);
+    if (pos) {
+      const maxS = Math.max(0, paneEl.scrollHeight - paneEl.clientHeight);
+      nextScrollTop = Math.max(0, Math.min(maxS, Math.round(pos.top - clickOffsetInBox + pos.height * 0.5)));
+    }
+  }
+
+  applyProgrammaticScrollTop(paneEl, nextScrollTop);
+  try {
+    paneEl.setSelectionRange(targetCaret, targetCaret);
+  } catch (e) {}
+  lastSyncedCaret = { field: paneId, start: targetCaret, end: targetCaret };
+
+  if (isOppositePaneVisible(paneId)) {
+    syncOppositePane(paneId, "caret", true);
+  }
+}
+
+// Reverse scroll: user scrolled the 1:1 passive mirror -> smoothly follow the master <textarea>
+function syncSourceFromPassiveMirrorScroll(passivePaneId) {
+  const mirrorEl = $(mirrorIdForPane(passivePaneId));
+  const sourceId = otherPaneId(passivePaneId);
+  const sourceEl = $(sourceId);
+  if (!mirrorEl || !sourceEl || paneLineMirrorState.mode !== "lines" || paneLineMirrorState.targetId !== passivePaneId) {
+    return;
+  }
+  const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
+  if (sourceMax <= 0) {
+    animateElementScroll(sourceEl, 0, { instant: true });
+    return;
+  }
+  const mirrorMax = mirrorEl.scrollHeight - mirrorEl.clientHeight;
+  if (mirrorMax <= 0 || mirrorEl.scrollTop <= 1) {
+    animateElementScroll(sourceEl, 0, { follow: true });
+    return;
+  }
+  if (mirrorEl.scrollTop >= mirrorMax - 1) {
+    animateElementScroll(sourceEl, sourceMax, { follow: true });
     return;
   }
 
+  const scrollFraction = Math.min(1, Math.max(0, mirrorEl.scrollTop / mirrorMax));
+  const sampleY = mirrorEl.scrollTop + scrollFraction * mirrorEl.clientHeight;
+  const frac = findFractionalVisualLineInContainer(mirrorEl, sampleY);
+  const vlines = paneLineMirrorState.vlines;
+  const vlA = vlines[frac.idxA];
+  const vlB = vlines[frac.idxB] || vlA;
+  if (vlA) {
+    const entry = ensurePaneMirror(sourceEl);
+    const mirrorH = entry.el.scrollHeight;
+    const scale = (mirrorH > 0 && sourceEl.scrollHeight > 0) ? (sourceEl.scrollHeight / mirrorH) : 1;
+    const interpTop = (vlA.topY + frac.t * (vlB.topY - vlA.topY)) * scale;
+    const rowPx = paneLineMirrorState.rowPx || 33;
+    const desiredOffset = scrollFraction * Math.max(0, sourceEl.clientHeight - rowPx);
+    animateElementScroll(sourceEl, interpTop - desiredOffset, { follow: true });
+    return;
+  }
+  animateElementScroll(sourceEl, Math.round(scrollFraction * sourceMax), { follow: true });
+}
+
+// Bidirectional 1:1 visual-line mirror & smooth scroll sync between #legacy_text and #unicode_text
+function syncOppositePane(sourceId, mode = "caret", instant = false) {
+  if (!sourceId) return;
+  if (!isOppositePaneVisible(sourceId)) {
+    clearAllPaneLineMirrors(false);
+    return;
+  }
+
+  const sourceEl = $(sourceId);
+  const targetId = otherPaneId(sourceId);
+  const targetEl = $(targetId);
+  const targetCard = cardForPane(targetId);
+  const targetMirrorEl = $(mirrorIdForPane(targetId));
+  if (!sourceEl || !targetEl || !targetCard || !targetMirrorEl) return;
+
+  // Source pane is always the live editable <textarea>
+  clearPaneLineMirror(sourceId, false);
+
+  const sourceVal = sourceEl.value;
+  const targetVal = targetEl.value;
+  if (!sourceVal.trim() || !targetVal.trim()) {
+    clearPaneLineMirror(targetId, true);
+    return;
+  }
+
+  lastMasterPane = sourceId;
   const srcIsLegacy = sourceId === "legacy_text";
+  const showingUnicode = !srcIsLegacy;
+
+  // Reveal target 1:1 mirror before measuring width so clientWidth is exact
+  const wasSynced = targetCard.classList.contains("pane-synced");
+  targetCard.classList.add("pane-synced");
+
+  const targetCS = window.getComputedStyle(targetEl);
+  const basePx = parseFloat(targetCS.fontSize) || (showingUnicode ? 20 : 24);
+  const parsedLH = parseFloat(targetCS.lineHeight);
+  const rowPx = Number.isFinite(parsedLH) ? Math.round(parsedLH) : Math.round(basePx * (showingUnicode ? 1.5 : 1.45));
+
+  const nextState = renderSyncedLinesInto(
+    sourceEl,
+    targetMirrorEl,
+    targetVal,
+    showingUnicode,
+    basePx,
+    rowPx,
+    paneLineMirrorState,
+    targetId
+  );
+
+  // Exact 1:1 visual-line mode (matches every single line row-for-row across both boxes)
+  if (nextState) {
+    paneLineMirrorState = nextState;
+    const vlines = nextState.vlines;
+    const mirrorMax = targetMirrorEl.scrollHeight - targetMirrorEl.clientHeight;
+    const isSourceFocused = document.activeElement === sourceEl;
+    const effectiveInstant = Boolean(instant || !wasSynced);
+    const caretAnim = effectiveInstant ? { instant: true } : { follow: false };
+
+    if (mode === "scroll") {
+      if (mirrorMax <= 0) {
+        animateElementScroll(targetMirrorEl, 0, { instant: true });
+        return;
+      }
+      const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
+      if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
+        animateElementScroll(targetMirrorEl, 0, { follow: true });
+        return;
+      }
+      if (sourceEl.scrollTop >= sourceMax - 1) {
+        animateElementScroll(targetMirrorEl, mirrorMax, { follow: true });
+        return;
+      }
+      const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
+      const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
+      const fracPos = findFractionalVisualLineAtScrollY(sourceEl, vlines, sampleY);
+      scrollLineContainerToFractionalLine(targetMirrorEl, fracPos, scrollFraction);
+      return;
+    }
+
+    const start = sourceEl.selectionStart ?? sourceVal.length;
+    const caret = sourceEl.selectionEnd ?? sourceVal.length;
+    if (isSourceFocused) {
+      lastSyncedCaret = { field: sourceId, start, end: caret };
+    }
+    const vIdx = findVisualLineForCaret(vlines, caret, sourceVal.length);
+    setSyncedActiveLine(targetMirrorEl, paneLineMirrorState, isSourceFocused ? vIdx : -1);
+
+    if (mirrorMax <= 0) {
+      animateElementScroll(targetMirrorEl, 0, { instant: true });
+      return;
+    }
+    if (!isSourceFocused) {
+      // Align mirror to match sourceEl's current scroll position directly
+      const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
+      if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
+        animateElementScroll(targetMirrorEl, 0, caretAnim);
+      } else if (sourceEl.scrollTop >= sourceMax - 1) {
+        animateElementScroll(targetMirrorEl, mirrorMax, caretAnim);
+      } else {
+        const frac = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
+        const sampleY = sourceEl.scrollTop + frac * sourceEl.clientHeight;
+        const fracPos = findFractionalVisualLineAtScrollY(sourceEl, vlines, sampleY);
+        const elA = targetMirrorEl.children[fracPos.idxA];
+        const elB = targetMirrorEl.children[fracPos.idxB] || elA;
+        if (elA) {
+          const interpTop = elA.offsetTop + fracPos.t * (elB.offsetTop - elA.offsetTop);
+          const interpH = elA.offsetHeight + fracPos.t * (elB.offsetHeight - elA.offsetHeight);
+          animateElementScroll(targetMirrorEl, interpTop - frac * Math.max(0, targetMirrorEl.clientHeight - interpH), caretAnim);
+        }
+      }
+      return;
+    }
+
+    if (vIdx <= 0) {
+      animateElementScroll(targetMirrorEl, 0, caretAnim);
+    } else if (vIdx >= vlines.length - 1 || !sourceVal.slice(caret).trim()) {
+      animateElementScroll(targetMirrorEl, mirrorMax, caretAnim);
+    } else {
+      const entry = ensurePaneMirror(sourceEl);
+      const mirrorH = entry.el.scrollHeight;
+      const scale = (mirrorH > 0 && sourceEl.scrollHeight > 0) ? (sourceEl.scrollHeight / mirrorH) : 1;
+      const srcLineTop = vlines[vIdx].topY * scale;
+      const denom = Math.max(1, sourceEl.clientHeight - rowPx);
+      const rawRatio = (srcLineTop - sourceEl.scrollTop) / denom;
+      const anchorRatio = (rawRatio >= -0.05 && rawRatio <= 1.05)
+        ? Math.max(0, Math.min(1, rawRatio))
+        : 0.5;
+      scrollLineContainerToIndex(targetMirrorEl, vIdx, anchorRatio, caretAnim);
+    }
+    return;
+  }
+
+  // Huge-document fallback (> QV_MAX_VLINE_WORDS words): show native target <textarea> with mirror scroll sync
+  clearPaneLineMirror(targetId, true);
+  const targetMax = targetEl.scrollHeight - targetEl.clientHeight;
+  if (targetMax <= 0) {
+    animateElementScroll(targetEl, 0, { instant: true });
+    return;
+  }
 
   if (mode === "scroll") {
     const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
@@ -1453,32 +1776,8 @@ function syncOppositePane(sourceId, mode = "caret", instant = false) {
       animateElementScroll(targetEl, targetMax, { follow: true });
       return;
     }
-
     const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
     const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
-
-    // Continuous fractional visual-line interpolation for pixel-smooth sync (up to QV_MAX_VLINE_WORDS words)
-    const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
-    if (srcVLines && srcVLines.length > 0) {
-      const frac = findFractionalVisualLineAtScrollY(sourceEl, srcVLines, sampleY);
-      const vlA = srcVLines[frac.idxA];
-      const vlB = srcVLines[frac.idxB] || vlA;
-      const charA = Math.floor((vlA.startChar + vlA.endChar) * 0.5);
-      const charB = Math.floor((vlB.startChar + vlB.endChar) * 0.5);
-      const ancA = mapSourceCharToOutputAnchor(sourceVal, targetVal, charA, srcIsLegacy);
-      const ancB = mapSourceCharToOutputAnchor(sourceVal, targetVal, charB, srcIsLegacy);
-      const posA = measureAnchorInTextareaMirror(targetEl, ancA);
-      const posB = measureAnchorInTextareaMirror(targetEl, ancB);
-      if (posA && posB) {
-        const interpTop = posA.top + frac.t * (posB.top - posA.top);
-        const interpH = posA.height + frac.t * (posB.height - posA.height);
-        const desiredOffset = scrollFraction * Math.max(0, targetEl.clientHeight - interpH);
-        animateElementScroll(targetEl, interpTop - desiredOffset, { follow: true });
-        return;
-      }
-    }
-
-    // Large-document fallback (> QV_MAX_VLINE_WORDS words)
     const sourceChar = findSourceCharAtScrollY(sourceEl, sampleY);
     if (sourceChar !== null) {
       const anchor = mapSourceCharToOutputAnchor(sourceVal, targetVal, sourceChar, srcIsLegacy);
@@ -1493,12 +1792,10 @@ function syncOppositePane(sourceId, mode = "caret", instant = false) {
     return;
   }
 
-  // Caret mode: align matching converted line horizontally across from the user's cursor row
   const start = sourceEl.selectionStart ?? sourceVal.length;
   const caret = sourceEl.selectionEnd ?? sourceVal.length;
   lastSyncedCaret = { field: sourceId, start, end: caret };
   const animOpts = instant ? { instant: true } : { follow: false };
-
   if (caret <= 0) {
     animateElementScroll(targetEl, 0, animOpts);
     return;
@@ -1507,7 +1804,6 @@ function syncOppositePane(sourceId, mode = "caret", instant = false) {
     animateElementScroll(targetEl, targetMax, animOpts);
     return;
   }
-
   const anchor = mapSourceCharToOutputAnchor(sourceVal, targetVal, caret, srcIsLegacy);
   const pos = measureAnchorInTextareaMirror(targetEl, anchor);
   if (pos) {
@@ -1516,13 +1812,12 @@ function syncOppositePane(sourceId, mode = "caret", instant = false) {
     animateElementScroll(targetEl, pos.top - desiredOffset, animOpts);
     return;
   }
-
   const fallbackRatio = sourceVal.length > 0 ? Math.min(1, Math.max(0, caret / sourceVal.length)) : 0;
   animateElementScroll(targetEl, Math.round(fallbackRatio * targetMax), animOpts);
 }
 
 function schedulePaneSync(sourceId, mode = "caret", instant = false) {
-  if (!isOppositePaneVisible(sourceId)) return;
+  if (!sourceId || !isOppositePaneVisible(sourceId)) return;
   if (mode === "scroll" && paneSyncPending && paneSyncPending.mode === "caret" && paneSyncPending.sourceId === sourceId) {
     const recentMaster = paneScrollMaster.id === sourceId && (Date.now() - paneScrollMaster.ts) < 1200;
     if (!recentMaster) return;
@@ -1542,6 +1837,15 @@ function schedulePaneSync(sourceId, mode = "caret", instant = false) {
     const job = paneSyncPending;
     paneSyncPending = null;
     if (job) syncOppositePane(job.sourceId, job.mode, job.instant);
+  }
+}
+
+function refreshMainPaneMirror(preferredSourceId, instant = true) {
+  const sourceId = preferredSourceId || lastMasterPane || "legacy_text";
+  if (isOppositePaneVisible(sourceId)) {
+    schedulePaneSync(sourceId, "caret", instant);
+  } else {
+    clearAllPaneLineMirrors(false);
   }
 }
 
@@ -1618,7 +1922,7 @@ function syncQuickViewScroll(mode = "caret", instant = false) {
       const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
       const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
       const fracPos = findFractionalVisualLineAtScrollY(sourceEl, vlines, sampleY);
-      scrollQuickViewToFractionalLine(content, fracPos, scrollFraction);
+      scrollLineContainerToFractionalLine(content, fracPos, scrollFraction);
       return;
     }
 
@@ -1626,7 +1930,7 @@ function syncQuickViewScroll(mode = "caret", instant = false) {
     const caret = sourceEl.selectionEnd ?? sourceEl.value.length;
     lastSyncedCaret = { field: activeMobileField, start, end: caret };
     const vIdx = findVisualLineForCaret(vlines, caret, sourceEl.value.length);
-    setQuickViewActiveLine(content, vIdx);
+    setSyncedActiveLine(content, qvLineRenderState, vIdx);
 
     if (maxScroll <= 0) {
       animateQuickViewScroll(content, 0, { instant: true });
@@ -1637,7 +1941,7 @@ function syncQuickViewScroll(mode = "caret", instant = false) {
     } else if (vIdx >= vlines.length - 1 || !sourceEl.value.slice(caret).trim()) {
       animateQuickViewScroll(content, maxScroll, caretAnim);
     } else {
-      scrollQuickViewToLineIndex(content, vIdx, 0.5, caretAnim);
+      scrollLineContainerToIndex(content, vIdx, 0.5, caretAnim);
     }
     return;
   }
@@ -1718,25 +2022,29 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
     content.classList.toggle("legacy-font", !showingUnicode);
     content.lang = showingUnicode ? "hi" : "";
     const basePx = getCalibratedQuickViewFontSize(sourceEl, showingUnicode);
-    const renderedLines = renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, basePx);
-    if (!renderedLines) {
+    const rowPx = Math.round(basePx * (showingUnicode ? 1.5 : 1.45));
+    const nextState = renderSyncedLinesInto(
+      sourceEl,
+      content,
+      outputVal,
+      showingUnicode,
+      basePx,
+      rowPx,
+      qvLineRenderState,
+      "quickViewContent"
+    );
+    if (nextState) {
+      qvLineRenderState = nextState;
+    } else {
       content.classList.remove("qv-line-mode");
       content.style.fontSize = basePx + "px";
       content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
       if (qvLineRenderState.mode !== "plain" || content.textContent !== outputVal) {
         content.textContent = outputVal;
       }
-      qvLineRenderState = {
-        key: "",
-        mode: "plain",
-        field: sourceEl.id,
-        innerW: 0,
-        basePx,
-        rowPx: Math.round(basePx * (showingUnicode ? 1.5 : 1.45)),
-        vlines: [],
-        items: [],
-        activeIdx: -1
-      };
+      qvLineRenderState = createLineRenderState();
+      qvLineRenderState.basePx = basePx;
+      qvLineRenderState.rowPx = rowPx;
     }
   } else {
     content.classList.remove("qv-line-mode", "legacy-font");
@@ -1750,17 +2058,8 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
     if (qvLineRenderState.mode !== "empty" || content.textContent !== emptyMsg) {
       content.textContent = emptyMsg;
     }
-    qvLineRenderState = {
-      key: "",
-      mode: "empty",
-      field: sourceEl.id,
-      innerW: 0,
-      basePx: 18,
-      rowPx: 27,
-      vlines: [],
-      items: [],
-      activeIdx: -1
-    };
+    qvLineRenderState = createLineRenderState();
+    qvLineRenderState.mode = "empty";
   }
 
   if (shouldSyncScroll) {
@@ -1814,6 +2113,12 @@ function setMobileFocusMode(fieldId) {
   document.body.classList.toggle("kb-focus-legacy", nextField === "legacy_text");
   document.body.classList.toggle("kb-focus-unicode", nextField === "unicode_text");
 
+  if (nextField) {
+    clearAllPaneLineMirrors(false);
+  } else if (fieldChanged) {
+    refreshMainPaneMirror(lastMasterPane, true);
+  }
+
   if (!nextField && quickViewOpen) {
     setQuickViewOpen(false);
   } else if (fieldChanged && nextField && quickViewOpen) {
@@ -1866,6 +2171,8 @@ function setAppHeight() {
     calibrateMainPanesTypography(false);
     if (quickViewOpen && activeMobileField) {
       updateQuickView(true, true);
+    } else {
+      refreshMainPaneMirror(lastMasterPane, true);
     }
   }
   if (window.scrollY !== 0) window.scrollTo(0, 0);
@@ -2030,9 +2337,7 @@ function applyMainSnapshot(snap, message) {
     }
     updateCount();
     saveDraft();
-    if (snap.activeId && isOppositePaneVisible(snap.activeId)) {
-      schedulePaneSync(snap.activeId, "caret", false);
-    }
+    refreshMainPaneMirror(snap.activeId || lastMasterPane, false);
   } finally {
     isProgrammaticEdit = false;
   }
@@ -2360,6 +2665,7 @@ function renderRecentList() {
       }
       commitMainSnapshot();
       closeRecentModal();
+      refreshMainPaneMirror(lastMasterPane, true);
       flash("Draft restored");
     });
 
@@ -2469,8 +2775,10 @@ function saveAndCloseEditor() {
       commitMainSnapshot(activeField);
       saveRecentDraft();
     }
+    lastMasterPane = activeField;
   }
   hideEditorOverlay();
+  refreshMainPaneMirror(lastMasterPane, true);
 }
 
 function discardAndCloseEditor() {
@@ -2495,6 +2803,7 @@ function discardAndCloseEditor() {
   }
 
   hideEditorOverlay();
+  refreshMainPaneMirror(lastMasterPane, true);
 
   if (changed && hasContent) {
     triggerRecentPulse();
@@ -2609,10 +2918,13 @@ async function pasteIntoTextarea(textarea) {
       if (textarea.id === "fullEditor") {
         editorCount();
       } else if (autoConvertEnabled) {
+        lastMasterPane = textarea.id;
         scheduleAutoConvert(textarea.id, true);
       } else {
+        lastMasterPane = textarea.id;
         updateCount();
         saveDraft();
+        refreshMainPaneMirror(textarea.id, false);
       }
     } finally {
       isProgrammaticEdit = false;
@@ -2639,6 +2951,7 @@ function clearAllTextareas() {
   try {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
+    clearAllPaneLineMirrors(true);
     updateCount();
     saveDraft();
   } finally {
@@ -2669,6 +2982,7 @@ function clearTextarea(textarea) {
     if (textarea.id === "fullEditor") {
       editorCount();
     } else {
+      clearAllPaneLineMirrors(true);
       updateCount();
       saveDraft();
     }
@@ -2965,13 +3279,84 @@ document.addEventListener("DOMContentLoaded", () => {
   ["legacy_text", "unicode_text"].forEach(id => {
     const el = $(id);
     el.addEventListener("focus", () => {
+      lastMasterPane = id;
+      const ownCard = cardForPane(id);
+      if (ownCard && ownCard.classList.contains("pane-synced")) {
+        clearPaneLineMirror(id, false);
+      }
       setAppHeight();
       setTimeout(setAppHeight, 120);
+      if (isOppositePaneVisible(id)) {
+        schedulePaneSync(id, "caret", true);
+      }
     });
     el.addEventListener("blur", () => {
       clearTimeout(kbFocusBlurTimer);
       kbFocusBlurTimer = setTimeout(setAppHeight, 140);
+      const otherMirror = $(mirrorIdForPane(otherPaneId(id)));
+      if (otherMirror && paneLineMirrorState.targetId === otherPaneId(id)) {
+        setSyncedActiveLine(otherMirror, paneLineMirrorState, -1);
+      }
     });
+
+    // Passive 1:1 mirror view interactions (scroll syncs master 1:1; click/tap switches to live editing)
+    const mirrorEl = $(mirrorIdForPane(id));
+    if (mirrorEl) {
+      let touchDragMoved = false;
+      let touchStartY = 0;
+      let lastTouchTs = 0;
+      const markMirrorScroll = () => {
+        const now = Date.now();
+        cancelElementScrollAnim(mirrorEl);
+        programmaticScrollMeta.delete(mirrorEl);
+        paneScrollMaster = { id: mirrorEl.id, ts: now };
+      };
+      mirrorEl.addEventListener("wheel", markMirrorScroll, { passive: true });
+      mirrorEl.addEventListener("touchstart", e => {
+        lastTouchTs = Date.now();
+        touchDragMoved = false;
+        touchStartY = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
+        markMirrorScroll();
+      }, { passive: true });
+      mirrorEl.addEventListener("touchmove", e => {
+        if (e.touches && e.touches[0] && Math.abs(e.touches[0].clientY - touchStartY) > 5) {
+          touchDragMoved = true;
+        }
+        markMirrorScroll();
+      }, { passive: true });
+      mirrorEl.addEventListener("scroll", () => {
+        if (isProgrammaticScrollEvent(mirrorEl)) return;
+        const now = Date.now();
+        const masterId = otherPaneId(id);
+        if (paneScrollMaster.id === masterId && (now - paneScrollMaster.ts) < 220) {
+          return;
+        }
+        paneScrollMaster = { id: mirrorEl.id, ts: now };
+        syncSourceFromPassiveMirrorScroll(id);
+      }, { passive: true });
+      mirrorEl.addEventListener("mousedown", e => {
+        // Let touch taps go through click so mobile virtual keyboards open reliably
+        if ((Date.now() - lastTouchTs) < 600) return;
+        const rect = mirrorEl.getBoundingClientRect();
+        const relX = e.clientX - rect.left;
+        // Ignore clicks on the vertical scrollbar track/thumb so users can drag the scrollbar freely
+        if (e.button !== 0 || relX > mirrorEl.clientWidth) {
+          markMirrorScroll();
+          return;
+        }
+        e.preventDefault();
+        activatePaneForEditing(id, e);
+      });
+      mirrorEl.addEventListener("click", e => {
+        if (touchDragMoved) {
+          touchDragMoved = false;
+          return;
+        }
+        if (cardForPane(id) && cardForPane(id).classList.contains("pane-synced")) {
+          activatePaneForEditing(id, e);
+        }
+      });
+    }
     const markManualScroll = () => {
       const now = Date.now();
       cancelElementScrollAnim(el);
@@ -2998,7 +3383,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       if (!isOppositePaneVisible(id)) return;
       const otherId = otherPaneId(id);
-      if (paneScrollMaster.id === otherId && (now - paneScrollMaster.ts) < 220) {
+      const otherMirrorId = mirrorIdForPane(otherId);
+      if ((paneScrollMaster.id === otherId || paneScrollMaster.id === otherMirrorId) && (now - paneScrollMaster.ts) < 220) {
         return;
       }
       const isMaster = paneScrollMaster.id === id && (now - paneScrollMaster.ts) < 1500;
@@ -3086,6 +3472,8 @@ document.addEventListener("DOMContentLoaded", () => {
       calibrateMainPanesTypography(true);
       if (quickViewOpen && activeMobileField) {
         updateQuickView(true, true);
+      } else {
+        refreshMainPaneMirror(lastMasterPane, true);
       }
     }).catch(() => {});
   }
