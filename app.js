@@ -350,11 +350,6 @@ function syncActionButtonStates() {
     const qvReady = activeMobileField === "legacy_text" ? unicodeReady : legacyReady;
     qvCopy.disabled = !qvReady;
   }
-  const qvConv = $("quickViewConvert");
-  if (qvConv) {
-    const srcVal = activeMobileField ? $(activeMobileField).value : "";
-    qvConv.disabled = !srcVal;
-  }
 }
 
 function inferPanesInSync() {
@@ -4443,12 +4438,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("quickViewClose").addEventListener("mousedown", e => e.preventDefault());
   $("quickViewClose").addEventListener("click", () => setQuickViewOpen(false, true));
-  bindKeepMobileFocus($("quickViewConvert"));
-  $("quickViewConvert").addEventListener("click", () => {
-    if (activeMobileField) {
-      runManualConvert(activeMobileField);
-    }
-  });
   bindKeepMobileFocus($("quickViewCopy"));
   $("quickViewCopy").addEventListener("click", () => {
     flushAutoConvert();

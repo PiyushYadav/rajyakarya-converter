@@ -1,4 +1,4 @@
-const CACHE = "rajyakaryahindi-v51";
+const CACHE = "rajyakaryahindi-v52";
 const ASSETS = [
   "./",
   "./index.html",
