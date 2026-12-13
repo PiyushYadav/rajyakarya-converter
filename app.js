@@ -4,6 +4,7 @@ const AUTH_KEY = "rajyakaryahindi_auth";
 const THEME_KEY = "rajyakaryahindi-theme";
 const AUTOCONVERT_KEY = "rajyakaryahindi-autoconvert";
 const EDITOR_SIZE_KEY = "rajyakaryahindi-editor-size";
+const QUICKVIEW_PREF_KEY = "rajyakaryahindi-quickview";
 const DRAFT_KEY = "rajyakaryahindi-draft";
 const RECENT_KEY = "rajyakaryahindi-recent";
 const MAX_RECENT = 10;
@@ -32,6 +33,8 @@ let autoConvertEnabled = true;
 let isAutoConverting = false;
 let isProgrammaticEdit = false;
 let quickViewOpen = false;
+let quickViewPreferred = false;
+let draftNeedsFreshStart = false;
 let activeMobileField = null;
 let quickViewScrollRaf = null;
 let quickViewPendingMode = null;
@@ -75,6 +78,17 @@ const QUICKVIEW_PAUSE_MS = 380;
 const QV_SCROLL_DEADZONE_PX = 4;
 const QV_MAX_VLINE_WORDS = 1200;
 const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+const DEVANAGARI_RE = /[\u0900-\u097F]/g;
+const DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/g;
+const DEVLYS_COMMON_WORDS = new Set([
+  "gS", "gSa", "esa", "dks", "ds", "dh", "dk", "ls", "fd", "vkSj", "gks", "fd;k", "tkrk",
+  "gksxk", "fnukad", "vkns'k", "dk;kZy;", "laca/k", "lHkh", "vf/kdkfj;ksa", "lwfpr", "djsa",
+  "Hkonh;", "mi;qZä", "fo\"k;", "fo\"k;kUrxZr", "ys[k", "cSBd", "vk;ksftr", "mifLFkr",
+  "lqfuf'pr", "gksuk", "izfr", "egksn;", "d`i;k", "funsZ'k", "vuqlkj", "izkIr", "tkjh",
+  "fd;s", "tkus", "okys", "gksus", "ugha", "gSA", "gSaA", "djsaA", "gksA", "gksxkA",
+  ";gk¡", "ogk¡", "tgk¡", "dgk¡", "nsoY;kl"
+]);
+const DEVLYS_STRONG_TOK_RE = /[a-z][";/\[\]\{\}~Z][a-zA-Z]|[a-z]'(?!s$|t$|m$|d$|re$|ve$|ll$)[a-z]|[a-z]A(?=$|[,.!?])|[A-Za-z]Z[a-zA-Z]|[a-zA-Z]Q\+|^[A-Za-z]{3,};$/;
 const QV_CAL_UNICODE = "कार्यालय आदेश दिनांक उपर्युक्त विषयान्तर्गत संबंधित अधिकारियों को सूचित किया जाता है";
 const QV_CAL_LEGACY = "dk;kZy; vkns'k fnukad mi;qZä fo\"k;kUrxZr lacaf/kr vf/kdkfj;ksa dks lwfpr fd;k tkrk gS";
 
@@ -179,8 +193,9 @@ function lockApp() {
     closeRecentModal(false);
   }
 
+  draftNeedsFreshStart = false;
   hideToast();
-  setQuickViewOpen(false);
+  setQuickViewOpen(false, false);
   clearAllMirrors();
   setMobileFocusMode(null);
 
@@ -212,6 +227,7 @@ function unlockAndResume(showToastMsg) {
   syncInertState();
 
   const restored = restoreDraft();
+  draftNeedsFreshStart = restored;
   syncAllKnownFieldStates();
   updateCount();
   updateUndoButtons();
@@ -282,9 +298,39 @@ function updateCount(options) {
   $("lblcount1").textContent = `Words: ${words} · Paragraphs: ${paragraphs}`;
   if ($("legacyCount")) $("legacyCount").textContent = l + (l === 1 ? " char" : " chars");
   if ($("unicodeCount")) $("unicodeCount").textContent = u + (u === 1 ? " char" : " chars");
+  syncActionButtonStates();
   const shouldSyncQV = !options || options.syncQuickView !== false;
   if (shouldSyncQV) {
     updateQuickView(true, options && options.instantScroll);
+  }
+}
+
+function syncActionButtonStates() {
+  const legacyVal = $("legacy_text").value;
+  const unicodeVal = $("unicode_text").value;
+  const legacyReady = Boolean(legacyVal || (autoConvertEnabled && autoConvertPendingSource === "unicode_text" && unicodeVal));
+  const unicodeReady = Boolean(unicodeVal || (autoConvertEnabled && autoConvertPendingSource === "legacy_text" && legacyVal));
+  const hasAny = Boolean(legacyVal || unicodeVal);
+
+  const legCopy = document.querySelector('[data-copy="legacy_text"]');
+  const uniCopy = document.querySelector('[data-copy="unicode_text"]');
+  const legShare = document.querySelector('[data-share="legacy_text"]');
+  const uniShare = document.querySelector('[data-share="unicode_text"]');
+  const legClear = document.querySelector('[data-clear="legacy_text"]');
+  const uniClear = document.querySelector('[data-clear="unicode_text"]');
+
+  if (legCopy) legCopy.disabled = !legacyReady;
+  if (uniCopy) uniCopy.disabled = !unicodeReady;
+  if (legShare) legShare.disabled = !legacyReady;
+  if (uniShare) uniShare.disabled = !unicodeReady;
+  if (legClear) legClear.disabled = !legacyVal;
+  if (uniClear) uniClear.disabled = !unicodeVal;
+  if ($("clear")) $("clear").disabled = !hasAny;
+
+  const qvCopy = $("quickViewCopy");
+  if (qvCopy) {
+    const qvReady = activeMobileField === "legacy_text" ? unicodeReady : legacyReady;
+    qvCopy.disabled = !qvReady;
   }
 }
 
@@ -381,6 +427,12 @@ function editorCount() {
   const text = $("fullEditor").value;
   const words = countWordsForText(text, activeField === "legacy_text");
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
+  const hasText = Boolean(text);
+  const edCopy = document.querySelector('[data-copy="fullEditor"]');
+  const edClear = document.querySelector('[data-clear="fullEditor"]');
+  if (edCopy) edCopy.disabled = !hasText;
+  if (edClear) edClear.disabled = !hasText;
+  if ($("editorShare")) $("editorShare").disabled = !text.trim();
 }
 
 // Unified smooth scroll, font calibration, QuickView & 1:1 line-mirrored dual-pane sync engine
@@ -1586,6 +1638,7 @@ function activatePaneForEditing(paneId, pointerEvent) {
     ? (pointerEvent.clientY - mirrorEl.getBoundingClientRect().top)
     : null;
 
+  draftNeedsFreshStart = false;
   lastMasterPane = paneId;
   clearPaneLineMirror(paneId, false);
   try {
@@ -2137,7 +2190,11 @@ function ensureSourceCaretVisible(sourceEl) {
   }
 }
 
-function setQuickViewOpen(open) {
+function setQuickViewOpen(open, savePref = false) {
+  if (savePref) {
+    quickViewPreferred = Boolean(open);
+    try { localStorage.setItem(QUICKVIEW_PREF_KEY, quickViewPreferred ? "1" : "0"); } catch (e) {}
+  }
   const nextOpen = Boolean(open && activeMobileField);
   const wasOpen = quickViewOpen;
   quickViewOpen = nextOpen;
@@ -2202,9 +2259,11 @@ function setMobileFocusMode(fieldId) {
   }
 
   if (!nextField && quickViewOpen) {
-    setQuickViewOpen(false);
-  } else if (fieldChanged && nextField && quickViewOpen) {
-    updateQuickView(true);
+    setQuickViewOpen(false, false);
+  } else if (nextField && (quickViewOpen || quickViewPreferred)) {
+    if (!quickViewOpen || fieldChanged) {
+      setQuickViewOpen(true, false);
+    }
   }
 
   document.body.scrollTop = 0;
@@ -2626,6 +2685,7 @@ function applyMainDelta(entry, direction, message) {
 
 function performUndo() {
   if (!mainHistory.canUndo()) return;
+  draftNeedsFreshStart = false;
   const entry = mainHistory.undo();
   if (!entry) return;
   const remaining = mainHistory.index + 1;
@@ -2711,15 +2771,15 @@ function performEditorRedo() {
   applyEditorSnapshot(snap, ahead > 0 ? `Redone (${ahead} left)` : "Redone");
 }
 
-// Auto-convert helpers (switches card Clear buttons to "Clear All" while Auto: On)
+// Auto-convert helpers (card Clear buttons appear only when Auto: Off; Copy becomes Primary CTA when Auto: On)
 function syncIndividualClearButtons() {
   ["legacy_text", "unicode_text"].forEach(id => {
     const btn = document.querySelector(`[data-clear="${id}"]`);
     if (!btn) return;
-    btn.disabled = false;
-    btn.textContent = autoConvertEnabled ? "Clear All" : "Clear";
-    btn.title = autoConvertEnabled ? "Clear both boxes" : "Clear this box";
+    btn.textContent = "Clear";
+    btn.title = "Clear this box";
   });
+  syncActionButtonStates();
 }
 
 function applyAutoConvert(enabled, save = true) {
@@ -2790,6 +2850,7 @@ function scheduleAutoConvert(sourceId, immediate = false) {
     return;
   }
   autoConvertPendingSource = sourceId;
+  syncActionButtonStates();
   // Universal calm pause-based debounce for both QuickView and side-by-side textboxes
   if (quickViewOpen) {
     setQuickViewPending(true);
@@ -2930,6 +2991,7 @@ function renderRecentList() {
     btn.appendChild(preview);
     btn.appendChild(meta);
     btn.addEventListener("click", () => {
+      draftNeedsFreshStart = false;
       if (autoConvertEnabled) flushAutoConvert();
       cancelPendingConversions();
       mainHistory.flush();
@@ -2988,6 +3050,7 @@ function closeRecentModal(restoreFocus = true) {
 
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves)
 function openEditor(id) {
+  draftNeedsFreshStart = false;
   flushAutoConvert();
   clearTimeout(kbFocusBlurTimer);
   lastFocusedBeforeEditor = document.activeElement;
@@ -3161,21 +3224,22 @@ function convertFromEditor() {
 function markButtonCopied(button) {
   if (!button) return;
   clearTimeout(button._copiedTimer);
+  const labelEl = button.querySelector(".copy-label") || button;
   if (!button.dataset.origLabel) {
-    button.dataset.origLabel = button.textContent;
+    button.dataset.origLabel = labelEl.textContent.trim() || "Copy";
   }
-  button.textContent = "Copied ✓";
+  labelEl.textContent = "Copied ✓";
   button.classList.add("copied");
   button._copiedTimer = setTimeout(() => {
-    button.textContent = button.dataset.origLabel || "Copy";
+    labelEl.textContent = button.dataset.origLabel || "Copy";
     button.classList.remove("copied");
   }, 1500);
 }
 
-async function copyValue(value, triggerBtn) {
+async function copyValue(value, triggerBtn, options) {
   if (!value) {
     flash("Nothing to copy");
-    return;
+    return false;
   }
   let ok = false;
   try {
@@ -3196,9 +3260,230 @@ async function copyValue(value, triggerBtn) {
   }
   if (ok) {
     markButtonCopied(triggerBtn);
-    flash("Copied");
+    const label = (options && options.label) || "Copied";
+    const clearTarget = options && options.clearTarget;
+    if (clearTarget === "main") {
+      flash(label, {
+        actionLabel: "Clear",
+        onAction: () => {
+          hideToast();
+          clearAllTextareas();
+        },
+        duration: 3600
+      });
+    } else if (clearTarget === "fullEditor") {
+      flash(label, {
+        actionLabel: "Clear",
+        onAction: () => {
+          hideToast();
+          clearTextarea($("fullEditor"));
+        },
+        duration: 3600
+      });
+    } else {
+      flash(label);
+    }
+    return true;
+  }
+  flash("Copy failed — select and copy manually");
+  return false;
+}
+
+// Detect whether pasted text is Unicode Devanagari or DevLys 010 (returns 'unicode', 'legacy', or null)
+function detectPastedScript(text) {
+  if (!text || !text.trim()) return null;
+  const clean = text.trim();
+  const devaMatches = clean.match(DEVANAGARI_RE);
+  const devaCount = devaMatches ? devaMatches.length : 0;
+  const nonSpace = clean.replace(/\s+/g, "").length;
+  if (nonSpace === 0) return null;
+
+  if (devaCount >= 2 || (devaCount >= 1 && nonSpace <= 6)) {
+    return "unicode";
+  }
+  if (devaCount > 0) return null;
+
+  if (!clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(clean)) {
+    return null;
+  }
+
+  const tokens = clean.split(/\s+/);
+  let wordHits = 0;
+  let strongHits = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (/(https?:\/\/|@.*\.)/i.test(tok) || /^[A-Za-z]:\\/.test(tok)) continue;
+    const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
+    if (DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped)) {
+      wordHits++;
+    }
+    if (DEVLYS_STRONG_TOK_RE.test(tok)) {
+      strongHits++;
+    }
+  }
+
+  const nonAsciiMatches = clean.match(DEVLYS_NON_ASCII_RE);
+  const nonAsciiHits = nonAsciiMatches ? nonAsciiMatches.length : 0;
+  const score = wordHits * 2 + strongHits * 2 + nonAsciiHits * 2;
+  if (score >= 3 || (tokens.length <= 2 && wordHits >= 1 && (strongHits >= 1 || nonAsciiHits >= 1))) {
+    return "legacy";
+  }
+  return null;
+}
+
+// Unified paste handler: wrong-box routing, smart stale-draft replacement, instant conversion & 1-tap Copy toast
+function applyPastedTextToField(textarea, text) {
+  if (!textarea || !text) return;
+
+  if (textarea.id === "fullEditor") {
+    editorHistory.flush(() => captureEditorState());
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    isProgrammaticEdit = true;
+    try {
+      textarea.setRangeText(text, start, end, "end");
+      editorCount();
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    textarea.focus();
+    flash("Pasted");
+    return;
+  }
+
+  const origId = textarea.id;
+  const origStart = textarea.selectionStart ?? textarea.value.length;
+  const origEnd = textarea.selectionEnd ?? textarea.value.length;
+  const origSelectedAll = textarea.value.length > 0 && origStart === 0 && origEnd === textarea.value.length;
+  const detected = detectPastedScript(text);
+
+  let targetId = origId;
+  let routed = false;
+  if (origId === "legacy_text" && detected === "unicode") {
+    targetId = "unicode_text";
+    routed = true;
+  } else if (origId === "unicode_text" && detected === "legacy") {
+    if (!textarea.value.trim() || draftNeedsFreshStart || origSelectedAll) {
+      targetId = "legacy_text";
+      routed = true;
+    }
+  }
+
+  const targetEl = $(targetId);
+  if (!targetEl) return;
+
+  const hadExistingContent = Boolean($("legacy_text").value || $("unicode_text").value);
+  const replacedStale = Boolean(draftNeedsFreshStart && hadExistingContent);
+  draftNeedsFreshStart = false;
+
+  mainHistory.flush();
+  lastQuickViewInputTs = Date.now();
+  lastManualScrollTs = 0;
+
+  if (replacedStale) {
+    saveRecentDraft();
+    const beforeLegacy = $("legacy_text").value;
+    const beforeUnicode = $("unicode_text").value;
+    isProgrammaticEdit = true;
+    try {
+      $("legacy_text").value = "";
+      $("unicode_text").value = "";
+      targetEl.value = text;
+      try { targetEl.setSelectionRange(text.length, text.length); } catch (e) {}
+      lastMasterPane = targetId;
+      if (autoConvertEnabled) {
+        scheduleAutoConvert(targetId, true);
+      } else {
+        syncAllKnownFieldStates();
+        clearAllPaneLineMirrors(true);
+        updateCount();
+        saveDraft();
+        refreshMainPaneMirror(targetId, false);
+      }
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetId);
   } else {
-    flash("Copy failed — select and copy manually");
+    const start = routed ? targetEl.value.length : origStart;
+    const end = routed ? targetEl.value.length : origEnd;
+    const shouldReplaceRouted = routed && !textarea.value.trim() && autoConvertEnabled;
+    const beforeSnap = {
+      value: targetEl.value,
+      selStart: shouldReplaceRouted ? 0 : start,
+      selEnd: shouldReplaceRouted ? targetEl.value.length : end
+    };
+    isProgrammaticEdit = true;
+    try {
+      if (shouldReplaceRouted) {
+        if (targetEl.value.trim()) saveRecentDraft();
+        targetEl.value = text;
+        try { targetEl.setSelectionRange(text.length, text.length); } catch (e) {}
+      } else {
+        const prefix = (routed && targetEl.value && !/\s$/.test(targetEl.value)) ? "\n" : "";
+        targetEl.setRangeText(prefix + text, start, end, "end");
+      }
+      lastMasterPane = targetId;
+      if (autoConvertEnabled) {
+        scheduleAutoConvert(targetId, true);
+      } else {
+        syncKnownFieldState(targetId);
+        updateCount();
+        saveDraft();
+        refreshMainPaneMirror(targetId, false);
+      }
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitFieldEdit(targetId, beforeSnap, {
+      value: targetEl.value,
+      selStart: targetEl.selectionStart ?? targetEl.value.length,
+      selEnd: targetEl.selectionEnd ?? targetEl.value.length
+    });
+  }
+
+  if (routed && (document.body.classList.contains("kb-focus-legacy") || document.body.classList.contains("kb-focus-unicode"))) {
+    setMobileFocusMode(targetId);
+  }
+  targetEl.focus();
+  if (routed && isOppositePaneVisible(targetId)) {
+    refreshMainPaneMirror(targetId, false);
+  }
+
+  const otherId = otherPaneId(targetId);
+  const targetLabel = targetId === "unicode_text" ? "Unicode" : "DevLys 010";
+  const otherLabel = otherId === "unicode_text" ? "Unicode" : "DevLys 010";
+
+  if (autoConvertEnabled && $(otherId) && $(otherId).value) {
+    let msg = `Converted to ${otherLabel}`;
+    if (routed) {
+      msg = `Detected ${targetLabel} — converted to ${otherLabel}`;
+    } else if (replacedStale) {
+      msg = `Replaced previous draft · Converted to ${otherLabel}`;
+    }
+    flash(msg, {
+      actionLabel: "Copy",
+      onAction: () => {
+        flushAutoConvert();
+        const outBtn = document.querySelector(`[data-copy="${otherId}"]`);
+        copyValue($(otherId).value, outBtn, { label: `Copied ${otherLabel}`, clearTarget: "main" });
+      },
+      duration: 4200
+    });
+  } else if (routed) {
+    flash(`Detected ${targetLabel} — placed in ${targetLabel} box`);
+  } else if (replacedStale) {
+    flash("Replaced previous draft", {
+      actionLabel: "Undo",
+      onAction: () => {
+        hideToast();
+        performUndo();
+      },
+      duration: 4200
+    });
+  } else {
+    flash("Pasted");
   }
 }
 
@@ -3210,43 +3495,7 @@ async function pasteIntoTextarea(textarea) {
       flash("Clipboard is empty");
       return;
     }
-    if (textarea.id === "fullEditor") {
-      editorHistory.flush(() => captureEditorState());
-    } else {
-      mainHistory.flush();
-    }
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? textarea.value.length;
-    const beforeSnap = { value: textarea.value, selStart: start, selEnd: end };
-    isProgrammaticEdit = true;
-    try {
-      textarea.setRangeText(text, start, end, "end");
-      if (textarea.id === "fullEditor") {
-        editorCount();
-      } else if (autoConvertEnabled) {
-        lastMasterPane = textarea.id;
-        scheduleAutoConvert(textarea.id, true);
-      } else {
-        lastMasterPane = textarea.id;
-        syncKnownFieldState(textarea.id);
-        updateCount();
-        saveDraft();
-        refreshMainPaneMirror(textarea.id, false);
-      }
-    } finally {
-      isProgrammaticEdit = false;
-    }
-    if (textarea.id === "fullEditor") {
-      commitEditorSnapshot();
-    } else {
-      commitFieldEdit(textarea.id, beforeSnap, {
-        value: textarea.value,
-        selStart: textarea.selectionStart ?? textarea.value.length,
-        selEnd: textarea.selectionEnd ?? textarea.value.length
-      });
-    }
-    textarea.focus();
-    flash("Pasted");
+    applyPastedTextToField(textarea, text);
   } catch (error) {
     flash("Allow clipboard access, then try Paste again");
     textarea.focus();
@@ -3254,6 +3503,7 @@ async function pasteIntoTextarea(textarea) {
 }
 
 function clearAllTextareas() {
+  draftNeedsFreshStart = false;
   if (autoConvertEnabled) flushAutoConvert();
   cancelPendingConversions();
   if (!$("legacy_text").value && !$("unicode_text").value) return;
@@ -3295,6 +3545,7 @@ function clearTextarea(textarea) {
   if (textarea.id === "fullEditor") {
     editorHistory.flush(() => captureEditorState());
   } else {
+    draftNeedsFreshStart = false;
     cancelPendingConversions();
     saveRecentDraft();
     mainHistory.flush();
@@ -3401,6 +3652,12 @@ document.addEventListener("DOMContentLoaded", () => {
   applyEditorFontSize(currentEditorSize, false);
 
   try {
+    quickViewPreferred = localStorage.getItem(QUICKVIEW_PREF_KEY) === "1";
+  } catch (e) {
+    quickViewPreferred = false;
+  }
+
+  try {
     const savedAuto = localStorage.getItem(AUTOCONVERT_KEY);
     applyAutoConvert(savedAuto === null ? true : savedAuto === "1", false);
   } catch (e) {
@@ -3438,6 +3695,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("legacy_text").addEventListener("input", e => {
+    draftNeedsFreshStart = false;
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
     const prevSnap = { ...lastKnownFieldState.legacy_text };
@@ -3458,6 +3716,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   $("unicode_text").addEventListener("input", e => {
+    draftNeedsFreshStart = false;
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
     const prevSnap = { ...lastKnownFieldState.unicode_text };
@@ -3533,15 +3792,33 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-clear]").forEach(b =>
     b.addEventListener("click", () => clearTextarea($(b.dataset.clear)))
   );
-  document.querySelectorAll("[data-paste]").forEach(b =>
-    b.addEventListener("click", () => pasteIntoTextarea($(b.dataset.paste)))
-  );
-  document.querySelectorAll("[data-copy]").forEach(b =>
+  document.querySelectorAll("[data-paste]").forEach(b => {
+    if (b.dataset.paste !== "fullEditor") {
+      b.addEventListener("mousedown", e => e.preventDefault());
+    }
+    b.addEventListener("click", () => pasteIntoTextarea($(b.dataset.paste)));
+  });
+  document.querySelectorAll("[data-copy]").forEach(b => {
+    if (b.dataset.copy !== "fullEditor") {
+      b.addEventListener("mousedown", e => e.preventDefault());
+    }
     b.addEventListener("click", () => {
-      if (b.dataset.copy !== "fullEditor") flushAutoConvert();
-      copyValue($(b.dataset.copy).value, b);
-    })
-  );
+      const targetId = b.dataset.copy;
+      if (targetId !== "fullEditor") flushAutoConvert();
+      const label = targetId === "unicode_text" ? "Copied Unicode" : (targetId === "legacy_text" ? "Copied DevLys 010" : "Copied");
+      copyValue($(targetId).value, b, {
+        label,
+        clearTarget: targetId === "fullEditor" ? "fullEditor" : "main"
+      });
+    });
+  });
+  document.querySelectorAll("[data-share]").forEach(b => {
+    b.addEventListener("mousedown", e => e.preventDefault());
+    b.addEventListener("click", () => {
+      flushAutoConvert();
+      shareText($(b.dataset.share).value);
+    });
+  });
   document.querySelectorAll("[data-expand]").forEach(b =>
     b.addEventListener("click", () => openEditor(b.dataset.expand))
   );
@@ -3549,15 +3826,16 @@ document.addEventListener("DOMContentLoaded", () => {
   // Mobile Quick View controls (prevent mousedown blur so virtual keyboard stays open)
   document.querySelectorAll("[data-quick-view]").forEach(b => {
     b.addEventListener("mousedown", e => e.preventDefault());
-    b.addEventListener("click", () => setQuickViewOpen(!quickViewOpen));
+    b.addEventListener("click", () => setQuickViewOpen(!quickViewOpen, true));
   });
   $("quickViewClose").addEventListener("mousedown", e => e.preventDefault());
-  $("quickViewClose").addEventListener("click", () => setQuickViewOpen(false));
+  $("quickViewClose").addEventListener("click", () => setQuickViewOpen(false, true));
   $("quickViewCopy").addEventListener("mousedown", e => e.preventDefault());
   $("quickViewCopy").addEventListener("click", () => {
     flushAutoConvert();
-    const val = activeMobileField === "legacy_text" ? $("unicode_text").value : $("legacy_text").value;
-    copyValue(val, $("quickViewCopy"));
+    const targetId = activeMobileField === "legacy_text" ? "unicode_text" : "legacy_text";
+    const label = targetId === "unicode_text" ? "Copied Unicode" : "Copied DevLys 010";
+    copyValue($(targetId).value, $("quickViewCopy"), { label, clearTarget: "main" });
   });
   // Cancel any in-flight scroll glide if user manually touches/scrolls inside QuickView
   $("quickViewContent").addEventListener("touchstart", cancelQuickViewScrollAnim, { passive: true });
@@ -3603,6 +3881,21 @@ document.addEventListener("DOMContentLoaded", () => {
         $("toLegacy").click();
       } else {
         $("toUnicode").click();
+      }
+    } else if (key === "c" && e.shiftKey) {
+      e.preventDefault();
+      if (editorOpen) {
+        const edBtn = document.querySelector('[data-copy="fullEditor"]');
+        copyValue($("fullEditor").value, edBtn, { label: "Copied", clearTarget: "fullEditor" });
+      } else {
+        flushAutoConvert();
+        const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
+          ? document.activeElement.id
+          : lastMasterPane;
+        const outputId = otherPaneId(activeId || "legacy_text");
+        const outLabel = outputId === "unicode_text" ? "Unicode" : "DevLys 010";
+        const outBtn = document.querySelector(`[data-copy="${outputId}"]`);
+        copyValue($(outputId).value, outBtn, { label: `Copied ${outLabel}`, clearTarget: "main" });
       }
     } else if (key === "e" && !e.shiftKey) {
       e.preventDefault();
@@ -3741,7 +4034,15 @@ document.addEventListener("DOMContentLoaded", () => {
         schedulePaneSync(id, "scroll");
       }
     }, { passive: true });
+    el.addEventListener("paste", e => {
+      if (isProgrammaticEdit) return;
+      const text = e.clipboardData && e.clipboardData.getData("text/plain");
+      if (!text) return;
+      e.preventDefault();
+      applyPastedTextToField(el, text);
+    });
     el.addEventListener("click", () => {
+      draftNeedsFreshStart = false;
       syncKnownFieldState(id);
       lastManualScrollTs = 0;
       if (quickViewOpen && activeMobileField === id) {

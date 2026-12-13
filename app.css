@@ -379,15 +379,47 @@ input:focus-visible {
   background: var(--primary-hover);
 }
 
-/* Soften manual Convert buttons on main cards while Auto: On so visual hierarchy stays calm */
-html[data-auto="on"] .workspace-grid .convert-btn {
+/* Primary Copy CTA (solid blue when Auto: On & inside QuickView; soft secondary tint when Auto: Off) */
+.btn-copy {
+  background: var(--primary);
+  color: #ffffff;
+  min-height: 38px;
+  padding: 0 15px;
+  font-size: 13.5px;
+  font-weight: 650;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  box-shadow: var(--primary-shadow);
+}
+
+.btn-copy:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.btn-copy:disabled {
+  box-shadow: none;
+}
+
+.btn-copy .ic {
+  width: 15px;
+  height: 15px;
+}
+
+/* While Auto: On, hide redundant card Clear & manual Convert buttons so Copy owns the primary thumb zone */
+html[data-auto="on"] .workspace-grid .convert-btn,
+html[data-auto="on"] .workspace-grid .card-clear-btn {
+  display: none;
+}
+
+/* While Auto: Off, Convert is Tier 1 primary and Copy steps down to clean soft-primary beside it */
+html[data-auto="off"] .workspace-grid .btn-copy {
   background: var(--primary-soft-bg);
   color: var(--primary-soft-text);
   border: 1px solid var(--primary-soft-border);
   box-shadow: none;
 }
 
-html[data-auto="on"] .workspace-grid .convert-btn:hover:not(:disabled) {
+html[data-auto="off"] .workspace-grid .btn-copy:hover:not(:disabled) {
   background: var(--primary-soft-hover);
 }
 
@@ -517,13 +549,20 @@ button.danger:hover:not(:disabled) {
 
 /* Stable width on Copy button so Copy <-> Copied ✓ causes zero layout shift */
 .copy-btn {
+  min-width: 98px;
+}
+
+button.quiet.copy-btn {
   min-width: 84px;
 }
 
-button.quiet.copied,
-button.quiet.copied:hover:not(:disabled) {
+button.copied,
+button.copied:hover:not(:disabled),
+html[data-auto="off"] .workspace-grid .btn-copy.copied,
+html[data-auto="off"] .workspace-grid .btn-copy.copied:hover:not(:disabled) {
   background: var(--copied-bg);
   color: #ffffff;
+  border-color: transparent;
 }
 
 /* Workspace grid (minmax(0, 1fr) prevents any child from blowing out column width) */
@@ -745,11 +784,16 @@ textarea::placeholder {
   flex-shrink: 0;
 }
 
-.footer-left {
+.footer-left,
+.footer-right {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.footer-left {
+  gap: 4px;
 }
 
 .convert-short {
@@ -766,6 +810,15 @@ textarea::placeholder {
     display: inline;
   }
 
+  .workspace-grid .share-label {
+    display: none;
+  }
+
+  .workspace-grid .share-action-btn {
+    width: 34px;
+    padding: 0;
+  }
+
   .workspace-grid .card-footer {
     padding: 8px 10px;
   }
@@ -776,11 +829,13 @@ textarea::placeholder {
   }
 
   .workspace-grid .card-footer .copy-btn {
-    min-width: 78px;
+    min-width: 88px;
+    padding: 0 11px;
+    font-size: 13px;
   }
 
   .workspace-grid .card-footer .btn-primary {
-    padding: 0 12px;
+    padding: 0 11px;
     font-size: 13px;
   }
 }
@@ -878,8 +933,18 @@ textarea::placeholder {
   height: 14px;
 }
 
-.quick-view-actions .copy-btn {
-  min-width: 64px;
+.quick-view-actions .qv-copy-pill {
+  min-height: 24px;
+  min-width: 74px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  gap: 4px;
+}
+
+.quick-view-actions .qv-copy-pill .ic {
+  width: 12.5px;
+  height: 12.5px;
 }
 
 .quick-view-content {
@@ -1676,10 +1741,15 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 
   .copy-btn {
+    min-width: 88px;
+  }
+
+  button.quiet.copy-btn {
     min-width: 74px;
   }
 
-  .btn-primary {
+  .btn-primary,
+  .btn-copy {
     min-height: 36px;
     padding: 0 12px;
     font-size: 13px;
@@ -1766,6 +1836,15 @@ html[data-theme="dark"] .pwd-toggle:hover {
   .convert-short {
     display: inline;
   }
+
+  .share-label {
+    display: none;
+  }
+
+  .share-action-btn {
+    width: 34px;
+    padding: 0;
+  }
 }
 
 @media (max-width: 400px) {
@@ -1784,10 +1863,15 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 
   .copy-btn {
+    min-width: 80px;
+  }
+
+  button.quiet.copy-btn {
     min-width: 68px;
   }
 
-  .btn-primary {
+  .btn-primary,
+  .btn-copy {
     padding: 0 9px;
     font-size: 12.5px;
   }
@@ -1836,12 +1920,18 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 
   .card-footer .copy-btn {
-    min-width: 60px;
+    min-width: 72px;
+    padding: 0 8px;
+    font-size: 11.5px;
   }
 
   .card-footer .btn-primary {
     padding: 0 8px;
     font-size: 11.5px;
+  }
+
+  .footer-right {
+    gap: 4px;
   }
 }
 
@@ -2192,7 +2282,9 @@ html[data-theme="dark"] .pwd-toggle:hover {
   body.kb-focus-legacy.quick-view-open .card-footer button.quiet,
   body.kb-focus-unicode.quick-view-open .card-footer button.quiet,
   body.kb-focus-legacy.quick-view-open .card-footer .btn-primary,
-  body.kb-focus-unicode.quick-view-open .card-footer .btn-primary {
+  body.kb-focus-unicode.quick-view-open .card-footer .btn-primary,
+  body.kb-focus-legacy.quick-view-open .card-footer .btn-copy,
+  body.kb-focus-unicode.quick-view-open .card-footer .btn-copy {
     min-height: 28px;
   }
 
