@@ -47,6 +47,7 @@
   --toast-bg: #0f2942;
   --toast-text: #f8fafc;
   --toast-action: #7dd3fc;
+  --qv-active-line: rgba(20, 93, 160, 0.08);
   color-scheme: light;
 }
 
@@ -90,6 +91,7 @@ html[data-theme="dark"] {
   --toast-bg: #1b314a;
   --toast-text: #f1f5f9;
   --toast-action: #7dd3fc;
+  --qv-active-line: rgba(96, 165, 250, 0.14);
   color-scheme: dark;
 }
 
@@ -769,15 +771,17 @@ textarea::placeholder {
 }
 
 .quick-view-content {
+  position: relative;
   flex: 1 1 0;
   height: 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding: 8px 12px;
-  font-size: 17px;
-  line-height: 1.55;
+  font-size: 18px;
+  line-height: 1.5;
   text-align: justify;
   text-justify: inter-word;
   text-align-last: left;
@@ -791,8 +795,39 @@ textarea::placeholder {
 }
 
 .quick-view-content.legacy-font {
-  font-size: 21px;
+  font-size: 22px;
   line-height: 1.45;
+}
+
+.quick-view-content.qv-line-mode {
+  white-space: normal;
+  text-align: left;
+}
+
+.qv-line {
+  display: block;
+  width: calc(100% + 6px);
+  margin: 0 0 0 -3px;
+  padding: 0 3px;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: left;
+}
+
+.qv-line.qv-line-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+
+.qv-line.qv-line-active {
+  background: var(--qv-active-line);
+}
+
+.qv-line-text {
+  display: inline;
+  white-space: inherit;
 }
 
 .quick-view-content.empty {
@@ -801,6 +836,7 @@ textarea::placeholder {
   font-size: 13.5px;
   font-style: italic;
   text-align: left;
+  white-space: pre-wrap;
 }
 
 .qv-scroll-mirror {
@@ -816,6 +852,17 @@ textarea::placeholder {
   overflow-wrap: break-word;
   word-break: normal;
   overflow: visible;
+}
+
+.qv-measure-span {
+  position: fixed;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  white-space: nowrap;
 }
 
 /* Slim status & shortcut footer bar */

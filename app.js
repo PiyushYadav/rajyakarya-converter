@@ -42,7 +42,13 @@ let autoConvertFirstPendingTs = 0;
 let lastAppliedVh = 0;
 let lastAppliedVw = 0;
 let qvMirrorEl = null;
-let qvMirrorCache = { key: "", words: [] };
+let qvMirrorCache = { key: "", words: [], vlines: null };
+let qvMeasureSpan = null;
+let qvFontCalibrationCache = {};
+let qvLineRenderState = { key: "", mode: "plain", vlines: [], activeIdx: -1, basePx: 18 };
+const QV_MAX_VLINE_WORDS = 450;
+const QV_CAL_UNICODE = "कार्यालय आदेश दिनांक उपर्युक्त विषयान्तर्गत संबंधित अधिकारियों को सूचित किया जाता है";
+const QV_CAL_LEGACY = "dk;kZy; vkns'k fnukad mi;qZä fo\"k;kUrxZr lacaf/kr vf/kdkfj;ksa dks lwfpr fd;k tkrk gS";
 
 // Pure-JS SHA-256 fallback for non-HTTPS contexts (e.g. file:// or local LAN HTTP)
 function sha256Fallback(message) {
@@ -318,7 +324,7 @@ function editorCount() {
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
 }
 
-// Mobile Quick View live output drawer (justify-aware line + word Range scroll sync)
+// Mobile Quick View live output drawer (1:1 visual-line mirrored, font-calibrated & justify-aware)
 function tokenizeWords(text) {
   const words = [];
   const re = /\S+/g;
@@ -329,11 +335,40 @@ function tokenizeWords(text) {
   return words;
 }
 
+function tokenizeLineForAlignment(line, isLegacy) {
+  const raw = [];
+  const re = /\S+/g;
+  let match;
+  while ((match = re.exec(line)) !== null) {
+    raw.push({ start: match.index, end: match.index + match[0].length, text: match[0] });
+  }
+  if (!isLegacy || raw.length <= 1) return raw;
+  const merged = [];
+  for (let i = 0; i < raw.length; i++) {
+    const tok = raw[i];
+    if (tok.text === "%" && merged.length > 0) {
+      const prev = merged[merged.length - 1];
+      merged[merged.length - 1] = {
+        start: prev.start,
+        end: tok.end,
+        text: line.slice(prev.start, tok.end)
+      };
+    } else {
+      merged.push(tok);
+    }
+  }
+  return merged;
+}
+
 function clearQuickViewMirror() {
   if (qvMirrorEl) {
     qvMirrorEl.textContent = "";
   }
-  qvMirrorCache = { key: "", words: [] };
+  if (qvMeasureSpan) {
+    qvMeasureSpan.textContent = "";
+  }
+  qvMirrorCache = { key: "", words: [], vlines: null };
+  qvLineRenderState = { key: "", mode: "plain", vlines: [], activeIdx: -1, basePx: 18 };
 }
 
 function ensureQuickViewMirror(sourceEl) {
@@ -371,9 +406,64 @@ function ensureQuickViewMirror(sourceEl) {
     qvMirrorEl.style.direction = cs.direction;
     qvMirrorEl.lang = sourceEl.lang || "";
     qvMirrorEl.textContent = text;
-    qvMirrorCache = { key, words: tokenizeWords(text) };
+    qvMirrorCache = { key, words: tokenizeWords(text), vlines: null };
   }
   return qvMirrorEl;
+}
+
+function ensureMeasureSpan() {
+  if (!qvMeasureSpan) {
+    qvMeasureSpan = document.createElement("span");
+    qvMeasureSpan.className = "qv-measure-span";
+    qvMeasureSpan.setAttribute("aria-hidden", "true");
+    document.body.appendChild(qvMeasureSpan);
+  }
+  return qvMeasureSpan;
+}
+
+// Measure device-specific horizontal width ratio between DevLys 010 and system Unicode Devanagari
+function getCalibratedQuickViewFontSize(sourceEl, showingUnicode) {
+  const cs = window.getComputedStyle(sourceEl);
+  const sourcePx = parseFloat(cs.fontSize) || (showingUnicode ? 23 : 19);
+  const cacheKey = `${sourceEl.id}|${sourcePx.toFixed(1)}|${showingUnicode ? "u" : "l"}`;
+  if (qvFontCalibrationCache[cacheKey]) {
+    return qvFontCalibrationCache[cacheKey];
+  }
+
+  let ratio = showingUnicode ? 0.82 : 1.21;
+  try {
+    const span = ensureMeasureSpan();
+    const sysFont = window.getComputedStyle(document.body).fontFamily || "sans-serif";
+    const legacyFont = '"DevLys 010", sans-serif';
+
+    span.style.fontSize = sourcePx + "px";
+    span.style.fontWeight = cs.fontWeight;
+    span.style.fontKerning = "normal";
+    span.style.fontFeatureSettings = '"kern" 1';
+
+    span.style.fontFamily = showingUnicode ? legacyFont : sysFont;
+    span.lang = showingUnicode ? "" : "hi";
+    span.textContent = showingUnicode ? QV_CAL_LEGACY : QV_CAL_UNICODE;
+    const srcW = span.getBoundingClientRect().width;
+
+    span.style.fontFamily = showingUnicode ? sysFont : legacyFont;
+    span.lang = showingUnicode ? "hi" : "";
+    span.textContent = showingUnicode ? QV_CAL_UNICODE : QV_CAL_LEGACY;
+    const tgtW = span.getBoundingClientRect().width;
+
+    span.textContent = "";
+    if (srcW > 40 && tgtW > 40) {
+      ratio = srcW / tgtW;
+    }
+  } catch (e) {}
+
+  // Slight 0.98 breathing factor so most lines fit natively without shrinking
+  const rawBase = sourcePx * ratio * 0.98;
+  const minBase = showingUnicode ? 14 : 17;
+  const maxBase = showingUnicode ? 21 : 25;
+  const basePx = Math.round(Math.max(minBase, Math.min(maxBase, rawBase)) * 10) / 10;
+  qvFontCalibrationCache[cacheKey] = basePx;
+  return basePx;
 }
 
 function measureWordRectInNode(textNode, start, end, preferEnd) {
@@ -393,6 +483,399 @@ function measureWordRectInNode(textNode, start, end, preferEnd) {
   return (box && (box.width > 0 || box.height > 0)) ? box : null;
 }
 
+// Extract exact visual wrapped lines currently visible in the source textarea
+function extractSourceVisualLines(sourceEl, srcIsLegacy) {
+  const mirror = ensureQuickViewMirror(sourceEl);
+  if (qvMirrorCache.vlines) return qvMirrorCache.vlines;
+  if (qvMirrorCache.words.length > QV_MAX_VLINE_WORDS) return null;
+
+  const text = sourceEl.value;
+  const textNode = mirror.firstChild;
+  const cs = window.getComputedStyle(sourceEl);
+  const fontPx = parseFloat(cs.fontSize) || (srcIsLegacy ? 23 : 19);
+  const parsedLH = parseFloat(cs.lineHeight);
+  const linePx = Number.isFinite(parsedLH) ? parsedLH : fontPx * (srcIsLegacy ? 1.5 : 1.65);
+  const padTop = parseFloat(cs.paddingTop) || 10;
+  const mirrorTop = mirror.getBoundingClientRect().top;
+  const lineTol = Math.max(4, linePx * 0.45);
+
+  const paragraphs = text.split("\n");
+  const vlines = [];
+  let charOffset = 0;
+  let lastBottomY = padTop;
+
+  for (let p = 0; p < paragraphs.length; p++) {
+    const para = paragraphs[p];
+    const paraStart = charOffset;
+    const paraEnd = paraStart + para.length;
+    const tokens = tokenizeLineForAlignment(para, srcIsLegacy);
+
+    if (!tokens.length || !textNode) {
+      const topY = lastBottomY;
+      vlines.push({
+        paraIdx: p,
+        startChar: paraStart,
+        endChar: paraEnd,
+        wordStart: 0,
+        wordEnd: 0,
+        isBlank: true,
+        isWrapped: false,
+        topY,
+        midY: topY + linePx * 0.5
+      });
+      lastBottomY = topY + linePx;
+    } else {
+      const paraLines = [];
+      let curStartIdx = 0;
+      let curTop = null;
+      let curHeight = linePx;
+
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        const rect = measureWordRectInNode(textNode, paraStart + tok.start, paraStart + tok.end, false);
+        const relTop = rect ? (rect.top - mirrorTop) : lastBottomY;
+        const h = (rect && rect.height > 0) ? rect.height : linePx;
+
+        if (curTop === null) {
+          curTop = relTop;
+          curHeight = h;
+          curStartIdx = i;
+        } else if (Math.abs(relTop - curTop) > lineTol) {
+          paraLines.push({
+            paraIdx: p,
+            startChar: curStartIdx === 0 ? paraStart : (paraStart + tokens[curStartIdx].start),
+            endChar: paraStart + tokens[i - 1].end,
+            wordStart: curStartIdx,
+            wordEnd: i,
+            isBlank: false,
+            isWrapped: true,
+            topY: curTop,
+            midY: curTop + curHeight * 0.5
+          });
+          curStartIdx = i;
+          curTop = relTop;
+          curHeight = h;
+        }
+      }
+
+      if (curTop !== null) {
+        paraLines.push({
+          paraIdx: p,
+          startChar: curStartIdx === 0 ? paraStart : (paraStart + tokens[curStartIdx].start),
+          endChar: paraEnd,
+          wordStart: curStartIdx,
+          wordEnd: tokens.length,
+          isBlank: false,
+          isWrapped: false,
+          topY: curTop,
+          midY: curTop + curHeight * 0.5
+        });
+        lastBottomY = curTop + Math.max(curHeight, linePx);
+      }
+
+      for (let k = 0; k < paraLines.length; k++) {
+        vlines.push(paraLines[k]);
+      }
+    }
+
+    charOffset = paraEnd + 1;
+  }
+
+  qvMirrorCache.vlines = vlines;
+  return vlines;
+}
+
+// Preserve leading Tab/space indentation as NBSP while keeping inter-word spaces as regular spaces for word-spacing
+function formatQuickViewLineDisplay(seg) {
+  if (!seg) return { display: "\u00A0", spaceCount: 0, isBlank: true };
+  let lead = "";
+  let i = 0;
+  while (i < seg.length && (seg[i] === " " || seg[i] === "\t")) {
+    lead += seg[i] === "\t" ? "\u00A0\u00A0\u00A0\u00A0" : "\u00A0";
+    i++;
+  }
+  const rest = seg.slice(i).trimEnd();
+  if (!rest) return { display: "\u00A0", spaceCount: 0, isBlank: true };
+  // Collapse multi-space gaps cleanly so word-spacing distributes evenly; keep single ASCII spaces adjustable
+  const normalized = rest.replace(/[ \t]+/g, " ");
+  let spaceCount = 0;
+  for (let j = 0; j < normalized.length; j++) {
+    if (normalized[j] === " ") spaceCount++;
+  }
+  return { display: lead + normalized, spaceCount, isBlank: false };
+}
+
+// Map source visual lines 1:1 onto output paragraph tokens
+function buildMappedQuickViewLines(sourceVal, outputVal, srcVLines, srcIsLegacy) {
+  const srcParas = sourceVal.split("\n");
+  const outParas = outputVal.split("\n");
+  const sameParaCount = srcParas.length === outParas.length;
+
+  // Group visual lines by source paragraph index
+  const byPara = new Map();
+  for (let i = 0; i < srcVLines.length; i++) {
+    const vl = srcVLines[i];
+    let arr = byPara.get(vl.paraIdx);
+    if (!arr) {
+      arr = [];
+      byPara.set(vl.paraIdx, arr);
+    }
+    arr.push(i);
+  }
+
+  const mapped = new Array(srcVLines.length);
+  for (let p = 0; p < srcParas.length; p++) {
+    const indices = byPara.get(p) || [];
+    if (!indices.length) continue;
+
+    let outParaIdx = p;
+    if (!sameParaCount) {
+      outParaIdx = srcParas.length <= 1
+        ? 0
+        : Math.min(outParas.length - 1, Math.round((p / (srcParas.length - 1)) * (outParas.length - 1)));
+    }
+    const outPara = outParas[outParaIdx] || "";
+    const srcTokens = tokenizeLineForAlignment(srcParas[p], srcIsLegacy);
+    const outTokens = tokenizeLineForAlignment(outPara, !srcIsLegacy);
+
+    if (!outTokens.length) {
+      for (let k = 0; k < indices.length; k++) {
+        mapped[indices[k]] = "";
+      }
+      continue;
+    }
+
+    const leadMatch = outPara.match(/^[ \t]+/);
+    const leadIndent = leadMatch ? leadMatch[0] : "";
+    const nSrc = srcTokens.length;
+    const nOut = outTokens.length;
+    let prevOutEnd = 0;
+
+    for (let k = 0; k < indices.length; k++) {
+      const vIdx = indices[k];
+      const vl = srcVLines[vIdx];
+      let owStart = prevOutEnd;
+      let owEnd;
+
+      if (k === indices.length - 1) {
+        owEnd = nOut;
+      } else if (nSrc === nOut) {
+        owEnd = vl.wordEnd;
+      } else if (nSrc > 0) {
+        owEnd = Math.round((vl.wordEnd / nSrc) * nOut);
+      } else {
+        owEnd = Math.round(((k + 1) / indices.length) * nOut);
+      }
+      owEnd = Math.max(owStart, Math.min(nOut, owEnd));
+      prevOutEnd = owEnd;
+
+      let seg = "";
+      if (owStart < owEnd) {
+        seg = outPara.slice(outTokens[owStart].start, outTokens[owEnd - 1].end);
+      }
+      if (k === 0 && leadIndent && seg) {
+        seg = leadIndent + seg;
+      }
+      mapped[vIdx] = seg;
+    }
+  }
+  return mapped;
+}
+
+// Compute single-line word-spacing (preferred) and gentle font-size fit without touching Devanagari letter-spacing
+function computeLineFit(measuredW, boxW, spaceCount, isWrapped, basePx) {
+  if (boxW <= 20 || measuredW <= 0) {
+    return { wordSpacing: "", fontSize: "", allowWrap: false };
+  }
+
+  if (measuredW <= boxW) {
+    if (isWrapped && spaceCount >= 1) {
+      const fillRatio = measuredW / boxW;
+      if (fillRatio >= 0.55) {
+        const extra = (boxW - measuredW) / spaceCount;
+        const maxExpand = basePx * 0.65;
+        const ws = Math.min(extra, maxExpand);
+        if (ws > 0.15) {
+          return { wordSpacing: ws.toFixed(2) + "px", fontSize: "", allowWrap: false };
+        }
+      }
+    }
+    return { wordSpacing: "", fontSize: "", allowWrap: false };
+  }
+
+  const overflow = measuredW - boxW;
+  const maxTightenPerGap = basePx * 0.14;
+  const maxTightenTotal = spaceCount * maxTightenPerGap;
+
+  if (spaceCount >= 1 && overflow <= maxTightenTotal) {
+    const ws = -(overflow / spaceCount);
+    return { wordSpacing: ws.toFixed(2) + "px", fontSize: "", allowWrap: false };
+  }
+
+  const effectiveW = Math.max(1, measuredW - maxTightenTotal);
+  const minPx = Math.max(11.5, Math.round(basePx * 0.72 * 10) / 10);
+  const neededPx = basePx * (boxW / effectiveW) * 0.99;
+
+  if (neededPx >= minPx) {
+    return {
+      wordSpacing: spaceCount >= 1 ? "-0.14em" : "",
+      fontSize: neededPx.toFixed(2) + "px",
+      allowWrap: false
+    };
+  }
+
+  return { wordSpacing: "", fontSize: minPx.toFixed(1) + "px", allowWrap: true };
+}
+
+function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, basePx) {
+  const srcIsLegacy = !showingUnicode;
+  const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
+  if (!srcVLines || !srcVLines.length) return false;
+
+  const lineHeightRatio = showingUnicode ? 1.5 : 1.45;
+  const rowPx = Math.round(basePx * lineHeightRatio);
+  const renderKey = [
+    sourceEl.id, sourceEl.clientWidth, content.clientWidth, basePx,
+    sourceEl.value, outputVal
+  ].join("\u0001");
+
+  if (qvLineRenderState.mode === "lines" && qvLineRenderState.key === renderKey) {
+    return true;
+  }
+
+  const mappedLines = buildMappedQuickViewLines(sourceEl.value, outputVal, srcVLines, srcIsLegacy);
+  const frag = document.createDocumentFragment();
+  const lineEntries = [];
+
+  for (let i = 0; i < srcVLines.length; i++) {
+    const vl = srcVLines[i];
+    const fmt = formatQuickViewLineDisplay(mappedLines[i] || "");
+    const rowEl = document.createElement("span");
+    rowEl.className = "qv-line";
+    rowEl.style.minHeight = rowPx + "px";
+    rowEl.style.lineHeight = rowPx + "px";
+
+    const textSpan = document.createElement("span");
+    textSpan.className = "qv-line-text";
+    textSpan.textContent = fmt.display;
+    rowEl.appendChild(textSpan);
+    frag.appendChild(rowEl);
+
+    lineEntries.push({
+      rowEl,
+      textSpan,
+      spaceCount: fmt.spaceCount,
+      isBlank: fmt.isBlank,
+      isWrapped: vl.isWrapped
+    });
+  }
+
+  content.classList.add("qv-line-mode");
+  content.style.fontSize = basePx + "px";
+  content.style.lineHeight = String(lineHeightRatio);
+  content.textContent = "";
+  content.appendChild(frag);
+
+  // Single batched READ pass to avoid layout thrashing
+  const cs = window.getComputedStyle(content);
+  const padL = parseFloat(cs.paddingLeft) || 12;
+  const padR = parseFloat(cs.paddingRight) || 12;
+  const innerW = Math.max(40, content.clientWidth - padL - padR - 2);
+  const widths = new Array(lineEntries.length);
+  for (let i = 0; i < lineEntries.length; i++) {
+    widths[i] = lineEntries[i].isBlank ? 0 : lineEntries[i].textSpan.getBoundingClientRect().width;
+  }
+
+  // Single batched WRITE pass applying word-spacing / gentle font-size fit
+  for (let i = 0; i < lineEntries.length; i++) {
+    const entry = lineEntries[i];
+    if (entry.isBlank || widths[i] <= 0) continue;
+    const fit = computeLineFit(widths[i], innerW, entry.spaceCount, entry.isWrapped, basePx);
+    if (fit.wordSpacing) entry.rowEl.style.wordSpacing = fit.wordSpacing;
+    if (fit.fontSize) entry.rowEl.style.fontSize = fit.fontSize;
+    if (fit.allowWrap) {
+      entry.rowEl.classList.add("qv-line-wrap");
+      entry.rowEl.style.lineHeight = String(lineHeightRatio);
+    }
+  }
+
+  qvLineRenderState = {
+    key: renderKey,
+    mode: "lines",
+    vlines: srcVLines,
+    activeIdx: -1,
+    basePx
+  };
+  return true;
+}
+
+function setQuickViewActiveLine(content, idx) {
+  if (qvLineRenderState.mode !== "lines") return;
+  if (qvLineRenderState.activeIdx === idx) return;
+  const prev = qvLineRenderState.activeIdx >= 0 ? content.children[qvLineRenderState.activeIdx] : null;
+  if (prev) prev.classList.remove("qv-line-active");
+  const next = idx >= 0 ? content.children[idx] : null;
+  if (next) next.classList.add("qv-line-active");
+  qvLineRenderState.activeIdx = idx;
+}
+
+function findVisualLineForCaret(vlines, caret, totalLen) {
+  if (!vlines.length) return -1;
+  if (caret <= 0) return 0;
+  if (caret >= totalLen) return vlines.length - 1;
+  for (let i = 0; i < vlines.length; i++) {
+    if (caret >= vlines[i].startChar && caret <= vlines[i].endChar) {
+      return i;
+    }
+    if (caret < vlines[i].startChar) {
+      return Math.max(0, i - 1);
+    }
+  }
+  return vlines.length - 1;
+}
+
+function findVisualLineAtScrollY(sourceEl, vlines, targetY) {
+  if (!vlines.length) return 0;
+  const mirror = ensureQuickViewMirror(sourceEl);
+  const mirrorH = mirror.scrollHeight;
+  const sourceH = sourceEl.scrollHeight;
+  const scaledY = (sourceH > 0 && mirrorH > 0) ? (targetY * (mirrorH / sourceH)) : targetY;
+
+  let lo = 0;
+  let hi = vlines.length - 1;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const dist = Math.abs(vlines[mid].midY - scaledY);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = mid;
+    }
+    if (vlines[mid].midY < scaledY) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return bestIdx;
+}
+
+function scrollQuickViewToLineIndex(content, vIdx, viewportAnchorRatio) {
+  const maxScroll = content.scrollHeight - content.clientHeight;
+  if (maxScroll <= 0) {
+    content.scrollTop = 0;
+    return;
+  }
+  const lineEl = content.children[vIdx];
+  if (!lineEl) return;
+  const targetTop = Math.round(
+    lineEl.offsetTop - viewportAnchorRatio * Math.max(0, content.clientHeight - lineEl.offsetHeight)
+  );
+  content.scrollTop = Math.max(0, Math.min(maxScroll, targetTop));
+}
+
+// Fallback scroll sync for very large documents (> QV_MAX_VLINE_WORDS words)
 function findSourceCharAtScrollY(sourceEl, targetY) {
   const mirror = ensureQuickViewMirror(sourceEl);
   const textNode = mirror.firstChild;
@@ -581,15 +1064,61 @@ function syncQuickViewScroll(mode = "caret") {
   const sourceEl = $(activeMobileField);
   if (!sourceEl) return;
 
-  const maxScroll = content.scrollHeight - content.clientHeight;
-  if (maxScroll <= 0) {
+  const showingUnicode = activeMobileField === "legacy_text";
+  const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
+  if (!outputVal) {
     content.scrollTop = 0;
     return;
   }
 
-  const showingUnicode = activeMobileField === "legacy_text";
-  const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
-  if (!outputVal) {
+  const maxScroll = content.scrollHeight - content.clientHeight;
+
+  // Fast, exact 1:1 visual-line sync when in line mode
+  if (qvLineRenderState.mode === "lines" && qvLineRenderState.vlines.length > 0) {
+    const vlines = qvLineRenderState.vlines;
+    if (mode === "scroll") {
+      if (maxScroll <= 0) {
+        content.scrollTop = 0;
+        return;
+      }
+      const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
+      if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
+        content.scrollTop = 0;
+        return;
+      }
+      if (sourceEl.scrollTop >= sourceMax - 1) {
+        content.scrollTop = maxScroll;
+        return;
+      }
+      const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
+      const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
+      const vIdx = findVisualLineAtScrollY(sourceEl, vlines, sampleY);
+      scrollQuickViewToLineIndex(content, vIdx, scrollFraction);
+      return;
+    }
+
+    const start = sourceEl.selectionStart ?? sourceEl.value.length;
+    const caret = sourceEl.selectionEnd ?? sourceEl.value.length;
+    lastSyncedCaret = { field: activeMobileField, start, end: caret };
+    const vIdx = findVisualLineForCaret(vlines, caret, sourceEl.value.length);
+    setQuickViewActiveLine(content, vIdx);
+
+    if (maxScroll <= 0) {
+      content.scrollTop = 0;
+      return;
+    }
+    if (vIdx <= 0) {
+      content.scrollTop = 0;
+    } else if (vIdx >= vlines.length - 1 || !sourceEl.value.slice(caret).trim()) {
+      content.scrollTop = maxScroll;
+    } else {
+      scrollQuickViewToLineIndex(content, vIdx, 0.5);
+    }
+    return;
+  }
+
+  // Large-document fallback (> QV_MAX_VLINE_WORDS words)
+  if (maxScroll <= 0) {
     content.scrollTop = 0;
     return;
   }
@@ -645,6 +1174,8 @@ function updateQuickView(shouldSyncScroll = true) {
   const drawer = $("quickViewDrawer");
   const content = $("quickViewContent");
   if (!drawer || !content || !quickViewOpen || !activeMobileField) return;
+  const sourceEl = $(activeMobileField);
+  if (!sourceEl) return;
 
   const showingUnicode = activeMobileField === "legacy_text";
   const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
@@ -654,22 +1185,33 @@ function updateQuickView(shouldSyncScroll = true) {
   $("quickViewCount").textContent = len + (len === 1 ? " char" : " chars");
 
   if (outputVal) {
-    if (content.textContent !== outputVal) {
-      content.textContent = outputVal;
-    }
     content.classList.remove("empty");
     content.classList.toggle("legacy-font", !showingUnicode);
     content.lang = showingUnicode ? "hi" : "";
+    const basePx = getCalibratedQuickViewFontSize(sourceEl, showingUnicode);
+    const renderedLines = renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, basePx);
+    if (!renderedLines) {
+      content.classList.remove("qv-line-mode");
+      content.style.fontSize = basePx + "px";
+      content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
+      if (qvLineRenderState.mode !== "plain" || content.textContent !== outputVal) {
+        content.textContent = outputVal;
+      }
+      qvLineRenderState = { key: "", mode: "plain", vlines: [], activeIdx: -1, basePx };
+    }
   } else {
+    content.classList.remove("qv-line-mode", "legacy-font");
+    content.classList.add("empty");
+    content.style.fontSize = "";
+    content.style.lineHeight = "";
+    content.lang = "";
     const emptyMsg = autoConvertEnabled
       ? "Live converted output will appear here…"
       : "Tap Convert to preview output…";
-    if (content.textContent !== emptyMsg) {
+    if (qvLineRenderState.mode !== "empty" || content.textContent !== emptyMsg) {
       content.textContent = emptyMsg;
     }
-    content.classList.add("empty");
-    content.classList.remove("legacy-font");
-    content.lang = "";
+    qvLineRenderState = { key: "", mode: "empty", vlines: [], activeIdx: -1, basePx: 18 };
   }
 
   if (shouldSyncScroll) {
@@ -768,6 +1310,9 @@ function setAppHeight() {
     const qvHeight = Math.max(84, Math.min(144, Math.round(usable * 0.34), Math.max(84, usable - 144)));
     document.documentElement.style.setProperty("--app-height", `${vh}px`);
     document.documentElement.style.setProperty("--qv-height", `${qvHeight}px`);
+    if (quickViewOpen && activeMobileField) {
+      updateQuickView(true);
+    }
   }
   if (window.scrollY !== 0) window.scrollTo(0, 0);
   syncWorkspaceScroll();
@@ -1870,6 +2415,17 @@ document.addEventListener("DOMContentLoaded", () => {
       saveRecentDraft();
     }
   });
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      qvFontCalibrationCache = {};
+      qvMirrorCache.key = "";
+      qvLineRenderState.key = "";
+      if (quickViewOpen && activeMobileField) {
+        updateQuickView(true);
+      }
+    }).catch(() => {});
+  }
 
   setAppHeight();
   updateCount();
