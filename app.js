@@ -36,6 +36,11 @@ let activeMobileField = null;
 let quickViewScrollRaf = null;
 let quickViewPendingMode = null;
 let lastQuickViewInputTs = 0;
+let lastManualScrollTs = 0;
+let lastSyncedCaret = { field: null, start: -1, end: -1 };
+let autoConvertFirstPendingTs = 0;
+let lastAppliedVh = 0;
+let lastAppliedVw = 0;
 let qvMirrorEl = null;
 let qvMirrorCache = { key: "", words: [] };
 
@@ -394,7 +399,11 @@ function findSourceCharAtScrollY(sourceEl, targetY) {
   const words = qvMirrorCache.words;
   if (!textNode || !words.length) return null;
 
+  const mirrorH = mirror.scrollHeight;
+  const sourceH = sourceEl.scrollHeight;
+  const scaledY = (sourceH > 0 && mirrorH > 0) ? (targetY * (mirrorH / sourceH)) : targetY;
   const mirrorTop = mirror.getBoundingClientRect().top;
+
   let lo = 0;
   let hi = words.length - 1;
   let bestIdx = 0;
@@ -406,12 +415,12 @@ function findSourceCharAtScrollY(sourceEl, targetY) {
     const rect = measureWordRectInNode(textNode, w.start, w.end, false);
     if (!rect) break;
     const midY = (rect.top - mirrorTop) + rect.height * 0.5;
-    const dist = Math.abs(midY - targetY);
+    const dist = Math.abs(midY - scaledY);
     if (dist < bestDist) {
       bestDist = dist;
       bestIdx = mid;
     }
-    if (midY < targetY) {
+    if (midY < scaledY) {
       lo = mid + 1;
     } else {
       hi = mid - 1;
@@ -606,19 +615,19 @@ function syncQuickViewScroll(mode = "caret") {
     return;
   }
 
+  const start = sourceEl.selectionStart ?? sourceEl.value.length;
   const caret = sourceEl.selectionEnd ?? sourceEl.value.length;
+  lastSyncedCaret = { field: activeMobileField, start, end: caret };
   scrollQuickViewToSourceChar(sourceEl, content, outputVal, caret, 0.5);
 }
 
 function scheduleQuickViewScroll(mode = "caret") {
   if (!quickViewOpen || !activeMobileField) return;
-  // Let pending caret sync win over concurrent browser-triggered scroll events
-  if (mode === "scroll" && quickViewPendingMode === "caret") return;
+  const recentManualScroll = (Date.now() - lastManualScrollTs) < 1200;
+  if (mode === "scroll" && quickViewPendingMode === "caret" && !recentManualScroll) return;
   quickViewPendingMode = mode;
 
-  if (mode === "caret") {
-    syncQuickViewScroll("caret");
-  }
+  syncQuickViewScroll(mode);
   if (typeof requestAnimationFrame === "function") {
     if (quickViewScrollRaf !== null) cancelAnimationFrame(quickViewScrollRaf);
     quickViewScrollRaf = requestAnimationFrame(() => {
@@ -629,7 +638,6 @@ function scheduleQuickViewScroll(mode = "caret") {
     });
   } else {
     quickViewPendingMode = null;
-    if (mode !== "caret") syncQuickViewScroll(mode);
   }
 }
 
@@ -677,6 +685,7 @@ function setQuickViewOpen(open) {
       quickViewScrollRaf = null;
     }
     quickViewPendingMode = null;
+    lastSyncedCaret = { field: null, start: -1, end: -1 };
     clearQuickViewMirror();
   }
   document.body.classList.toggle("quick-view-open", quickViewOpen);
@@ -704,6 +713,7 @@ function setMobileFocusMode(fieldId) {
   const editorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
   const isMobile = window.innerWidth < 900;
   const nextField = (!editorOpen && isMobile && (fieldId === "legacy_text" || fieldId === "unicode_text")) ? fieldId : null;
+  const fieldChanged = nextField !== activeMobileField;
   activeMobileField = nextField;
 
   document.body.classList.toggle("kb-focus-legacy", nextField === "legacy_text");
@@ -711,8 +721,8 @@ function setMobileFocusMode(fieldId) {
 
   if (!nextField && quickViewOpen) {
     setQuickViewOpen(false);
-  } else if (nextField && quickViewOpen) {
-    updateQuickView();
+  } else if (fieldChanged && nextField && quickViewOpen) {
+    updateQuickView(true);
   }
 
   document.body.scrollTop = 0;
@@ -750,7 +760,15 @@ function setAppHeight() {
     maxViewportHeight = vh;
     lastViewportWidth = vw;
   }
-  document.documentElement.style.setProperty("--app-height", `${vh}px`);
+  const sizeChanged = vh !== lastAppliedVh || vw !== lastAppliedVw;
+  if (sizeChanged) {
+    lastAppliedVh = vh;
+    lastAppliedVw = vw;
+    const usable = Math.max(160, vh - 51);
+    const qvHeight = Math.max(84, Math.min(144, Math.round(usable * 0.34), Math.max(84, usable - 144)));
+    document.documentElement.style.setProperty("--app-height", `${vh}px`);
+    document.documentElement.style.setProperty("--qv-height", `${qvHeight}px`);
+  }
   if (window.scrollY !== 0) window.scrollTo(0, 0);
   syncWorkspaceScroll();
 }
@@ -1032,6 +1050,7 @@ function scheduleAutoConvert(sourceId, immediate = false) {
   if (!autoConvertEnabled || isAutoConverting) return;
   clearTimeout(autoConvertTimer);
   const run = () => {
+    autoConvertFirstPendingTs = 0;
     isAutoConverting = true;
     try {
       if (sourceId === "legacy_text") {
@@ -1050,8 +1069,18 @@ function scheduleAutoConvert(sourceId, immediate = false) {
   };
   if (immediate) {
     run();
+    return;
+  }
+  const now = Date.now();
+  if (!autoConvertFirstPendingTs) {
+    autoConvertFirstPendingTs = now;
+  }
+  const delay = quickViewOpen ? 90 : 180;
+  const maxWait = quickViewOpen ? 140 : 400;
+  if ((now - autoConvertFirstPendingTs) >= maxWait) {
+    run();
   } else {
-    autoConvertTimer = setTimeout(run, 180);
+    autoConvertTimer = setTimeout(run, delay);
   }
 }
 
@@ -1618,6 +1647,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("legacy_text").addEventListener("input", e => {
     lastQuickViewInputTs = Date.now();
+    lastManualScrollTs = 0;
     updateCount();
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -1628,6 +1658,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("unicode_text").addEventListener("input", e => {
     lastQuickViewInputTs = Date.now();
+    lastManualScrollTs = 0;
     updateCount();
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -1770,18 +1801,31 @@ document.addEventListener("DOMContentLoaded", () => {
       clearTimeout(kbFocusBlurTimer);
       kbFocusBlurTimer = setTimeout(setAppHeight, 140);
     });
+    const markManualScroll = () => {
+      if (quickViewOpen && activeMobileField === id) {
+        lastManualScrollTs = Date.now();
+      }
+    };
+    el.addEventListener("touchstart", markManualScroll, { passive: true });
+    el.addEventListener("touchmove", markManualScroll, { passive: true });
+    el.addEventListener("wheel", markManualScroll, { passive: true });
     el.addEventListener("scroll", () => {
-      if (quickViewOpen && activeMobileField === id && (Date.now() - lastQuickViewInputTs) > 250) {
+      if (!quickViewOpen || activeMobileField !== id) return;
+      const now = Date.now();
+      const manualScroll = (now - lastManualScrollTs) < 1500;
+      if (manualScroll || (now - lastQuickViewInputTs) > 150) {
         scheduleQuickViewScroll("scroll");
       }
     }, { passive: true });
     el.addEventListener("click", () => {
       if (quickViewOpen && activeMobileField === id) {
+        lastManualScrollTs = 0;
         scheduleQuickViewScroll("caret");
       }
     });
     el.addEventListener("keyup", () => {
       if (quickViewOpen && activeMobileField === id) {
+        lastManualScrollTs = 0;
         scheduleQuickViewScroll("caret");
       }
     });
@@ -1789,9 +1833,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.addEventListener("selectionchange", () => {
     if (!quickViewOpen || !activeMobileField) return;
-    if (document.activeElement && document.activeElement.id === activeMobileField) {
-      scheduleQuickViewScroll("caret");
+    const active = document.activeElement;
+    if (!active || active.id !== activeMobileField) return;
+    const start = active.selectionStart ?? -1;
+    const end = active.selectionEnd ?? -1;
+    if (
+      lastSyncedCaret.field === activeMobileField &&
+      lastSyncedCaret.start === start &&
+      lastSyncedCaret.end === end
+    ) {
+      return;
     }
+    lastManualScrollTs = 0;
+    scheduleQuickViewScroll("caret");
   });
 
   if (window.visualViewport) {
