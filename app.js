@@ -110,15 +110,11 @@ function syncInertState() {
 function setPasswordVisible(visible) {
   const input = $("pwd");
   const btn = $("togglePwd");
-  const showIcon = $("pwdEyeShow");
-  const hideIcon = $("pwdEyeHide");
   if (!input || !btn) return;
   input.type = visible ? "text" : "password";
   btn.setAttribute("aria-pressed", String(visible));
   btn.setAttribute("aria-label", visible ? "Hide password" : "Show password");
   btn.title = visible ? "Hide password" : "Show password";
-  if (showIcon) showIcon.hidden = visible;
-  if (hideIcon) hideIcon.hidden = !visible;
 }
 
 function isUnlocked() {

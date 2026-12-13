@@ -926,7 +926,13 @@ textarea::placeholder {
   opacity: 1;
 }
 
+.password-card input::-ms-reveal,
+.password-card input::-ms-clear {
+  display: none;
+}
+
 .pwd-toggle {
+  --pwd-toggle-bg: var(--surface-alt);
   position: absolute;
   top: 50%;
   right: 4px;
@@ -934,18 +940,99 @@ textarea::placeholder {
   width: 36px;
   height: 36px;
   padding: 0;
-  border-radius: 8px;
-  background: transparent;
+  border-radius: 9px;
+  background: var(--pwd-toggle-bg);
   color: var(--muted);
 }
 
 .pwd-toggle:hover {
-  background: var(--quiet-hover);
+  --pwd-toggle-bg: #edf2f7;
   color: var(--text);
 }
 
+html[data-theme="dark"] .pwd-toggle:hover {
+  --pwd-toggle-bg: #1b2a3c;
+  color: var(--text);
+}
+
+.pwd-toggle[aria-pressed="true"] {
+  --pwd-toggle-bg: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+}
+
+.pwd-toggle[aria-pressed="true"]:hover {
+  --pwd-toggle-bg: var(--primary-soft-hover);
+  color: var(--primary-soft-text);
+}
+
 .pwd-toggle:active:not(:disabled) {
-  transform: translateY(-50%) scale(0.96);
+  transform: translateY(-50%) scale(0.94);
+}
+
+.pwd-eye-ic {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.pwd-eye-ic .eye-outline,
+.pwd-eye-ic .eye-pupil,
+.pwd-eye-ic .eye-dot {
+  transform-origin: 12px 12px;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+
+.pwd-eye-ic .eye-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.pwd-toggle:hover:not([aria-pressed="true"]) .eye-dot {
+  transform: scale(1.22);
+}
+
+.pwd-eye-ic .eye-slash-gap {
+  stroke: var(--pwd-toggle-bg);
+  stroke-width: 4.5;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  opacity: 0;
+  transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, stroke 0.15s ease;
+}
+
+.pwd-eye-ic .eye-slash {
+  stroke: currentColor;
+  stroke-width: 1.95;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  opacity: 0;
+  transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+}
+
+.pwd-toggle[aria-pressed="true"] .eye-outline {
+  transform: scaleY(0.92);
+}
+
+.pwd-toggle[aria-pressed="true"] .eye-pupil {
+  transform: scale(0.84);
+  opacity: 0.78;
+}
+
+.pwd-toggle[aria-pressed="true"] .eye-dot {
+  transform: scale(0);
+  opacity: 0;
+}
+
+.pwd-toggle[aria-pressed="true"] .eye-slash-gap,
+.pwd-toggle[aria-pressed="true"] .eye-slash {
+  stroke-dashoffset: 0;
+  opacity: 1;
 }
 
 .password-card .btn-primary {
