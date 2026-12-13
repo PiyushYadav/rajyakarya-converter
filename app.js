@@ -20,10 +20,14 @@ const EDITOR_FONT_SIZES = {
 };
 
 let activeField = null;
+let editorAutoSwitched = false;
+let editorHeaderKind = "editor";
 let currentEditorSize = "M";
 let lastFocusedBeforeEditor = null;
 let lastFocusedBeforeRecent = null;
 let editorSnapshotBeforeOpen = null;
+let mismatchCheckTimer = null;
+let lastMismatchToast = { field: null, value: "" };
 let flashTimer = null;
 let toastActionHandler = null;
 let autoConvertTimer = null;
@@ -194,6 +198,8 @@ function lockApp() {
   }
 
   draftNeedsFreshStart = false;
+  cancelPendingConversions();
+  lastMismatchToast = { field: null, value: "" };
   hideToast();
   setQuickViewOpen(false, false);
   clearAllMirrors();
@@ -2563,12 +2569,15 @@ function createMainDeltaHistory() {
 }
 
 const mainHistory = createMainDeltaHistory();
-const editorHistory = createHistoryManager((a, b) => a.field === b.field && a.value === b.value);
+const editorHistory = createHistoryManager(
+  (a, b) => a.field === b.field && a.value === b.value && a.headerKind === b.headerKind
+);
 
 function captureEditorState() {
   const fullEditor = $("fullEditor");
   return {
     field: activeField,
+    headerKind: editorHeaderKind,
     value: fullEditor.value,
     selStart: fullEditor.selectionStart ?? fullEditor.value.length,
     selEnd: fullEditor.selectionEnd ?? fullEditor.value.length
@@ -2622,6 +2631,7 @@ function applyMainDelta(entry, direction, message) {
   if (!entry) return;
   const isUndo = direction === "undo";
   cancelPendingConversions();
+  lastMismatchToast = { field: null, value: "" };
   isProgrammaticEdit = true;
   let focusId = null;
   try {
@@ -2733,19 +2743,82 @@ function setEditorConvertLabel(isLegacy) {
   }
 }
 
+function applyEditorFieldUI(fieldId, kind = "editor") {
+  activeField = fieldId;
+  editorHeaderKind = kind;
+  editorAutoSwitched = kind === "detected";
+  const isLegacy = activeField === "legacy_text";
+  const fullEditor = $("fullEditor");
+  if (fullEditor) {
+    fullEditor.classList.toggle("legacy-font", isLegacy);
+    fullEditor.lang = isLegacy ? "" : "hi";
+    fullEditor.placeholder = isLegacy
+      ? "nsoY;kl 010 Q+‚UV ;gk¡ Hkjsa"
+      : "यूनिकोड / मंगल फ़ॉन्ट यहाँ भरें";
+  }
+  applyEditorFontSize(null, false);
+  const titleEl = $("editorTitle");
+  const badgeEl = $("editorDetectBadge");
+  if (titleEl) {
+    if (kind === "result") {
+      titleEl.textContent = isLegacy ? "DevLys 010 Result" : "Unicode / Mangal Result";
+    } else if (kind === "detected") {
+      titleEl.textContent = isLegacy ? "DevLys 010" : "Unicode / Mangal";
+    } else {
+      titleEl.textContent = isLegacy ? "DevLys 010 Editor" : "Unicode / Mangal Editor";
+    }
+  }
+  if (badgeEl) {
+    const showBadge = kind === "detected";
+    badgeEl.hidden = !showBadge;
+    if (showBadge) {
+      badgeEl.title = isLegacy ? "Auto-detected DevLys 010" : "Auto-detected Unicode";
+      badgeEl.setAttribute("aria-label", badgeEl.title);
+    }
+  }
+  setEditorConvertLabel(isLegacy);
+}
+
+function syncEditorScriptFromContent(announceSwitch = false) {
+  if (!activeField || !$("editorOverlay").classList.contains("open")) return false;
+  const fullEditor = $("fullEditor");
+  const val = fullEditor.value;
+
+  if (!val.trim()) {
+    if (editorAutoSwitched && editorSnapshotBeforeOpen && editorSnapshotBeforeOpen.field) {
+      applyEditorFieldUI(editorSnapshotBeforeOpen.field, "editor");
+      editorCount();
+      return true;
+    }
+    return false;
+  }
+
+  const detected = detectPastedScript(val);
+  const expectedField = detected === "unicode"
+    ? "unicode_text"
+    : (detected === "legacy" ? "legacy_text" : null);
+
+  if (expectedField && expectedField !== activeField) {
+    const origField = editorSnapshotBeforeOpen ? editorSnapshotBeforeOpen.field : null;
+    const nextKind = (origField && expectedField === origField) ? "editor" : "detected";
+    applyEditorFieldUI(expectedField, nextKind);
+    editorCount();
+    if (announceSwitch) {
+      const label = expectedField === "unicode_text" ? "Unicode" : "DevLys 010";
+      flash(`Detected ${label} — switched to ${label} editor`);
+    }
+    return true;
+  }
+  return false;
+}
+
 function applyEditorSnapshot(snap, message) {
   if (!snap) return;
   isProgrammaticEdit = true;
   try {
-    activeField = snap.field;
     const fullEditor = $("fullEditor");
     fullEditor.value = snap.value;
-    const isLegacy = activeField === "legacy_text";
-    fullEditor.classList.toggle("legacy-font", isLegacy);
-    fullEditor.lang = isLegacy ? "" : "hi";
-    applyEditorFontSize(null, false);
-    $("editorTitle").textContent = isLegacy ? "DevLys 010 Editor" : "Unicode / Mangal Editor";
-    setEditorConvertLabel(isLegacy);
+    applyEditorFieldUI(snap.field, snap.headerKind || "editor");
     fullEditor.focus();
     if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
       fullEditor.setSelectionRange(snap.selStart, snap.selEnd);
@@ -2798,7 +2871,115 @@ function applyAutoConvert(enabled, save = true) {
   }
 }
 
-function runAutoConvertNow(sourceId) {
+function fixAndConvertMainBox(wrongId, rightId) {
+  const wrongEl = $(wrongId);
+  const rightEl = $(rightId);
+  if (!wrongEl || !rightEl) return;
+  const sourceVal = wrongEl.value;
+  if (!sourceVal.trim()) return;
+
+  draftNeedsFreshStart = false;
+  cancelPendingConversions();
+  mainHistory.flush();
+  const beforeLegacy = $("legacy_text").value;
+  const beforeUnicode = $("unicode_text").value;
+
+  isProgrammaticEdit = true;
+  try {
+    rightEl.value = sourceVal;
+    if (rightId === "unicode_text") {
+      Convert_to_Kritidev_010();
+    } else {
+      convert_to_unicode();
+    }
+    lastMasterPane = rightId;
+    lastMismatchToast = { field: null, value: "" };
+    syncAllKnownFieldStates();
+    updateCount({ instantScroll: true });
+    saveDraft();
+    saveRecentDraft();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+
+  commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, rightId);
+
+  if (document.body.classList.contains("kb-focus-legacy") || document.body.classList.contains("kb-focus-unicode")) {
+    setMobileFocusMode(rightId);
+  }
+  try {
+    rightEl.focus();
+    rightEl.setSelectionRange(sourceVal.length, sourceVal.length);
+  } catch (e) {}
+
+  if (isOppositePaneVisible(rightId)) {
+    refreshMainPaneMirror(rightId, false);
+  } else if (quickViewOpen) {
+    updateQuickView(true, true);
+    ensureSourceCaretVisible(rightEl);
+  }
+
+  const outLabel = wrongId === "legacy_text" ? "DevLys 010" : "Unicode";
+  flash(`Fixed & converted to ${outLabel}`, {
+    actionLabel: "Copy",
+    onAction: () => {
+      const outBtn = document.querySelector(`[data-copy="${wrongId}"]`);
+      copyValue($(wrongId).value, outBtn, { label: `Copied ${outLabel}`, clearTarget: "main" });
+    },
+    duration: 4200
+  });
+}
+
+function checkMainBoxScriptMismatch(sourceId) {
+  if (!sourceId || !isUnlocked()) return;
+  if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) return;
+  const el = $(sourceId);
+  if (!el) return;
+  const val = el.value;
+  if (!val.trim()) {
+    if (lastMismatchToast.field === sourceId) {
+      lastMismatchToast = { field: null, value: "" };
+    }
+    return;
+  }
+  const detected = detectPastedScript(val);
+  const isMismatch = (sourceId === "legacy_text" && detected === "unicode") ||
+    (sourceId === "unicode_text" && detected === "legacy");
+  if (!isMismatch) {
+    if (lastMismatchToast.field === sourceId) {
+      lastMismatchToast = { field: null, value: "" };
+    }
+    return;
+  }
+  if (lastMismatchToast.field === sourceId && lastMismatchToast.value === val) {
+    return;
+  }
+  lastMismatchToast = { field: sourceId, value: val };
+  const rightId = otherPaneId(sourceId);
+  const msg = sourceId === "legacy_text"
+    ? "Unicode typed in DevLys box"
+    : "DevLys typed in Unicode box";
+  flash(msg, {
+    actionLabel: "Fix & Convert",
+    onAction: () => {
+      hideToast();
+      fixAndConvertMainBox(sourceId, rightId);
+    },
+    duration: 5500
+  });
+}
+
+function scheduleMainMismatchCheck(sourceId) {
+  clearTimeout(mismatchCheckTimer);
+  mismatchCheckTimer = null;
+  if (!sourceId) return;
+  mismatchCheckTimer = setTimeout(() => {
+    mismatchCheckTimer = null;
+    checkMainBoxScriptMismatch(sourceId);
+  }, QUICKVIEW_PAUSE_MS);
+}
+
+function runAutoConvertNow(sourceId, checkMismatch = false) {
   if (!sourceId || !autoConvertEnabled || isAutoConverting) return;
   clearTimeout(autoConvertTimer);
   autoConvertTimer = null;
@@ -2821,12 +3002,17 @@ function runAutoConvertNow(sourceId) {
   } finally {
     isAutoConverting = false;
   }
+  if (checkMismatch) {
+    checkMainBoxScriptMismatch(sourceId);
+  }
 }
 
 function cancelPendingConversions() {
   clearTimeout(autoConvertTimer);
   autoConvertTimer = null;
   autoConvertPendingSource = null;
+  clearTimeout(mismatchCheckTimer);
+  mismatchCheckTimer = null;
   clearTimeout(qvPauseTimer);
   qvPauseTimer = null;
   clearTimeout(panePauseTimer);
@@ -2837,7 +3023,7 @@ function cancelPendingConversions() {
 
 function flushAutoConvert() {
   if (autoConvertTimer && autoConvertPendingSource) {
-    runAutoConvertNow(autoConvertPendingSource);
+    runAutoConvertNow(autoConvertPendingSource, false);
   }
 }
 
@@ -2846,7 +3032,7 @@ function scheduleAutoConvert(sourceId, immediate = false) {
   clearTimeout(autoConvertTimer);
   autoConvertTimer = null;
   if (immediate) {
-    runAutoConvertNow(sourceId);
+    runAutoConvertNow(sourceId, false);
     return;
   }
   autoConvertPendingSource = sourceId;
@@ -2857,7 +3043,7 @@ function scheduleAutoConvert(sourceId, immediate = false) {
   } else if (isOppositePaneVisible(sourceId)) {
     setPanePending(otherPaneId(sourceId), true);
   }
-  autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId), QUICKVIEW_PAUSE_MS);
+  autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId, true), QUICKVIEW_PAUSE_MS);
 }
 
 // Share helper (Web Share API with .txt download fallback on desktop)
@@ -3048,7 +3234,7 @@ function closeRecentModal(restoreFocus = true) {
   lastFocusedBeforeRecent = null;
 }
 
-// Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves)
+// Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves & smart-routes)
 function openEditor(id) {
   draftNeedsFreshStart = false;
   flushAutoConvert();
@@ -3067,23 +3253,19 @@ function openEditor(id) {
   };
 
   // Tear down QuickView & mobile focus mirrors BEFORE showing the fullscreen editor so nothing can overlap
-  setQuickViewOpen(false);
+  setQuickViewOpen(false, false);
   clearAllMirrors();
   setMobileFocusMode(null);
 
-  activeField = id;
   const fullEditor = $("fullEditor");
   fullEditor.value = initialValue;
-  editorHistory.init(captureEditorState());
-  updateUndoButtons();
-  fullEditor.classList.toggle("legacy-font", id === "legacy_text");
-  fullEditor.lang = id === "unicode_text" ? "hi" : "";
-  applyEditorFontSize(null, false);
-  $("editorTitle").textContent = id === "legacy_text" ? "DevLys 010 Editor" : "Unicode / Mangal Editor";
-  setEditorConvertLabel(id === "legacy_text");
   document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
+  applyEditorFieldUI(id, "editor");
+  syncEditorScriptFromContent(false);
+  editorHistory.init(captureEditorState());
+  updateUndoButtons();
   syncInertState();
   setAppHeight();
   editorCount();
@@ -3095,8 +3277,12 @@ function hideEditorOverlay(restoreFocus = true) {
   $("editorOverlay").setAttribute("aria-hidden", "true");
   document.body.classList.remove("editor-open");
   activeField = null;
+  editorAutoSwitched = false;
+  editorHeaderKind = "editor";
   editorSnapshotBeforeOpen = null;
-  editorHistory.init({ field: null, value: "", selStart: 0, selEnd: 0 });
+  const badgeEl = $("editorDetectBadge");
+  if (badgeEl) badgeEl.hidden = true;
+  editorHistory.init({ field: null, headerKind: "editor", value: "", selStart: 0, selEnd: 0 });
   editorHistory.stack = [];
   editorHistory.index = -1;
   updateUndoButtons();
@@ -3109,10 +3295,23 @@ function hideEditorOverlay(restoreFocus = true) {
 }
 
 function saveAndCloseEditor() {
+  let routedToastMsg = null;
   if (activeField) {
-    const targetField = activeField;
     const snap = editorSnapshotBeforeOpen;
+    const origField = snap ? snap.field : activeField;
     const nextValue = $("fullEditor").value;
+    const detected = detectPastedScript(nextValue);
+    const detectedField = detected === "unicode"
+      ? "unicode_text"
+      : (detected === "legacy" ? "legacy_text" : null);
+    const targetField = detectedField || activeField;
+    const autoRouted = Boolean(
+      nextValue.trim() &&
+      ((detectedField && detectedField !== activeField) || (editorAutoSwitched && targetField !== origField))
+    );
+
+    const beforeLegacy = $("legacy_text").value;
+    const beforeUnicode = $("unicode_text").value;
     const prevValue = $(targetField).value;
     const prevSelStart = (snap && snap.field === targetField) ? snap.selStart : prevValue.length;
     const prevSelEnd = (snap && snap.field === targetField) ? snap.selEnd : prevValue.length;
@@ -3121,6 +3320,7 @@ function saveAndCloseEditor() {
     isProgrammaticEdit = true;
     try {
       $(targetField).value = nextValue;
+      lastMismatchToast = { field: null, value: "" };
       if (autoConvertEnabled) {
         scheduleAutoConvert(targetField, true);
       } else {
@@ -3132,7 +3332,15 @@ function saveAndCloseEditor() {
       isProgrammaticEdit = false;
     }
 
-    if (changed && prevValue !== nextValue) {
+    if (autoRouted) {
+      commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetField);
+      saveRecentDraft();
+      const targetLabel = targetField === "unicode_text" ? "Unicode" : "DevLys 010";
+      const otherLabel = targetField === "unicode_text" ? "DevLys 010" : "Unicode";
+      routedToastMsg = autoConvertEnabled
+        ? `Detected ${targetLabel} — moved & converted to ${otherLabel}`
+        : `Detected ${targetLabel} — placed in ${targetLabel} box`;
+    } else if (changed && prevValue !== nextValue) {
       commitFieldEdit(
         targetField,
         { value: prevValue, selStart: prevSelStart, selEnd: prevSelEnd },
@@ -3146,17 +3354,24 @@ function saveAndCloseEditor() {
   }
   hideEditorOverlay();
   refreshMainPaneMirror(lastMasterPane, true);
+  if (routedToastMsg) {
+    flash(routedToastMsg, { duration: 3600 });
+  }
 }
 
 function discardAndCloseEditor() {
   const snap = editorSnapshotBeforeOpen;
   const currentField = activeField;
   const currentValue = $("fullEditor").value;
-  const changed = Boolean(snap && (currentField !== snap.field || currentValue !== snap.value));
+  const detected = detectPastedScript(currentValue);
+  const resolvedField = detected === "unicode"
+    ? "unicode_text"
+    : (detected === "legacy" ? "legacy_text" : currentField);
+  const changed = Boolean(snap && (resolvedField !== snap.field || currentValue !== snap.value));
   const hasContent = Boolean(currentValue && currentValue.trim());
 
   if (changed && hasContent) {
-    if (currentField === "legacy_text") {
+    if (resolvedField === "legacy_text") {
       const pairedUnicode = (autoConvertEnabled && typeof devlysToUnicode === "function")
         ? devlysToUnicode(currentValue)
         : "";
@@ -3191,34 +3406,33 @@ function convertFromEditor() {
   editorHistory.flush(() => captureEditorState());
   const fullEditor = $("fullEditor");
   const currentVal = fullEditor.value;
+  const detected = detectPastedScript(currentVal);
+  const sourceField = detected === "unicode"
+    ? "unicode_text"
+    : (detected === "legacy" ? "legacy_text" : activeField);
+  const wasAutoDetected = Boolean(detected && (sourceField !== activeField || editorAutoSwitched));
 
-  if (activeField === "legacy_text") {
+  if (sourceField === "legacy_text") {
     const converted = typeof devlysToUnicode === "function"
       ? devlysToUnicode(currentVal)
       : currentVal;
-    activeField = "unicode_text";
     fullEditor.value = converted;
-    fullEditor.classList.remove("legacy-font");
-    fullEditor.lang = "hi";
-    $("editorTitle").textContent = "Unicode / Mangal Result";
-    setEditorConvertLabel(false);
+    applyEditorFieldUI("unicode_text", "result");
+    editorCount();
+    editorHistory.init(captureEditorState());
+    updateUndoButtons();
+    flash(wasAutoDetected ? "Detected DevLys — converted to Unicode" : "Converted to Unicode");
   } else {
     const converted = typeof unicodeToDevlys === "function"
       ? unicodeToDevlys(currentVal)
       : currentVal;
-    activeField = "legacy_text";
     fullEditor.value = converted;
-    fullEditor.classList.add("legacy-font");
-    fullEditor.lang = "";
-    $("editorTitle").textContent = "DevLys 010 Result";
-    setEditorConvertLabel(true);
+    applyEditorFieldUI("legacy_text", "result");
+    editorCount();
+    editorHistory.init(captureEditorState());
+    updateUndoButtons();
+    flash(wasAutoDetected ? "Detected Unicode — converted to DevLys 010" : "Converted to DevLys 010");
   }
-
-  applyEditorFontSize(null, false);
-  editorCount();
-  editorHistory.init(captureEditorState());
-  updateUndoButtons();
-  flash("Converted");
 }
 
 function markButtonCopied(button) {
@@ -3289,7 +3503,7 @@ async function copyValue(value, triggerBtn, options) {
   return false;
 }
 
-// Detect whether pasted text is Unicode Devanagari or DevLys 010 (returns 'unicode', 'legacy', or null)
+// Detect whether text is Unicode Devanagari or DevLys 010 (returns 'unicode', 'legacy', or null; safe on mixed/English text)
 function detectPastedScript(text) {
   if (!text || !text.trim()) return null;
   const clean = text.trim();
@@ -3298,34 +3512,42 @@ function detectPastedScript(text) {
   const nonSpace = clean.replace(/\s+/g, "").length;
   if (nonSpace === 0) return null;
 
-  if (devaCount >= 2 || (devaCount >= 1 && nonSpace <= 6)) {
-    return "unicode";
+  let wordHits = 0;
+  let strongHits = 0;
+  let nonAsciiHits = 0;
+  let tokLen = 0;
+  const skipDevlys = !clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(clean);
+  if (!skipDevlys) {
+    const tokens = clean.split(/\s+/);
+    tokLen = tokens.length;
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (/(https?:\/\/|@.*\.)/i.test(tok) || /^[A-Za-z]:\\/.test(tok)) continue;
+      const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
+      if (DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped)) {
+        wordHits++;
+      }
+      if (DEVLYS_STRONG_TOK_RE.test(tok)) {
+        strongHits++;
+      }
+    }
+    const nonAsciiMatches = clean.match(DEVLYS_NON_ASCII_RE);
+    nonAsciiHits = nonAsciiMatches ? nonAsciiMatches.length : 0;
   }
-  if (devaCount > 0) return null;
+  const score = wordHits * 2 + strongHits * 2 + nonAsciiHits * 2;
 
-  if (!clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(clean)) {
+  if (devaCount > 0) {
+    // Guard against scrambling an existing DevLys document that contains a stray Unicode word
+    if (score >= 4 && devaCount < score * 2) return null;
+    const latinMatches = clean.match(/[A-Za-z]/g);
+    const latinCount = latinMatches ? latinMatches.length : 0;
+    if (devaCount >= 2 || latinCount === 0 || nonSpace <= 6) {
+      return "unicode";
+    }
     return null;
   }
 
-  const tokens = clean.split(/\s+/);
-  let wordHits = 0;
-  let strongHits = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (/(https?:\/\/|@.*\.)/i.test(tok) || /^[A-Za-z]:\\/.test(tok)) continue;
-    const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
-    if (DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped)) {
-      wordHits++;
-    }
-    if (DEVLYS_STRONG_TOK_RE.test(tok)) {
-      strongHits++;
-    }
-  }
-
-  const nonAsciiMatches = clean.match(DEVLYS_NON_ASCII_RE);
-  const nonAsciiHits = nonAsciiMatches ? nonAsciiMatches.length : 0;
-  const score = wordHits * 2 + strongHits * 2 + nonAsciiHits * 2;
-  if (score >= 3 || (tokens.length <= 2 && wordHits >= 1 && (strongHits >= 1 || nonAsciiHits >= 1))) {
+  if (score >= 3 || (tokLen <= 2 && wordHits >= 1 && (strongHits >= 1 || nonAsciiHits >= 1))) {
     return "legacy";
   }
   return null;
@@ -3339,16 +3561,18 @@ function applyPastedTextToField(textarea, text) {
     editorHistory.flush(() => captureEditorState());
     const start = textarea.selectionStart ?? textarea.value.length;
     const end = textarea.selectionEnd ?? textarea.value.length;
+    let switched = false;
     isProgrammaticEdit = true;
     try {
       textarea.setRangeText(text, start, end, "end");
+      switched = syncEditorScriptFromContent(true);
       editorCount();
     } finally {
       isProgrammaticEdit = false;
     }
     commitEditorSnapshot();
     textarea.focus();
-    flash("Pasted");
+    if (!switched) flash("Pasted");
     return;
   }
 
@@ -3504,6 +3728,7 @@ async function pasteIntoTextarea(textarea) {
 
 function clearAllTextareas() {
   draftNeedsFreshStart = false;
+  lastMismatchToast = { field: null, value: "" };
   if (autoConvertEnabled) flushAutoConvert();
   cancelPendingConversions();
   if (!$("legacy_text").value && !$("unicode_text").value) return;
@@ -3546,6 +3771,7 @@ function clearTextarea(textarea) {
     editorHistory.flush(() => captureEditorState());
   } else {
     draftNeedsFreshStart = false;
+    lastMismatchToast = { field: null, value: "" };
     cancelPendingConversions();
     saveRecentDraft();
     mainHistory.flush();
@@ -3554,6 +3780,7 @@ function clearTextarea(textarea) {
   try {
     textarea.value = "";
     if (textarea.id === "fullEditor") {
+      syncEditorScriptFromContent(false);
       editorCount();
     } else {
       syncKnownFieldState(textarea.id);
@@ -3688,6 +3915,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  $("toastAction").addEventListener("mousedown", e => e.preventDefault());
   $("toastAction").addEventListener("click", () => {
     if (typeof toastActionHandler === "function") {
       toastActionHandler();
@@ -3706,10 +3934,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!isProgrammaticEdit) {
       if (autoConvertEnabled) {
         scheduleAutoConvert("legacy_text");
-      } else if (quickViewOpen) {
-        scheduleQuickViewPauseSync();
-      } else if (isOppositePaneVisible("legacy_text")) {
-        schedulePanePauseSync("legacy_text");
+      } else {
+        if (quickViewOpen) scheduleQuickViewPauseSync();
+        else if (isOppositePaneVisible("legacy_text")) schedulePanePauseSync("legacy_text");
+        scheduleMainMismatchCheck("legacy_text");
       }
       mainHistory.recordTyping("legacy_text", prevSnap, nextSnap, e, updateUndoButtons);
       updateUndoButtons();
@@ -3727,20 +3955,31 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!isProgrammaticEdit) {
       if (autoConvertEnabled) {
         scheduleAutoConvert("unicode_text");
-      } else if (quickViewOpen) {
-        scheduleQuickViewPauseSync();
-      } else if (isOppositePaneVisible("unicode_text")) {
-        schedulePanePauseSync("unicode_text");
+      } else {
+        if (quickViewOpen) scheduleQuickViewPauseSync();
+        else if (isOppositePaneVisible("unicode_text")) schedulePanePauseSync("unicode_text");
+        scheduleMainMismatchCheck("unicode_text");
       }
       mainHistory.recordTyping("unicode_text", prevSnap, nextSnap, e, updateUndoButtons);
       updateUndoButtons();
     }
   });
   $("fullEditor").addEventListener("input", e => {
-    editorCount();
     if (!isProgrammaticEdit) {
+      if (!e.isComposing) {
+        syncEditorScriptFromContent(e.inputType === "insertFromPaste");
+      }
+      editorCount();
       editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
       updateUndoButtons();
+    } else {
+      editorCount();
+    }
+  });
+  $("fullEditor").addEventListener("compositionend", () => {
+    if (isProgrammaticEdit) return;
+    if (syncEditorScriptFromContent(false) && !editorHistory.pending) {
+      editorHistory.replaceCurrent(captureEditorState());
     }
   });
 
