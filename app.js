@@ -39,16 +39,18 @@ let quickViewPendingInstant = false;
 let lastQuickViewInputTs = 0;
 let lastManualScrollTs = 0;
 let lastSyncedCaret = { field: null, start: -1, end: -1 };
-let autoConvertFirstPendingTs = 0;
 let autoConvertPendingSource = null;
 let qvPauseTimer = null;
-let qvScrollAnimRaf = null;
-let qvScrollTargetTop = null;
-let qvScrollAnimMode = null;
+let panePauseTimer = null;
+let paneSyncRaf = null;
+let paneSyncPending = null;
+let paneScrollMaster = { id: null, ts: 0 };
+const scrollAnimState = new WeakMap();
+const programmaticScrollMeta = new WeakMap();
+const paneMirrors = { legacy_text: null, unicode_text: null };
 let lastAppliedVh = 0;
 let lastAppliedVw = 0;
-let qvMirrorEl = null;
-let qvMirrorCache = { key: "", words: [], vlines: null };
+let lastCalibratedPaneKey = "";
 let qvMeasureSpan = null;
 let qvFontCalibrationCache = {};
 let qvLineRenderState = {
@@ -172,7 +174,7 @@ function lockApp() {
 
   hideToast();
   setQuickViewOpen(false);
-  clearQuickViewMirror();
+  clearAllMirrors();
   setMobileFocusMode(null);
 
   // Clear visible DOM values while locked without deleting saved localStorage data
@@ -348,9 +350,23 @@ function editorCount() {
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
 }
 
-// Mobile Quick View live output drawer (pause-based, in-place diffed, font-calibrated & smoothly scrolled)
+// Unified smooth scroll, font calibration, QuickView & dual-pane mirror sync engine
 function prefersReducedMotion() {
   return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+function otherPaneId(id) {
+  return id === "legacy_text" ? "unicode_text" : "legacy_text";
+}
+
+function isOppositePaneVisible(sourceId) {
+  if (!sourceId) return false;
+  if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) return false;
+  if (document.body.classList.contains("kb-focus-legacy") || document.body.classList.contains("kb-focus-unicode")) {
+    return false;
+  }
+  const targetEl = $(otherPaneId(sourceId));
+  return Boolean(targetEl && targetEl.clientHeight > 0 && targetEl.clientWidth > 0);
 }
 
 function setQuickViewPending(pending) {
@@ -359,95 +375,120 @@ function setQuickViewPending(pending) {
   drawer.classList.toggle("qv-pending", Boolean(pending && quickViewOpen));
 }
 
-function cancelQuickViewScrollAnim() {
-  if (qvScrollAnimRaf !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(qvScrollAnimRaf);
-    qvScrollAnimRaf = null;
+function setPanePending(targetId, pending) {
+  const legacyCard = document.querySelector(".card-legacy");
+  const unicodeCard = document.querySelector(".card-unicode");
+  if (!pending || !targetId) {
+    if (legacyCard) legacyCard.classList.remove("pane-pending");
+    if (unicodeCard) unicodeCard.classList.remove("pane-pending");
+    return;
   }
-  qvScrollTargetTop = null;
-  qvScrollAnimMode = null;
+  const showOnLegacy = targetId === "legacy_text" && isOppositePaneVisible("unicode_text");
+  const showOnUnicode = targetId === "unicode_text" && isOppositePaneVisible("legacy_text");
+  if (legacyCard) legacyCard.classList.toggle("pane-pending", showOnLegacy);
+  if (unicodeCard) unicodeCard.classList.toggle("pane-pending", showOnUnicode);
 }
 
-function animateQuickViewScroll(content, targetTop, options) {
-  const maxScroll = Math.max(0, content.scrollHeight - content.clientHeight);
+function applyProgrammaticScrollTop(el, val) {
+  if (!el) return;
+  programmaticScrollMeta.set(el, { val, until: Date.now() + 140 });
+  el.scrollTop = val;
+}
+
+function isProgrammaticScrollEvent(el) {
+  if (!el) return false;
+  const meta = programmaticScrollMeta.get(el);
+  return Boolean(meta && Date.now() < meta.until && Math.abs(el.scrollTop - meta.val) <= 3);
+}
+
+function cancelElementScrollAnim(el) {
+  if (!el) return;
+  const st = scrollAnimState.get(el);
+  if (st && st.raf !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(st.raf);
+  }
+  scrollAnimState.delete(el);
+}
+
+function animateElementScroll(el, targetTop, options) {
+  if (!el) return;
+  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
   const clamped = Math.max(0, Math.min(maxScroll, Math.round(targetTop)));
-  const current = content.scrollTop;
+  const current = el.scrollTop;
   const diff = clamped - current;
   const instant = Boolean(options && options.instant) || prefersReducedMotion() || typeof requestAnimationFrame !== "function";
   const follow = Boolean(options && options.follow);
 
   if (instant) {
-    cancelQuickViewScrollAnim();
-    content.scrollTop = clamped;
+    cancelElementScrollAnim(el);
+    applyProgrammaticScrollTop(el, clamped);
     return;
   }
 
   if (Math.abs(diff) < (follow ? 1 : QV_SCROLL_DEADZONE_PX)) {
     if (follow && Math.abs(diff) >= 0.5) {
-      content.scrollTop = clamped;
+      applyProgrammaticScrollTop(el, clamped);
     }
     return;
   }
 
-  // Mode 1: Continuous damped follower while user drags/scrolls the typing textarea (zero staircase lag)
+  // Mode 1: Continuous damped follower while user drags/wheels the sibling pane (zero staircase lag)
   if (follow) {
-    qvScrollTargetTop = clamped;
-    if (qvScrollAnimRaf !== null && qvScrollAnimMode === "follow") {
+    const existing = scrollAnimState.get(el);
+    if (existing && existing.raf !== null && existing.mode === "follow") {
+      existing.target = clamped;
       return;
     }
-    cancelQuickViewScrollAnim();
-    qvScrollTargetTop = clamped;
-    qvScrollAnimMode = "follow";
+    cancelElementScrollAnim(el);
+    const st = { raf: null, target: clamped, mode: "follow" };
+    scrollAnimState.set(el, st);
     const stepFollow = () => {
-      if (!quickViewOpen || qvScrollTargetTop === null) {
-        qvScrollAnimRaf = null;
-        qvScrollAnimMode = null;
-        return;
-      }
-      const cur = content.scrollTop;
-      const delta = qvScrollTargetTop - cur;
+      if (scrollAnimState.get(el) !== st) return;
+      const cur = el.scrollTop;
+      const delta = st.target - cur;
       if (Math.abs(delta) <= 0.75) {
-        content.scrollTop = qvScrollTargetTop;
-        qvScrollAnimRaf = null;
-        qvScrollTargetTop = null;
-        qvScrollAnimMode = null;
+        applyProgrammaticScrollTop(el, st.target);
+        scrollAnimState.delete(el);
         return;
       }
-      content.scrollTop = cur + delta * 0.36;
-      qvScrollAnimRaf = requestAnimationFrame(stepFollow);
+      applyProgrammaticScrollTop(el, cur + delta * 0.36);
+      st.raf = requestAnimationFrame(stepFollow);
     };
-    qvScrollAnimRaf = requestAnimationFrame(stepFollow);
+    st.raf = requestAnimationFrame(stepFollow);
     return;
   }
 
-  // Mode 2: Smooth cubic-out glide after typing pause or cursor tap
-  cancelQuickViewScrollAnim();
+  // Mode 2: Smooth cubic-out glide after typing pause or cursor navigation
+  cancelElementScrollAnim(el);
   const startTop = current;
   const distance = clamped - startTop;
   const duration = Math.max(170, Math.min(280, Math.round(150 + Math.abs(distance) * 0.35)));
   const startTime = performance.now();
-  qvScrollTargetTop = clamped;
-  qvScrollAnimMode = "glide";
+  const st = { raf: null, target: clamped, mode: "glide" };
+  scrollAnimState.set(el, st);
 
   const stepGlide = now => {
-    if (!quickViewOpen || qvScrollAnimMode !== "glide") {
-      qvScrollAnimRaf = null;
-      return;
-    }
+    if (scrollAnimState.get(el) !== st) return;
     const elapsed = now - startTime;
     const progress = Math.min(1, elapsed / duration);
     const eased = 1 - Math.pow(1 - progress, 3);
-    content.scrollTop = Math.round(startTop + distance * eased);
+    applyProgrammaticScrollTop(el, Math.round(startTop + distance * eased));
     if (progress < 1) {
-      qvScrollAnimRaf = requestAnimationFrame(stepGlide);
+      st.raf = requestAnimationFrame(stepGlide);
     } else {
-      content.scrollTop = clamped;
-      qvScrollAnimRaf = null;
-      qvScrollTargetTop = null;
-      qvScrollAnimMode = null;
+      applyProgrammaticScrollTop(el, clamped);
+      scrollAnimState.delete(el);
     }
   };
-  qvScrollAnimRaf = requestAnimationFrame(stepGlide);
+  st.raf = requestAnimationFrame(stepGlide);
+}
+
+function animateQuickViewScroll(content, targetTop, options) {
+  animateElementScroll(content, targetTop, options);
+}
+
+function cancelQuickViewScrollAnim() {
+  cancelElementScrollAnim($("quickViewContent"));
 }
 
 function scheduleQuickViewPauseSync() {
@@ -459,6 +500,17 @@ function scheduleQuickViewPauseSync() {
     setQuickViewPending(false);
     if (quickViewOpen && activeMobileField) {
       updateQuickView(true, false);
+    }
+  }, QUICKVIEW_PAUSE_MS);
+}
+
+function schedulePanePauseSync(sourceId) {
+  clearTimeout(panePauseTimer);
+  if (!sourceId || !isOppositePaneVisible(sourceId)) return;
+  panePauseTimer = setTimeout(() => {
+    panePauseTimer = null;
+    if (isOppositePaneVisible(sourceId)) {
+      schedulePaneSync(sourceId, "caret", false);
     }
   }, QUICKVIEW_PAUSE_MS);
 }
@@ -503,13 +555,6 @@ function clearQuickViewMirror() {
   clearTimeout(qvPauseTimer);
   qvPauseTimer = null;
   setQuickViewPending(false);
-  if (qvMirrorEl) {
-    qvMirrorEl.textContent = "";
-  }
-  if (qvMeasureSpan) {
-    qvMeasureSpan.textContent = "";
-  }
-  qvMirrorCache = { key: "", words: [], vlines: null };
   qvLineRenderState = {
     key: "",
     mode: "plain",
@@ -523,44 +568,88 @@ function clearQuickViewMirror() {
   };
 }
 
-function ensureQuickViewMirror(sourceEl) {
-  if (!qvMirrorEl) {
-    qvMirrorEl = document.createElement("div");
-    qvMirrorEl.className = "qv-scroll-mirror";
-    qvMirrorEl.setAttribute("aria-hidden", "true");
-    document.body.appendChild(qvMirrorEl);
+function invalidatePaneMirrors() {
+  ["legacy_text", "unicode_text"].forEach(id => {
+    const entry = paneMirrors[id];
+    if (entry) {
+      entry.key = "";
+      entry.words = [];
+      entry.vlines = null;
+    }
+  });
+}
+
+function clearAllMirrors() {
+  clearQuickViewMirror();
+  clearTimeout(panePauseTimer);
+  panePauseTimer = null;
+  if (paneSyncRaf !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(paneSyncRaf);
+    paneSyncRaf = null;
   }
-  const cs = window.getComputedStyle(sourceEl);
-  const text = sourceEl.value;
-  const width = sourceEl.clientWidth;
+  paneSyncPending = null;
+  setPanePending(null, false);
+  cancelElementScrollAnim($("legacy_text"));
+  cancelElementScrollAnim($("unicode_text"));
+  ["legacy_text", "unicode_text"].forEach(id => {
+    const entry = paneMirrors[id];
+    if (entry) {
+      if (entry.el) entry.el.textContent = "";
+      entry.key = "";
+      entry.words = [];
+      entry.vlines = null;
+    }
+  });
+  if (qvMeasureSpan) {
+    qvMeasureSpan.textContent = "";
+  }
+}
+
+function ensurePaneMirror(paneEl) {
+  const id = paneEl.id === "unicode_text" ? "unicode_text" : "legacy_text";
+  let entry = paneMirrors[id];
+  if (!entry) {
+    const div = document.createElement("div");
+    div.className = "qv-scroll-mirror";
+    div.setAttribute("aria-hidden", "true");
+    document.body.appendChild(div);
+    entry = { el: div, key: "", words: [], vlines: null };
+    paneMirrors[id] = entry;
+  }
+  const cs = window.getComputedStyle(paneEl);
+  const text = paneEl.value;
+  const width = paneEl.clientWidth;
   const key = [
-    sourceEl.id, width, cs.fontFamily, cs.fontSize, cs.lineHeight,
+    id, width, cs.fontFamily, cs.fontSize, cs.lineHeight,
     cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft,
     cs.textAlign, cs.textJustify, cs.textAlignLast, text
   ].join("\u0001");
 
-  if (qvMirrorCache.key !== key) {
-    qvMirrorEl.style.width = width + "px";
-    qvMirrorEl.style.fontFamily = cs.fontFamily;
-    qvMirrorEl.style.fontSize = cs.fontSize;
-    qvMirrorEl.style.lineHeight = cs.lineHeight;
-    qvMirrorEl.style.fontWeight = cs.fontWeight;
-    qvMirrorEl.style.letterSpacing = cs.letterSpacing;
-    qvMirrorEl.style.fontKerning = cs.fontKerning;
-    qvMirrorEl.style.fontFeatureSettings = cs.fontFeatureSettings;
-    qvMirrorEl.style.paddingTop = cs.paddingTop;
-    qvMirrorEl.style.paddingRight = cs.paddingRight;
-    qvMirrorEl.style.paddingBottom = cs.paddingBottom;
-    qvMirrorEl.style.paddingLeft = cs.paddingLeft;
-    qvMirrorEl.style.textAlign = cs.textAlign;
-    qvMirrorEl.style.textJustify = cs.textJustify;
-    qvMirrorEl.style.textAlignLast = cs.textAlignLast;
-    qvMirrorEl.style.direction = cs.direction;
-    qvMirrorEl.lang = sourceEl.lang || "";
-    qvMirrorEl.textContent = text;
-    qvMirrorCache = { key, words: tokenizeWords(text), vlines: null };
+  if (entry.key !== key) {
+    const m = entry.el;
+    m.style.width = width + "px";
+    m.style.fontFamily = cs.fontFamily;
+    m.style.fontSize = cs.fontSize;
+    m.style.lineHeight = cs.lineHeight;
+    m.style.fontWeight = cs.fontWeight;
+    m.style.letterSpacing = cs.letterSpacing;
+    m.style.fontKerning = cs.fontKerning;
+    m.style.fontFeatureSettings = cs.fontFeatureSettings;
+    m.style.paddingTop = cs.paddingTop;
+    m.style.paddingRight = cs.paddingRight;
+    m.style.paddingBottom = cs.paddingBottom;
+    m.style.paddingLeft = cs.paddingLeft;
+    m.style.textAlign = cs.textAlign;
+    m.style.textJustify = cs.textJustify;
+    m.style.textAlignLast = cs.textAlignLast;
+    m.style.direction = cs.direction;
+    m.lang = paneEl.lang || "";
+    m.textContent = text;
+    entry.key = key;
+    entry.words = tokenizeWords(text);
+    entry.vlines = null;
   }
-  return qvMirrorEl;
+  return entry;
 }
 
 function ensureMeasureSpan() {
@@ -573,7 +662,60 @@ function ensureMeasureSpan() {
   return qvMeasureSpan;
 }
 
-// Measure device-specific horizontal width ratio between DevLys 010 and system Unicode Devanagari
+// Measure device-specific horizontal advance ratio (Unicode width / DevLys width) at a given font size
+function measureUnicodeToLegacyWidthRatio(refPx, fontWeight) {
+  let ratio = 1.21;
+  try {
+    const span = ensureMeasureSpan();
+    const sysFont = window.getComputedStyle(document.body).fontFamily || "sans-serif";
+    const legacyFont = '"DevLys 010", sans-serif';
+
+    span.style.fontSize = refPx + "px";
+    span.style.fontWeight = fontWeight || "400";
+    span.style.fontKerning = "normal";
+    span.style.fontFeatureSettings = '"kern" 1';
+
+    span.style.fontFamily = sysFont;
+    span.lang = "hi";
+    span.textContent = QV_CAL_UNICODE;
+    const uniW = span.getBoundingClientRect().width;
+
+    span.style.fontFamily = legacyFont;
+    span.lang = "";
+    span.textContent = QV_CAL_LEGACY;
+    const legW = span.getBoundingClientRect().width;
+
+    span.textContent = "";
+    if (uniW > 40 && legW > 40) {
+      ratio = uniW / legW;
+    }
+  } catch (e) {}
+  return ratio;
+}
+
+// Calibrate #legacy_text font-size & shared pixel line-height so DevLys and Unicode wrap & align row-for-row
+function calibrateMainPanesTypography(force = false) {
+  const unicodeEl = $("unicode_text");
+  if (!unicodeEl) return;
+  const cs = window.getComputedStyle(unicodeEl);
+  const unicodePx = parseFloat(cs.fontSize) || (window.innerWidth <= 560 ? 19 : 20);
+  const key = `${unicodePx.toFixed(1)}|${cs.fontWeight}`;
+  if (!force && lastCalibratedPaneKey === key) return;
+  lastCalibratedPaneKey = key;
+
+  const ratio = measureUnicodeToLegacyWidthRatio(unicodePx, cs.fontWeight);
+  const rawLegacyPx = unicodePx * ratio;
+  const minLegacy = unicodePx * 1.05;
+  const maxLegacy = unicodePx * 1.38;
+  const legacyPx = Math.round(Math.max(minLegacy, Math.min(maxLegacy, rawLegacyPx)) * 10) / 10;
+  const sharedLineHeightPx = Math.round(Math.max(unicodePx * 1.65, legacyPx * 1.46));
+
+  document.documentElement.style.setProperty("--legacy-font-size", `${legacyPx}px`);
+  document.documentElement.style.setProperty("--pane-line-height", `${sharedLineHeightPx}px`);
+  invalidatePaneMirrors();
+}
+
+// Measure device-specific horizontal width ratio for QuickView font calibration
 function getCalibratedQuickViewFontSize(sourceEl, showingUnicode) {
   const cs = window.getComputedStyle(sourceEl);
   const sourcePx = parseFloat(cs.fontSize) || (showingUnicode ? 23 : 19);
@@ -582,34 +724,8 @@ function getCalibratedQuickViewFontSize(sourceEl, showingUnicode) {
     return qvFontCalibrationCache[cacheKey];
   }
 
-  let ratio = showingUnicode ? 0.82 : 1.21;
-  try {
-    const span = ensureMeasureSpan();
-    const sysFont = window.getComputedStyle(document.body).fontFamily || "sans-serif";
-    const legacyFont = '"DevLys 010", sans-serif';
-
-    span.style.fontSize = sourcePx + "px";
-    span.style.fontWeight = cs.fontWeight;
-    span.style.fontKerning = "normal";
-    span.style.fontFeatureSettings = '"kern" 1';
-
-    span.style.fontFamily = showingUnicode ? legacyFont : sysFont;
-    span.lang = showingUnicode ? "" : "hi";
-    span.textContent = showingUnicode ? QV_CAL_LEGACY : QV_CAL_UNICODE;
-    const srcW = span.getBoundingClientRect().width;
-
-    span.style.fontFamily = showingUnicode ? sysFont : legacyFont;
-    span.lang = showingUnicode ? "hi" : "";
-    span.textContent = showingUnicode ? QV_CAL_UNICODE : QV_CAL_LEGACY;
-    const tgtW = span.getBoundingClientRect().width;
-
-    span.textContent = "";
-    if (srcW > 40 && tgtW > 40) {
-      ratio = srcW / tgtW;
-    }
-  } catch (e) {}
-
-  // Slight 0.98 breathing factor so most lines fit natively without shrinking
+  const uniOverLeg = measureUnicodeToLegacyWidthRatio(sourcePx, cs.fontWeight);
+  const ratio = showingUnicode ? (1 / uniOverLeg) : uniOverLeg;
   const rawBase = sourcePx * ratio * 0.98;
   const minBase = showingUnicode ? 14 : 17;
   const maxBase = showingUnicode ? 21 : 25;
@@ -635,12 +751,13 @@ function measureWordRectInNode(textNode, start, end, preferEnd) {
   return (box && (box.width > 0 || box.height > 0)) ? box : null;
 }
 
-// Extract exact visual wrapped lines currently visible in the source textarea
+// Extract exact visual wrapped lines currently rendered inside a textarea via its justified mirror
 function extractSourceVisualLines(sourceEl, srcIsLegacy) {
-  const mirror = ensureQuickViewMirror(sourceEl);
-  if (qvMirrorCache.vlines) return qvMirrorCache.vlines;
-  if (qvMirrorCache.words.length > QV_MAX_VLINE_WORDS) return null;
+  const entry = ensurePaneMirror(sourceEl);
+  if (entry.vlines) return entry.vlines;
+  if (entry.words.length > QV_MAX_VLINE_WORDS) return null;
 
+  const mirror = entry.el;
   const text = sourceEl.value;
   const textNode = mirror.firstChild;
   const cs = window.getComputedStyle(sourceEl);
@@ -733,7 +850,7 @@ function extractSourceVisualLines(sourceEl, srcIsLegacy) {
     charOffset = paraEnd + 1;
   }
 
-  qvMirrorCache.vlines = vlines;
+  entry.vlines = vlines;
   return vlines;
 }
 
@@ -877,7 +994,7 @@ function computeLineFit(measuredW, boxW, spaceCount, isWrapped, basePx) {
   return { wordSpacing: "", fontSize: minPx.toFixed(1) + "px", allowWrap: true };
 }
 
-// In-place DOM diffing renderer: reuses existing .qv-line nodes and measures/styles only changed rows
+// In-place DOM diffing renderer for QuickView: reuses existing .qv-line nodes and styles only changed rows
 function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, basePx) {
   const srcIsLegacy = !showingUnicode;
   const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
@@ -963,7 +1080,6 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
         item.spaceCount = fmt.spaceCount;
         item.isBlank = fmt.isBlank;
         item.isWrapped = vl.isWrapped;
-        // Reset inline fit styles before measuring natural width
         item.rowEl.style.wordSpacing = "";
         item.rowEl.style.fontSize = "";
         item.rowEl.classList.remove("qv-line-wrap");
@@ -980,7 +1096,6 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
     content.appendChild(appendFrag);
   }
 
-  // Remove extra trailing rows if text became shorter
   if (oldCount > newCount) {
     for (let i = oldCount - 1; i >= newCount; i--) {
       if (items[i] && items[i].rowEl && items[i].rowEl.parentNode === content) {
@@ -993,13 +1108,11 @@ function renderQuickViewLines(sourceEl, content, outputVal, showingUnicode, base
     }
   }
 
-  // Single batched READ pass for dirty rows only (zero layout thrashing)
   if (dirtyEntries.length > 0) {
     const widths = new Array(dirtyEntries.length);
     for (let i = 0; i < dirtyEntries.length; i++) {
       widths[i] = dirtyEntries[i].textSpan.getBoundingClientRect().width;
     }
-    // Single batched WRITE pass for dirty rows only
     for (let i = 0; i < dirtyEntries.length; i++) {
       const entry = dirtyEntries[i];
       if (widths[i] <= 0) continue;
@@ -1052,13 +1165,13 @@ function findVisualLineForCaret(vlines, caret, totalLen) {
   return vlines.length - 1;
 }
 
-// Continuous fractional visual-line lookup for silky pixel-by-pixel scroll sync (no staircase stepping)
+// Continuous fractional visual-line lookup for silky pixel-by-pixel scroll sync
 function findFractionalVisualLineAtScrollY(sourceEl, vlines, targetY) {
   const n = vlines.length;
   if (n <= 1) return { idxA: 0, idxB: 0, t: 0 };
 
-  const mirror = ensureQuickViewMirror(sourceEl);
-  const mirrorH = mirror.scrollHeight;
+  const entry = ensurePaneMirror(sourceEl);
+  const mirrorH = entry.el.scrollHeight;
   const sourceH = sourceEl.scrollHeight;
   const scaledY = (sourceH > 0 && mirrorH > 0) ? (targetY * (mirrorH / sourceH)) : targetY;
 
@@ -1112,11 +1225,12 @@ function scrollQuickViewToFractionalLine(content, fracPos, viewportAnchorRatio) 
   animateQuickViewScroll(content, targetTop, { follow: true });
 }
 
-// Fallback scroll sync for very large documents (> QV_MAX_VLINE_WORDS words)
+// Mirror-based word lookup & Devanagari/DevLys alignment anchor mapper (shared by both panes & QuickView)
 function findSourceCharAtScrollY(sourceEl, targetY) {
-  const mirror = ensureQuickViewMirror(sourceEl);
+  const entry = ensurePaneMirror(sourceEl);
+  const mirror = entry.el;
   const textNode = mirror.firstChild;
-  const words = qvMirrorCache.words;
+  const words = entry.words;
   if (!textNode || !words.length) return null;
 
   const mirrorH = mirror.scrollHeight;
@@ -1151,7 +1265,7 @@ function findSourceCharAtScrollY(sourceEl, targetY) {
   return chosen ? Math.floor((chosen.start + chosen.end) * 0.5) : null;
 }
 
-function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
+function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar, srcIsLegacy = false) {
   if (!outputVal) return { kind: "top" };
   if (sourceChar <= 0) return { kind: "top" };
   if (sourceChar >= sourceVal.length || !sourceVal.slice(sourceChar).trim()) {
@@ -1194,12 +1308,12 @@ function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
   }
 
   const outLine = outLines[outLineIdx];
-  const outWords = tokenizeWords(outLine);
+  const outWords = tokenizeLineForAlignment(outLine, !srcIsLegacy);
 
   if (!outWords.length) {
     for (let delta = 1; delta < outLines.length; delta++) {
       if (outLineIdx - delta >= 0) {
-        const prevWords = tokenizeWords(outLines[outLineIdx - delta]);
+        const prevWords = tokenizeLineForAlignment(outLines[outLineIdx - delta], !srcIsLegacy);
         if (prevWords.length) {
           const w = prevWords[prevWords.length - 1];
           const base = outStarts[outLineIdx - delta];
@@ -1207,7 +1321,7 @@ function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
         }
       }
       if (outLineIdx + delta < outLines.length) {
-        const nextWords = tokenizeWords(outLines[outLineIdx + delta]);
+        const nextWords = tokenizeLineForAlignment(outLines[outLineIdx + delta], !srcIsLegacy);
         if (nextWords.length) {
           const w = nextWords[0];
           const base = outStarts[outLineIdx + delta];
@@ -1218,7 +1332,7 @@ function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
     return { kind: "ratio", ratio: outLineIdx / Math.max(1, outLines.length - 1) };
   }
 
-  const srcWords = tokenizeWords(srcLines[srcLineIdx]);
+  const srcWords = tokenizeLineForAlignment(srcLines[srcLineIdx], srcIsLegacy);
   if (!srcWords.length) {
     const w = outWords[0];
     const base = outStarts[outLineIdx];
@@ -1258,6 +1372,179 @@ function mapSourceCharToOutputAnchor(sourceVal, outputVal, sourceChar) {
   return { kind: "range", start: base + targetWord.start, end: base + targetWord.end, lineDelta: 0, preferEnd };
 }
 
+// Measure exact rendered Y coordinate & height of a mapped anchor inside a target <textarea>'s justified mirror
+function measureAnchorInTextareaMirror(paneEl, anchor) {
+  const entry = ensurePaneMirror(paneEl);
+  const mirror = entry.el;
+  const textNode = mirror.firstChild;
+  if (!textNode) return null;
+
+  const cs = window.getComputedStyle(paneEl);
+  const parsedLH = parseFloat(cs.lineHeight);
+  const linePx = Number.isFinite(parsedLH) ? parsedLH : 33;
+  const mirrorH = mirror.scrollHeight;
+  const paneH = paneEl.scrollHeight;
+  const scale = (mirrorH > 0 && paneH > 0) ? (paneH / mirrorH) : 1;
+
+  if (anchor.kind === "top") {
+    return { top: 0, height: linePx };
+  }
+  if (anchor.kind === "bottom") {
+    return { top: Math.max(0, paneH - linePx), height: linePx };
+  }
+  if (anchor.kind === "range") {
+    const rect = measureWordRectInNode(textNode, anchor.start, anchor.end, anchor.preferEnd);
+    if (rect) {
+      const mirrorTop = mirror.getBoundingClientRect().top;
+      const rawTop = (rect.top - mirrorTop) + (anchor.lineDelta * linePx);
+      return {
+        top: Math.max(0, rawTop * scale),
+        height: (rect.height || linePx) * scale
+      };
+    }
+  }
+  if (anchor.kind === "ratio") {
+    return { top: anchor.ratio * Math.max(0, paneH - linePx), height: linePx };
+  }
+  return null;
+}
+
+// Determine where the user's cursor currently sits vertically inside sourceEl (0 = top, 1 = bottom)
+function getSourceCaretViewportRatio(sourceEl, caret) {
+  const val = sourceEl.value;
+  if (!val) return 0.5;
+  const srcIsLegacy = sourceEl.id === "legacy_text";
+  const selfAnchor = mapSourceCharToOutputAnchor(val, val, caret, srcIsLegacy);
+  const pos = measureAnchorInTextareaMirror(sourceEl, selfAnchor);
+  if (!pos) return 0.5;
+  const denom = Math.max(1, sourceEl.clientHeight - pos.height);
+  const ratio = (pos.top - sourceEl.scrollTop) / denom;
+  if (ratio >= -0.05 && ratio <= 1.05) {
+    return Math.max(0.12, Math.min(0.88, ratio));
+  }
+  return 0.5;
+}
+
+// Bidirectional mirror-based justify-aware smooth sync between #legacy_text and #unicode_text
+function syncOppositePane(sourceId, mode = "caret", instant = false) {
+  if (!isOppositePaneVisible(sourceId)) return;
+  const sourceEl = $(sourceId);
+  const targetId = otherPaneId(sourceId);
+  const targetEl = $(targetId);
+  if (!sourceEl || !targetEl) return;
+
+  const sourceVal = sourceEl.value;
+  const targetVal = targetEl.value;
+  const targetMax = targetEl.scrollHeight - targetEl.clientHeight;
+  if (!targetVal || targetMax <= 0) {
+    animateElementScroll(targetEl, 0, { instant: true });
+    return;
+  }
+
+  const srcIsLegacy = sourceId === "legacy_text";
+
+  if (mode === "scroll") {
+    const sourceMax = sourceEl.scrollHeight - sourceEl.clientHeight;
+    if (sourceMax <= 0 || sourceEl.scrollTop <= 1) {
+      animateElementScroll(targetEl, 0, { follow: true });
+      return;
+    }
+    if (sourceEl.scrollTop >= sourceMax - 1) {
+      animateElementScroll(targetEl, targetMax, { follow: true });
+      return;
+    }
+
+    const scrollFraction = Math.min(1, Math.max(0, sourceEl.scrollTop / sourceMax));
+    const sampleY = sourceEl.scrollTop + scrollFraction * sourceEl.clientHeight;
+
+    // Continuous fractional visual-line interpolation for pixel-smooth sync (up to QV_MAX_VLINE_WORDS words)
+    const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
+    if (srcVLines && srcVLines.length > 0) {
+      const frac = findFractionalVisualLineAtScrollY(sourceEl, srcVLines, sampleY);
+      const vlA = srcVLines[frac.idxA];
+      const vlB = srcVLines[frac.idxB] || vlA;
+      const charA = Math.floor((vlA.startChar + vlA.endChar) * 0.5);
+      const charB = Math.floor((vlB.startChar + vlB.endChar) * 0.5);
+      const ancA = mapSourceCharToOutputAnchor(sourceVal, targetVal, charA, srcIsLegacy);
+      const ancB = mapSourceCharToOutputAnchor(sourceVal, targetVal, charB, srcIsLegacy);
+      const posA = measureAnchorInTextareaMirror(targetEl, ancA);
+      const posB = measureAnchorInTextareaMirror(targetEl, ancB);
+      if (posA && posB) {
+        const interpTop = posA.top + frac.t * (posB.top - posA.top);
+        const interpH = posA.height + frac.t * (posB.height - posA.height);
+        const desiredOffset = scrollFraction * Math.max(0, targetEl.clientHeight - interpH);
+        animateElementScroll(targetEl, interpTop - desiredOffset, { follow: true });
+        return;
+      }
+    }
+
+    // Large-document fallback (> QV_MAX_VLINE_WORDS words)
+    const sourceChar = findSourceCharAtScrollY(sourceEl, sampleY);
+    if (sourceChar !== null) {
+      const anchor = mapSourceCharToOutputAnchor(sourceVal, targetVal, sourceChar, srcIsLegacy);
+      const pos = measureAnchorInTextareaMirror(targetEl, anchor);
+      if (pos) {
+        const desiredOffset = scrollFraction * Math.max(0, targetEl.clientHeight - pos.height);
+        animateElementScroll(targetEl, pos.top - desiredOffset, { follow: true });
+        return;
+      }
+    }
+    animateElementScroll(targetEl, Math.round(scrollFraction * targetMax), { follow: true });
+    return;
+  }
+
+  // Caret mode: align matching converted line horizontally across from the user's cursor row
+  const start = sourceEl.selectionStart ?? sourceVal.length;
+  const caret = sourceEl.selectionEnd ?? sourceVal.length;
+  lastSyncedCaret = { field: sourceId, start, end: caret };
+  const animOpts = instant ? { instant: true } : { follow: false };
+
+  if (caret <= 0) {
+    animateElementScroll(targetEl, 0, animOpts);
+    return;
+  }
+  if (caret >= sourceVal.length || !sourceVal.slice(caret).trim()) {
+    animateElementScroll(targetEl, targetMax, animOpts);
+    return;
+  }
+
+  const anchor = mapSourceCharToOutputAnchor(sourceVal, targetVal, caret, srcIsLegacy);
+  const pos = measureAnchorInTextareaMirror(targetEl, anchor);
+  if (pos) {
+    const viewportRatio = getSourceCaretViewportRatio(sourceEl, caret);
+    const desiredOffset = viewportRatio * Math.max(0, targetEl.clientHeight - pos.height);
+    animateElementScroll(targetEl, pos.top - desiredOffset, animOpts);
+    return;
+  }
+
+  const fallbackRatio = sourceVal.length > 0 ? Math.min(1, Math.max(0, caret / sourceVal.length)) : 0;
+  animateElementScroll(targetEl, Math.round(fallbackRatio * targetMax), animOpts);
+}
+
+function schedulePaneSync(sourceId, mode = "caret", instant = false) {
+  if (!isOppositePaneVisible(sourceId)) return;
+  if (mode === "scroll" && paneSyncPending && paneSyncPending.mode === "caret" && paneSyncPending.sourceId === sourceId) {
+    const recentMaster = paneScrollMaster.id === sourceId && (Date.now() - paneScrollMaster.ts) < 1200;
+    if (!recentMaster) return;
+  }
+  const prevInstant = paneSyncPending && paneSyncPending.mode === "caret" ? paneSyncPending.instant : false;
+  paneSyncPending = { sourceId, mode, instant: Boolean(instant || (mode === "caret" && prevInstant)) };
+
+  if (typeof requestAnimationFrame === "function") {
+    if (paneSyncRaf !== null) cancelAnimationFrame(paneSyncRaf);
+    paneSyncRaf = requestAnimationFrame(() => {
+      const job = paneSyncPending;
+      paneSyncRaf = null;
+      paneSyncPending = null;
+      if (job) syncOppositePane(job.sourceId, job.mode, job.instant);
+    });
+  } else {
+    const job = paneSyncPending;
+    paneSyncPending = null;
+    if (job) syncOppositePane(job.sourceId, job.mode, job.instant);
+  }
+}
+
 function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, viewportAnchorRatio, animOptions) {
   const maxScroll = content.scrollHeight - content.clientHeight;
   if (maxScroll <= 0) {
@@ -1265,7 +1552,7 @@ function scrollQuickViewToSourceChar(sourceEl, content, outputVal, sourceChar, v
     return;
   }
 
-  const anchor = mapSourceCharToOutputAnchor(sourceEl.value, outputVal, sourceChar);
+  const anchor = mapSourceCharToOutputAnchor(sourceEl.value, outputVal, sourceChar, sourceEl.id === "legacy_text");
   if (anchor.kind === "top") {
     animateQuickViewScroll(content, 0, animOptions);
     return;
@@ -1576,6 +1863,7 @@ function setAppHeight() {
     const qvHeight = Math.max(84, Math.min(144, Math.round(usable * 0.34), Math.max(84, usable - 144)));
     document.documentElement.style.setProperty("--app-height", `${vh}px`);
     document.documentElement.style.setProperty("--qv-height", `${qvHeight}px`);
+    calibrateMainPanesTypography(false);
     if (quickViewOpen && activeMobileField) {
       updateQuickView(true, true);
     }
@@ -1742,6 +2030,9 @@ function applyMainSnapshot(snap, message) {
     }
     updateCount();
     saveDraft();
+    if (snap.activeId && isOppositePaneVisible(snap.activeId)) {
+      schedulePaneSync(snap.activeId, "caret", false);
+    }
   } finally {
     isProgrammaticEdit = false;
   }
@@ -1750,6 +2041,8 @@ function applyMainSnapshot(snap, message) {
 }
 
 function performUndo() {
+  if (!mainHistory.canUndo()) return;
+  flushAutoConvert();
   const snap = mainHistory.undo(() => captureMainState());
   if (!snap) return;
   applyMainSnapshot(snap, mainHistory.index > 0 ? `Undone (${mainHistory.index} left)` : "Undone (start)");
@@ -1850,6 +2143,9 @@ function applyAutoConvert(enabled, save = true) {
   const btn = $("autoConvert");
   btn.setAttribute("aria-pressed", String(autoConvertEnabled));
   btn.textContent = autoConvertEnabled ? "Auto: On" : "Auto: Off";
+  if (!autoConvertEnabled) {
+    cancelPendingConversions();
+  }
   syncIndividualClearButtons();
   updateQuickView();
   if (save) {
@@ -1861,9 +2157,9 @@ function runAutoConvertNow(sourceId) {
   if (!sourceId || !autoConvertEnabled || isAutoConverting) return;
   clearTimeout(autoConvertTimer);
   autoConvertTimer = null;
-  autoConvertFirstPendingTs = 0;
   autoConvertPendingSource = null;
   setQuickViewPending(false);
+  setPanePending(null, false);
   isAutoConverting = true;
   try {
     if (sourceId === "legacy_text") {
@@ -1876,6 +2172,9 @@ function runAutoConvertNow(sourceId) {
     if (!mainHistory.pending) {
       mainHistory.replaceCurrent(captureMainState(sourceId));
     }
+    if (isOppositePaneVisible(sourceId)) {
+      schedulePaneSync(sourceId, "caret", false);
+    }
   } finally {
     isAutoConverting = false;
   }
@@ -1884,11 +2183,13 @@ function runAutoConvertNow(sourceId) {
 function cancelPendingConversions() {
   clearTimeout(autoConvertTimer);
   autoConvertTimer = null;
-  autoConvertFirstPendingTs = 0;
   autoConvertPendingSource = null;
   clearTimeout(qvPauseTimer);
   qvPauseTimer = null;
+  clearTimeout(panePauseTimer);
+  panePauseTimer = null;
   setQuickViewPending(false);
+  setPanePending(null, false);
 }
 
 function flushAutoConvert() {
@@ -1906,21 +2207,13 @@ function scheduleAutoConvert(sourceId, immediate = false) {
     return;
   }
   autoConvertPendingSource = sourceId;
-  // Pure pause-based debounce when QuickView is open so preview stays calm while actively typing
+  // Universal calm pause-based debounce for both QuickView and side-by-side textboxes
   if (quickViewOpen) {
     setQuickViewPending(true);
-    autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId), QUICKVIEW_PAUSE_MS);
-    return;
+  } else if (isOppositePaneVisible(sourceId)) {
+    setPanePending(otherPaneId(sourceId), true);
   }
-  const now = Date.now();
-  if (!autoConvertFirstPendingTs) {
-    autoConvertFirstPendingTs = now;
-  }
-  if ((now - autoConvertFirstPendingTs) >= 400) {
-    runAutoConvertNow(sourceId);
-  } else {
-    autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId), 180);
-  }
+  autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId), QUICKVIEW_PAUSE_MS);
 }
 
 // Share helper (Web Share API with .txt download fallback on desktop)
@@ -2366,6 +2659,7 @@ function clearTextarea(textarea) {
   if (textarea.id === "fullEditor") {
     editorHistory.flush(() => captureEditorState());
   } else {
+    cancelPendingConversions();
     saveRecentDraft();
     mainHistory.flush(() => captureMainState(textarea.id));
   }
@@ -2413,6 +2707,8 @@ function enableTabAsSpaces(textarea) {
           scheduleAutoConvert(this.id);
         } else if (quickViewOpen) {
           scheduleQuickViewPauseSync();
+        } else if (isOppositePaneVisible(this.id)) {
+          schedulePanePauseSync(this.id);
         }
       }
     } finally {
@@ -2503,6 +2799,8 @@ document.addEventListener("DOMContentLoaded", () => {
         scheduleAutoConvert("legacy_text");
       } else if (quickViewOpen) {
         scheduleQuickViewPauseSync();
+      } else if (isOppositePaneVisible("legacy_text")) {
+        schedulePanePauseSync("legacy_text");
       }
       mainHistory.recordTyping(() => captureMainState("legacy_text"), e, "legacy_text", updateUndoButtons);
       updateUndoButtons();
@@ -2518,6 +2816,8 @@ document.addEventListener("DOMContentLoaded", () => {
         scheduleAutoConvert("unicode_text");
       } else if (quickViewOpen) {
         scheduleQuickViewPauseSync();
+      } else if (isOppositePaneVisible("unicode_text")) {
+        schedulePanePauseSync("unicode_text");
       }
       mainHistory.recordTyping(() => captureMainState("unicode_text"), e, "unicode_text", updateUndoButtons);
       updateUndoButtons();
@@ -2539,6 +2839,9 @@ document.addEventListener("DOMContentLoaded", () => {
     saveDraft();
     saveRecentDraft();
     commitMainSnapshot("unicode_text");
+    if (isOppositePaneVisible("legacy_text")) {
+      schedulePaneSync("legacy_text", "caret", false);
+    }
     flash("Converted to Unicode");
   });
   $("toLegacy").addEventListener("click", () => {
@@ -2549,6 +2852,9 @@ document.addEventListener("DOMContentLoaded", () => {
     saveDraft();
     saveRecentDraft();
     commitMainSnapshot("legacy_text");
+    if (isOppositePaneVisible("unicode_text")) {
+      schedulePaneSync("unicode_text", "caret", false);
+    }
     flash("Converted to DevLys 010");
   });
   $("clear").addEventListener("click", clearAllTextareas);
@@ -2667,55 +2973,84 @@ document.addEventListener("DOMContentLoaded", () => {
       kbFocusBlurTimer = setTimeout(setAppHeight, 140);
     });
     const markManualScroll = () => {
+      const now = Date.now();
+      cancelElementScrollAnim(el);
+      programmaticScrollMeta.delete(el);
+      paneScrollMaster = { id, ts: now };
       if (quickViewOpen && activeMobileField === id) {
-        lastManualScrollTs = Date.now();
+        lastManualScrollTs = now;
       }
     };
+    el.addEventListener("pointerdown", markManualScroll, { passive: true });
     el.addEventListener("touchstart", markManualScroll, { passive: true });
     el.addEventListener("touchmove", markManualScroll, { passive: true });
     el.addEventListener("wheel", markManualScroll, { passive: true });
     el.addEventListener("scroll", () => {
-      if (!quickViewOpen || activeMobileField !== id) return;
+      if (isProgrammaticScrollEvent(el)) return;
       const now = Date.now();
-      const manualScroll = (now - lastManualScrollTs) < 1500;
-      const waitingOnTypingPause = Boolean(autoConvertTimer || qvPauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60));
-      if (manualScroll || !waitingOnTypingPause) {
-        scheduleQuickViewScroll("scroll");
+      if (quickViewOpen && activeMobileField === id) {
+        const manualScroll = (now - lastManualScrollTs) < 1500;
+        const waitingOnTypingPause = Boolean(autoConvertTimer || qvPauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60));
+        if (manualScroll || !waitingOnTypingPause) {
+          scheduleQuickViewScroll("scroll");
+        }
+        return;
+      }
+      if (!isOppositePaneVisible(id)) return;
+      const otherId = otherPaneId(id);
+      if (paneScrollMaster.id === otherId && (now - paneScrollMaster.ts) < 220) {
+        return;
+      }
+      const isMaster = paneScrollMaster.id === id && (now - paneScrollMaster.ts) < 1500;
+      const waitingOnTypingPause = Boolean(
+        autoConvertTimer || panePauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)
+      );
+      if (isMaster || !waitingOnTypingPause) {
+        paneScrollMaster = { id, ts: now };
+        schedulePaneSync(id, "scroll");
       }
     }, { passive: true });
     el.addEventListener("click", () => {
+      lastManualScrollTs = 0;
       if (quickViewOpen && activeMobileField === id) {
-        lastManualScrollTs = 0;
         scheduleQuickViewScroll("caret");
+      } else if (isOppositePaneVisible(id)) {
+        schedulePaneSync(id, "caret");
       }
     });
     el.addEventListener("keyup", e => {
-      if (quickViewOpen && activeMobileField === id && NAV_KEYS.has(e.key)) {
-        lastManualScrollTs = 0;
+      if (!NAV_KEYS.has(e.key)) return;
+      lastManualScrollTs = 0;
+      if (quickViewOpen && activeMobileField === id) {
         scheduleQuickViewScroll("caret");
+      } else if (isOppositePaneVisible(id)) {
+        schedulePaneSync(id, "caret");
       }
     });
   });
 
   document.addEventListener("selectionchange", () => {
-    if (!quickViewOpen || !activeMobileField) return;
     const active = document.activeElement;
-    if (!active || active.id !== activeMobileField) return;
+    if (!active || (active.id !== "legacy_text" && active.id !== "unicode_text")) return;
     // Stay calm while waiting for a typing pause to finish
-    if (autoConvertTimer || qvPauseTimer || (Date.now() - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)) {
+    if (autoConvertTimer || qvPauseTimer || panePauseTimer || (Date.now() - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)) {
       return;
     }
     const start = active.selectionStart ?? -1;
     const end = active.selectionEnd ?? -1;
     if (
-      lastSyncedCaret.field === activeMobileField &&
+      lastSyncedCaret.field === active.id &&
       lastSyncedCaret.start === start &&
       lastSyncedCaret.end === end
     ) {
       return;
     }
     lastManualScrollTs = 0;
-    scheduleQuickViewScroll("caret");
+    if (quickViewOpen && activeMobileField === active.id) {
+      scheduleQuickViewScroll("caret");
+    } else if (isOppositePaneVisible(active.id)) {
+      schedulePaneSync(active.id, "caret");
+    }
   });
 
   if (window.visualViewport) {
@@ -2745,14 +3080,17 @@ document.addEventListener("DOMContentLoaded", () => {
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => {
       qvFontCalibrationCache = {};
-      qvMirrorCache.key = "";
+      lastCalibratedPaneKey = "";
+      invalidatePaneMirrors();
       qvLineRenderState.key = "";
+      calibrateMainPanesTypography(true);
       if (quickViewOpen && activeMobileField) {
-        updateQuickView(true);
+        updateQuickView(true, true);
       }
     }).catch(() => {});
   }
 
+  calibrateMainPanesTypography(true);
   setAppHeight();
   updateCount();
   updateUndoButtons();

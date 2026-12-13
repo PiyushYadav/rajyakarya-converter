@@ -574,11 +574,29 @@ button.quiet.copied:hover:not(:disabled) {
 
 .card-title-group {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
+}
+
+.card-title-group::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--focus-ring);
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  flex-shrink: 0;
+}
+
+.card.pane-pending .card-title-group::after {
+  opacity: 0.9;
+  transform: scale(1);
+  animation: qvPendingPulse 1.1s ease-in-out infinite;
 }
 
 .card-header label {
@@ -620,6 +638,7 @@ textarea {
   text-justify: inter-word;
   text-align-last: left;
   overflow-wrap: break-word;
+  word-break: normal;
   background: var(--surface-alt);
   color: var(--text);
   resize: none;
@@ -651,9 +670,13 @@ textarea::placeholder {
   font-feature-settings: "kern" 1;
 }
 
+#unicode_text {
+  line-height: var(--pane-line-height, 33px);
+}
+
 #legacy_text {
-  font-size: 24px;
-  line-height: 1.5;
+  font-size: var(--legacy-font-size, 24px);
+  line-height: var(--pane-line-height, 33px);
 }
 
 .card-footer {
@@ -1607,7 +1630,7 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 
   #legacy_text {
-    font-size: 23px;
+    font-size: var(--legacy-font-size, 23px);
   }
 
   .editor-controls {
