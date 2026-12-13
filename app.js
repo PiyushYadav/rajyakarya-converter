@@ -52,8 +52,14 @@ let lastQuickViewInputTs = 0;
 let lastManualScrollTs = 0;
 let lastSyncedCaret = { field: null, start: -1, end: -1 };
 let autoConvertPendingSource = null;
-let qvPauseTimer = null;
-let panePauseTimer = null;
+let pendingUpdateToast = false;
+let editorFindMatches = [];
+let editorFindIndex = -1;
+let editorFindMirror = null;
+const findInputStates = {
+  editorFindInput: { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null },
+  editorReplaceInput: { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null }
+};
 let paneSyncRaf = null;
 let paneSyncPending = null;
 let paneScrollMaster = { id: null, ts: 0 };
@@ -92,6 +98,7 @@ const DEVANAGARI_RE = /[\u0900-\u097F]/g;
 const HAS_DEVANAGARI_RE = /[\u0900-\u097F]/;
 const DEVA_MIXED_RUN_RE = /([\u0900-\u097F\u200C\u200D]+(?:[\s.,!?:;।॥0-9\-]+[\u0900-\u097F\u200C\u200D]+)*(?:[.,!?:;।॥]+(?=\s|$))?)/;
 const DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/g;
+const HAS_DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/;
 const DEVLYS_COMMON_WORDS = new Set([
   "gS", "gSa", "esa", "dks", "ds", "dh", "dk", "ls", "fd", "vkSj", "gks", "fd;k", "tkrk",
   "gksxk", "fnukad", "vkns'k", "dk;kZy;", "laca/k", "lHkh", "vf/kdkfj;ksa", "lwfpr", "djsa",
@@ -101,6 +108,7 @@ const DEVLYS_COMMON_WORDS = new Set([
   ";gk¡", "ogk¡", "tgk¡", "dgk¡", "nsoY;kl"
 ]);
 const DEVLYS_STRONG_TOK_RE = /[a-z][";/\[\]\{\}~Z][a-zA-Z]|[a-z]'(?!s$|t$|m$|d$|re$|ve$|ll$)[a-z]|[a-z]A(?=$|[,.!?])|[A-Za-z]Z[a-zA-Z]|[a-zA-Z]Q\+|^[A-Za-z]{3,};$/;
+const DEVLYS_SINGLE_WORD_RE = /[a-z][";\[\]\{\}~Z][a-zA-Z]|[a-z]'(?!s$|t$|m$|d$|re$|ve$|ll$)[a-z]|[a-z]A(?=$|[,.!?])|[A-Za-z]Z[a-zA-Z]|[a-zA-Z]Q\+|^[A-Za-z]{2,};$/;
 const QV_CAL_UNICODE = "कार्यालय आदेश दिनांक उपर्युक्त विषयान्तर्गत संबंधित अधिकारियों को सूचित किया जाता है";
 const QV_CAL_LEGACY = "dk;kZy; vkns'k fnukad mi;qZä fo\"k;kUrxZr lacaf/kr vf/kdkfj;ksa dks lwfpr fd;k tkrk gS";
 
@@ -193,8 +201,6 @@ function isUnlocked() {
 
 function lockApp() {
   flushAutoConvert();
-  clearTimeout(qvPauseTimer);
-  qvPauseTimer = null;
   saveDraft();
   try { localStorage.removeItem(AUTH_KEY); } catch (e) {}
 
@@ -221,6 +227,8 @@ function lockApp() {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
     $("fullEditor").value = "";
+    if ($("editorFindInput")) $("editorFindInput").value = "";
+    if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
     syncAllKnownFieldStates();
     updateCount();
   } finally {
@@ -251,7 +259,10 @@ function unlockAndResume(showToastMsg) {
   updateUndoButtons();
   updateQuickView();
   refreshMainPaneMirror(lastMasterPane, true);
-  if (showToastMsg) {
+  if (pendingUpdateToast) {
+    pendingUpdateToast = false;
+    showAppUpdatedToast();
+  } else if (showToastMsg) {
     flash(showToastMsg);
   } else if (restored) {
     flash("Draft restored");
@@ -301,19 +312,47 @@ function countParagraphs(text) {
   return count;
 }
 
+function getSelectionSummary(el, isLegacy) {
+  if (!el) return null;
+  const start = el.selectionStart ?? 0;
+  const end = el.selectionEnd ?? 0;
+  if (end <= start) return null;
+  const slice = el.value.slice(start, end);
+  if (!slice) return null;
+  return {
+    words: countWordsForText(slice, isLegacy),
+    chars: slice.length
+  };
+}
+
+function updateMainStatusBar() {
+  const legacyVal = $("legacy_text").value;
+  const unicodeVal = $("unicode_text").value;
+  const activeEl = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
+    ? document.activeElement
+    : null;
+  const activeId = activeEl ? activeEl.id : lastMasterPane;
+  const useLegacy = Boolean((activeId === "legacy_text" && legacyVal) || (!unicodeVal && legacyVal));
+  const primaryText = useLegacy ? legacyVal : unicodeVal;
+  const words = countWordsForText(primaryText, useLegacy);
+  const paragraphs = countParagraphs(primaryText);
+
+  const sel = activeEl ? getSelectionSummary(activeEl, activeEl.id === "legacy_text") : null;
+  if (sel) {
+    const wLabel = sel.words === 1 ? "word" : "words";
+    const cLabel = sel.chars === 1 ? "char" : "chars";
+    $("lblcount1").textContent = `Selected: ${sel.words} ${wLabel} (${sel.chars} ${cLabel}) · Total: ${words}w`;
+  } else {
+    $("lblcount1").textContent = `Words: ${words} · Paragraphs: ${paragraphs}`;
+  }
+}
+
 function updateCount(options) {
   const legacyVal = $("legacy_text").value;
   const unicodeVal = $("unicode_text").value;
   const l = legacyVal.length;
   const u = unicodeVal.length;
-  const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
-    ? document.activeElement.id
-    : lastMasterPane;
-  const useLegacy = Boolean((activeId === "legacy_text" && legacyVal) || (!unicodeVal && legacyVal));
-  const primaryText = useLegacy ? legacyVal : unicodeVal;
-  const words = countWordsForText(primaryText, useLegacy);
-  const paragraphs = countParagraphs(primaryText);
-  $("lblcount1").textContent = `Words: ${words} · Paragraphs: ${paragraphs}`;
+  updateMainStatusBar();
   if ($("legacyCount")) $("legacyCount").textContent = l + (l === 1 ? " char" : " chars");
   if ($("unicodeCount")) $("unicodeCount").textContent = u + (u === 1 ? " char" : " chars");
   syncActionButtonStates();
@@ -343,6 +382,8 @@ function syncActionButtonStates() {
   if (uniShare) uniShare.disabled = !unicodeReady;
   if (legClear) legClear.disabled = !legacyVal;
   if (uniClear) uniClear.disabled = !unicodeVal;
+  if ($("toUnicode")) $("toUnicode").disabled = !legacyVal.trim();
+  if ($("toLegacy")) $("toLegacy").disabled = !unicodeVal.trim();
   if ($("clear")) $("clear").disabled = !hasAny;
 
   const qvCopy = $("quickViewCopy");
@@ -407,11 +448,25 @@ function bindKeepMobileFocus(btn) {
 }
 
 function restoreMobileFocusIfNeeded(preferredFieldId) {
+  if (
+    ($("editorOverlay") && $("editorOverlay").classList.contains("open")) ||
+    ($("recentOverlay") && $("recentOverlay").classList.contains("open")) ||
+    !isUnlocked()
+  ) {
+    return;
+  }
+  if (
+    !preferredFieldId &&
+    document.activeElement &&
+    (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text")
+  ) {
+    return;
+  }
   const recentField = (Date.now() - keepFocusTap.ts) < 800 ? keepFocusTap.field : null;
-  const focusId = activeMobileField || recentField;
+  const focusId = preferredFieldId || activeMobileField || recentField;
   if (!focusId) return;
   clearTimeout(kbFocusBlurTimer);
-  const el = $(preferredFieldId || focusId);
+  const el = $(focusId);
   if (el && document.activeElement !== el) {
     try {
       el.focus({ preventScroll: true });
@@ -511,15 +566,25 @@ function triggerRecentPulse() {
 }
 
 function editorCount() {
-  const text = $("fullEditor").value;
-  const words = countWordsForText(text, activeField === "legacy_text");
-  $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
+  const fullEditor = $("fullEditor");
+  const text = fullEditor.value;
+  const isLegacy = activeField === "legacy_text";
+  const words = countWordsForText(text, isLegacy);
+  const showSel = !isEditorFindOpen() || document.activeElement === fullEditor;
+  const sel = showSel ? getSelectionSummary(fullEditor, isLegacy) : null;
+  if (sel) {
+    $("editorCount").textContent = `Selected: ${sel.words}w (${sel.chars}c) | Total: ${words}w · ${text.length}c`;
+  } else {
+    $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
+  }
   const hasText = Boolean(text);
+  const hasTrimmed = Boolean(text.trim());
   const edCopy = document.querySelector('[data-copy="fullEditor"]');
   const edClear = document.querySelector('[data-clear="fullEditor"]');
   if (edCopy) edCopy.disabled = !hasText;
   if (edClear) edClear.disabled = !hasText;
-  if ($("editorShare")) $("editorShare").disabled = !text.trim();
+  if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
+  if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
 }
 
 // Unified smooth scroll, font calibration, QuickView & 1:1 line-mirrored dual-pane sync engine
@@ -710,8 +775,6 @@ function tokenizeLineForAlignment(line, isLegacy) {
 
 function clearQuickViewMirror() {
   cancelQuickViewScrollAnim();
-  clearTimeout(qvPauseTimer);
-  qvPauseTimer = null;
   setQuickViewPending(false);
   const drawer = $("quickViewDrawer");
   if (drawer) drawer.classList.remove("qv-stale");
@@ -756,8 +819,7 @@ function invalidatePaneMirrors() {
 function clearAllMirrors() {
   clearQuickViewMirror();
   clearAllPaneLineMirrors(true);
-  clearTimeout(panePauseTimer);
-  panePauseTimer = null;
+  clearEditorFindMirror();
   if (paneSyncRaf !== null && typeof cancelAnimationFrame === "function") {
     cancelAnimationFrame(paneSyncRaf);
     paneSyncRaf = null;
@@ -2903,6 +2965,9 @@ function applyEditorFieldUI(fieldId, kind = "editor") {
     }
   }
   setEditorConvertLabel(isLegacy);
+  if (isEditorFindOpen()) {
+    syncAllFindInputStyles();
+  }
 }
 
 function syncKnownEditorState() {
@@ -3126,6 +3191,10 @@ function applyEditorSnapshot(snap, message) {
     }
     syncKnownEditorState();
     editorCount();
+    if (isEditorFindOpen()) {
+      syncAllFindInputStyles();
+      updateEditorFindMatches(false);
+    }
   } finally {
     isProgrammaticEdit = false;
   }
@@ -3220,6 +3289,9 @@ function fixAndConvertMainBox(wrongId, rightId) {
 
   if (document.body.classList.contains("kb-focus-legacy") || document.body.classList.contains("kb-focus-unicode")) {
     setMobileFocusMode(rightId);
+  }
+  if (activeMobileField === rightId) {
+    keepFocusTap = { field: rightId, ts: Date.now() };
   }
   try {
     rightEl.focus();
@@ -3330,10 +3402,6 @@ function cancelPendingConversions() {
   autoConvertPendingSource = null;
   clearTimeout(mismatchCheckTimer);
   mismatchCheckTimer = null;
-  clearTimeout(qvPauseTimer);
-  qvPauseTimer = null;
-  clearTimeout(panePauseTimer);
-  panePauseTimer = null;
   setQuickViewPending(false);
   setPanePending(null, false);
 }
@@ -3367,6 +3435,10 @@ function runManualConvert(sourceId) {
   if (!sourceId) return;
   const sourceEl = $(sourceId);
   if (!sourceEl) return;
+  if (!sourceEl.value.trim()) {
+    flash("Nothing to convert");
+    return;
+  }
   cancelPendingConversions();
   mainHistory.flush();
   if (sourceId === "legacy_text") {
@@ -3444,19 +3516,42 @@ function saveRecentDraft(legacyVal, unicodeVal) {
   } catch (e) {}
 }
 
-function deleteRecentDraft(index) {
+function restoreRecentDraftsList(backup, message) {
+  if (!Array.isArray(backup)) return;
   try {
-    const list = loadRecentDrafts();
-    if (index < 0 || index >= list.length) return;
-    list.splice(index, 1);
-    if (list.length === 0) {
+    if (backup.length === 0) {
       localStorage.removeItem(RECENT_KEY);
     } else {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+      localStorage.setItem(RECENT_KEY, JSON.stringify(backup));
+    }
+  } catch (e) {}
+  if ($("recentOverlay") && $("recentOverlay").classList.contains("open")) {
+    renderRecentList();
+  }
+  if (message) flash(message);
+}
+
+function deleteRecentDraft(index) {
+  const backup = loadRecentDrafts();
+  if (index < 0 || index >= backup.length) return;
+  const next = backup.slice();
+  next.splice(index, 1);
+  try {
+    if (next.length === 0) {
+      localStorage.removeItem(RECENT_KEY);
+    } else {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
     }
   } catch (e) {}
   renderRecentList();
-  flash("Draft removed");
+  flash("Draft removed", {
+    actionLabel: "Undo",
+    onAction: () => {
+      hideToast();
+      restoreRecentDraftsList(backup, "Draft restored to Recent");
+    },
+    duration: 5000
+  });
 }
 
 function formatRelativeTime(ts) {
@@ -3548,6 +3643,21 @@ function renderRecentList() {
       flash("Draft restored");
     });
 
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "recent-row-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "recent-copy icon-copy-btn";
+    const copyText = hasUnicode ? item.unicode : item.legacy;
+    const copyLabel = hasUnicode ? "Copy Unicode" : "Copy DevLys 010";
+    copyBtn.setAttribute("aria-label", copyLabel);
+    copyBtn.title = copyLabel;
+    copyBtn.innerHTML = '<svg class="ic ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="ic ic-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    copyBtn.addEventListener("click", () => {
+      copyValue(copyText, copyBtn, { label: hasUnicode ? "Copied Unicode" : "Copied DevLys 010" });
+    });
+
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "recent-delete";
@@ -3556,8 +3666,10 @@ function renderRecentList() {
     delBtn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
     delBtn.addEventListener("click", () => deleteRecentDraft(idx));
 
+    actionsWrap.appendChild(copyBtn);
+    actionsWrap.appendChild(delBtn);
     row.appendChild(btn);
-    row.appendChild(delBtn);
+    row.appendChild(actionsWrap);
     listEl.appendChild(row);
   });
 }
@@ -3621,7 +3733,500 @@ function openEditor(id) {
   setTimeout(() => fullEditor.focus(), 50);
 }
 
+// Fullscreen Editor Find & Replace with bidirectional DevLys 010 <-> Unicode autodetect
+function isEditorFindOpen() {
+  const bar = $("editorFindBar");
+  return Boolean(bar && !bar.hidden);
+}
+
+function syncFindInputKnownState(inputEl) {
+  if (!inputEl || !findInputStates[inputEl.id]) return;
+  const val = inputEl.value;
+  findInputStates[inputEl.id].lastSnap = {
+    value: val,
+    selStart: inputEl.selectionStart ?? val.length,
+    selEnd: inputEl.selectionEnd ?? val.length
+  };
+}
+
+function applyFindInputStyle(inputEl) {
+  if (!inputEl || !findInputStates[inputEl.id]) return;
+  const st = findInputStates[inputEl.id];
+  const editorIsLegacy = activeField === "legacy_text";
+  let showLegacy = editorIsLegacy;
+  if (st.script === "unicode") {
+    showLegacy = false;
+  } else if (st.script === "legacy") {
+    showLegacy = true;
+  }
+
+  inputEl.classList.toggle("legacy-font", showLegacy);
+  inputEl.lang = showLegacy ? "" : "hi";
+
+  const badgeId = inputEl.id === "editorFindInput" ? "editorFindScriptBadge" : "editorReplaceScriptBadge";
+  const badgeEl = $(badgeId);
+  if (badgeEl) {
+    const hasVal = Boolean(inputEl.value.trim());
+    const crossScript = hasVal && (
+      (editorIsLegacy && st.script === "unicode") ||
+      (!editorIsLegacy && st.script === "legacy")
+    );
+    badgeEl.hidden = !crossScript;
+    if (crossScript) {
+      const tip = editorIsLegacy
+        ? "Auto-converting Unicode to match DevLys 010"
+        : "Auto-converting DevLys 010 to match Unicode";
+      badgeEl.title = tip;
+      badgeEl.setAttribute("aria-label", tip);
+    }
+  }
+}
+
+function syncAllFindInputStyles() {
+  applyFindInputStyle($("editorFindInput"));
+  applyFindInputStyle($("editorReplaceInput"));
+}
+
+function detectFindScript(text) {
+  if (!text || !text.trim()) return null;
+  const base = detectPastedScript(text);
+  if (base) return base;
+  const clean = text.trim();
+  if (HAS_DEVANAGARI_RE.test(clean)) return "unicode";
+  if (/^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(clean)) return null;
+  const tokens = clean.split(/\s+/);
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (/(https?:\/\/|@.*\.)/i.test(tok)) continue;
+    const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
+    const inCommon = DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped);
+    if (inCommon && (stripped.length >= 3 || /[a-z][A-Z]/.test(stripped))) {
+      return "legacy";
+    }
+    if (DEVLYS_SINGLE_WORD_RE.test(tok) || HAS_DEVLYS_NON_ASCII_RE.test(tok)) {
+      return "legacy";
+    }
+  }
+  return null;
+}
+
+function syncFindInputScript(inputEl, prevSnap) {
+  if (!inputEl || !findInputStates[inputEl.id]) return;
+  const st = findInputStates[inputEl.id];
+  const curVal = inputEl.value;
+
+  if (!curVal.trim()) {
+    st.script = null;
+    applyFindInputStyle(inputEl);
+    return;
+  }
+
+  const wasLegacy = st.script === "legacy" || (st.script === null && activeField === "legacy_text");
+  const prevVal = prevSnap ? prevSnap.value : "";
+  const diff = extractEditDiff(
+    prevVal,
+    curVal,
+    prevSnap ? prevSnap.selStart : null,
+    prevSnap ? prevSnap.selEnd : null
+  );
+  const inserted = diff.inserted;
+
+  // Case 1: DevLys-styled input received Unicode Devanagari -> seamlessly upgrade pre-existing DevLys to Unicode
+  if (wasLegacy && inserted && HAS_DEVANAGARI_RE.test(inserted)) {
+    const hasExisting = Boolean(diff.prefix.trim() || diff.suffix.trim());
+    if (hasExisting && typeof devlysToUnicode === "function") {
+      const convPrefix = convertDevlysSegmentsToUnicode(diff.prefix);
+      const convSuffix = convertDevlysSegmentsToUnicode(diff.suffix);
+      const nextVal = convPrefix + inserted + convSuffix;
+      const nextCaret = convPrefix.length + inserted.length;
+      inputEl.value = nextVal;
+      try { inputEl.setSelectionRange(nextCaret, nextCaret); } catch (e) {}
+    }
+    st.script = "unicode";
+    applyFindInputStyle(inputEl);
+    return;
+  }
+
+  // Case 2: Unicode-styled input received DevLys -> convert pasted DevLys if Unicode already present, else switch to DevLys
+  if (!wasLegacy && inserted) {
+    const hasExistingUnicode = HAS_DEVANAGARI_RE.test(diff.prefix) || HAS_DEVANAGARI_RE.test(diff.suffix);
+    if (hasExistingUnicode) {
+      if (detectFindScript(inserted) === "legacy" && typeof devlysToUnicode === "function") {
+        const convInserted = devlysToUnicode(inserted);
+        const nextVal = diff.prefix + convInserted + diff.suffix;
+        const nextCaret = diff.prefix.length + convInserted.length;
+        inputEl.value = nextVal;
+        try { inputEl.setSelectionRange(nextCaret, nextCaret); } catch (e) {}
+      }
+      st.script = "unicode";
+      applyFindInputStyle(inputEl);
+      return;
+    }
+  }
+
+  // Case 3: General re-evaluation (deletions, edits, pastes into empty field)
+  if (HAS_DEVANAGARI_RE.test(curVal)) {
+    if (st.script === "legacy" && typeof devlysToUnicode === "function" && detectPastedScript(curVal) !== "unicode") {
+      const upgraded = convertDevlysSegmentsToUnicode(curVal);
+      inputEl.value = upgraded;
+      try { inputEl.setSelectionRange(upgraded.length, upgraded.length); } catch (e) {}
+    }
+    st.script = "unicode";
+  } else if (detectFindScript(curVal) === "legacy") {
+    st.script = "legacy";
+  } else if (activeField === "legacy_text" && st.script === "unicode") {
+    st.script = null;
+  } else if (activeField === "unicode_text" && st.script === "legacy") {
+    st.script = null;
+  }
+
+  applyFindInputStyle(inputEl);
+}
+
+function getEffectiveFindQuery(rawFind, editorField) {
+  if (!rawFind) return "";
+  const st = findInputStates.editorFindInput;
+  if (editorField === "legacy_text") {
+    if (HAS_DEVANAGARI_RE.test(rawFind) && typeof unicodeToDevlys === "function") {
+      const cleanUni = (st && st.script === "legacy") ? convertDevlysSegmentsToUnicode(rawFind) : rawFind;
+      return unicodeToDevlys(cleanUni);
+    }
+    return rawFind;
+  }
+  if (!HAS_DEVANAGARI_RE.test(rawFind) && ((st && st.script === "legacy") || detectFindScript(rawFind) === "legacy") && typeof devlysToUnicode === "function") {
+    return devlysToUnicode(rawFind);
+  }
+  return rawFind;
+}
+
+function getEffectiveReplaceText(rawReplace, editorField) {
+  if (!rawReplace) return "";
+  const st = findInputStates.editorReplaceInput;
+  if (editorField === "legacy_text") {
+    if (HAS_DEVANAGARI_RE.test(rawReplace) && typeof unicodeToDevlys === "function") {
+      const cleanUni = (st && st.script === "legacy") ? convertDevlysSegmentsToUnicode(rawReplace) : rawReplace;
+      return unicodeToDevlys(cleanUni);
+    }
+    return rawReplace;
+  }
+  if (!HAS_DEVANAGARI_RE.test(rawReplace) && ((st && st.script === "legacy") || detectFindScript(rawReplace) === "legacy") && typeof devlysToUnicode === "function") {
+    return devlysToUnicode(rawReplace);
+  }
+  return rawReplace;
+}
+
+function ensureEditorFindMirror(fullEditor) {
+  if (!editorFindMirror) {
+    const div = document.createElement("div");
+    div.className = "qv-scroll-mirror";
+    div.setAttribute("aria-hidden", "true");
+    document.body.appendChild(div);
+    editorFindMirror = { el: div, key: "" };
+  }
+  const cs = window.getComputedStyle(fullEditor);
+  const text = fullEditor.value;
+  const width = fullEditor.clientWidth;
+  const key = [
+    width, cs.fontFamily, cs.fontSize, cs.lineHeight,
+    cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft,
+    cs.textAlign, cs.textJustify, cs.textAlignLast, text
+  ].join("\u0001");
+
+  if (editorFindMirror.key !== key) {
+    const m = editorFindMirror.el;
+    m.style.width = width + "px";
+    m.style.fontFamily = cs.fontFamily;
+    m.style.fontSize = cs.fontSize;
+    m.style.lineHeight = cs.lineHeight;
+    m.style.fontWeight = cs.fontWeight;
+    m.style.letterSpacing = cs.letterSpacing;
+    m.style.fontKerning = cs.fontKerning;
+    m.style.fontFeatureSettings = cs.fontFeatureSettings;
+    m.style.paddingTop = cs.paddingTop;
+    m.style.paddingRight = cs.paddingRight;
+    m.style.paddingBottom = cs.paddingBottom;
+    m.style.paddingLeft = cs.paddingLeft;
+    m.style.textAlign = cs.textAlign;
+    m.style.textJustify = cs.textJustify;
+    m.style.textAlignLast = cs.textAlignLast;
+    m.style.direction = cs.direction;
+    m.lang = fullEditor.lang || "";
+    m.textContent = text;
+    editorFindMirror.key = key;
+  }
+  return editorFindMirror;
+}
+
+function clearEditorFindMirror() {
+  if (editorFindMirror) {
+    if (editorFindMirror.el) editorFindMirror.el.textContent = "";
+    editorFindMirror.key = "";
+  }
+}
+
+function scrollEditorToRange(start, end) {
+  const fullEditor = $("fullEditor");
+  if (!fullEditor) return;
+  try {
+    fullEditor.setSelectionRange(start, end);
+  } catch (e) {}
+
+  const maxScroll = fullEditor.scrollHeight - fullEditor.clientHeight;
+  if (maxScroll <= 0) return;
+
+  const entry = ensureEditorFindMirror(fullEditor);
+  const mirror = entry.el;
+  const textNode = mirror.firstChild;
+  if (!textNode) return;
+
+  const rect = measureWordRectInNode(textNode, start, end, false);
+  if (!rect) return;
+  const mirrorTop = mirror.getBoundingClientRect().top;
+  const mirrorH = mirror.scrollHeight;
+  const scale = (mirrorH > 0 && fullEditor.scrollHeight > 0) ? (fullEditor.scrollHeight / mirrorH) : 1;
+  const matchTop = (rect.top - mirrorTop) * scale;
+  const matchHeight = (rect.height || 26) * scale;
+  const pad = 24;
+
+  if (matchTop < fullEditor.scrollTop + pad || (matchTop + matchHeight) > (fullEditor.scrollTop + fullEditor.clientHeight - pad)) {
+    const targetTop = Math.round(matchTop - Math.max(0, fullEditor.clientHeight - matchHeight) * 0.42);
+    animateElementScroll(fullEditor, targetTop, { follow: false });
+  }
+}
+
+function renderEditorFindUI() {
+  const findInput = $("editorFindInput");
+  const countEl = $("editorFindCount");
+  const prevBtn = $("editorFindPrev");
+  const nextBtn = $("editorFindNext");
+  const repOneBtn = $("editorReplaceOne");
+  const repAllBtn = $("editorReplaceAll");
+  const hasQuery = Boolean(findInput && findInput.value);
+  const total = editorFindMatches.length;
+
+  if (countEl) {
+    if (!hasQuery) {
+      countEl.textContent = "";
+      countEl.classList.remove("no-match");
+    } else if (total === 0) {
+      countEl.textContent = "0 / 0";
+      countEl.classList.add("no-match");
+    } else {
+      countEl.textContent = `${editorFindIndex + 1} / ${total}`;
+      countEl.classList.remove("no-match");
+    }
+  }
+  const hasMatches = total > 0;
+  if (prevBtn) prevBtn.disabled = !hasMatches;
+  if (nextBtn) nextBtn.disabled = !hasMatches;
+  if (repOneBtn) repOneBtn.disabled = !hasMatches;
+  if (repAllBtn) repAllBtn.disabled = !hasMatches;
+}
+
+function updateEditorFindMatches(autoJump = true, preferPos = null) {
+  const fullEditor = $("fullEditor");
+  const findInput = $("editorFindInput");
+  if (!fullEditor || !findInput) return;
+
+  const rawQuery = findInput.value;
+  const needle = getEffectiveFindQuery(rawQuery, activeField);
+  const haystack = fullEditor.value;
+  const matches = [];
+
+  if (needle && haystack) {
+    // DevLys 010 is strictly case-sensitive ('d'=क vs 'D'=क्, 'k'=ा vs 'K'=ज्ञ); Unicode matches Latin case-insensitively
+    const useCaseInsensitive = activeField === "unicode_text" &&
+      haystack.toLowerCase().length === haystack.length &&
+      needle.toLowerCase().length === needle.length;
+    const searchHay = useCaseInsensitive ? haystack.toLowerCase() : haystack;
+    const searchNeedle = useCaseInsensitive ? needle.toLowerCase() : needle;
+
+    let pos = 0;
+    const step = searchNeedle.length;
+    while (pos <= searchHay.length - step) {
+      const found = searchHay.indexOf(searchNeedle, pos);
+      if (found === -1) break;
+      matches.push({ start: found, end: found + step });
+      pos = found + step;
+    }
+  }
+
+  editorFindMatches = matches;
+  if (matches.length === 0) {
+    editorFindIndex = -1;
+    renderEditorFindUI();
+    return;
+  }
+
+  const anchorPos = preferPos !== null ? preferPos : (fullEditor.selectionStart ?? 0);
+  let nextIdx = matches.findIndex(m => m.start >= anchorPos);
+  if (nextIdx === -1) nextIdx = 0;
+  editorFindIndex = nextIdx;
+  renderEditorFindUI();
+
+  if (autoJump) {
+    const m = matches[editorFindIndex];
+    scrollEditorToRange(m.start, m.end);
+  }
+}
+
+function flushFindInputComposition(inputId) {
+  const el = $(inputId);
+  const st = findInputStates[inputId];
+  if (!el || !st || !st.preCompose) return false;
+  const base = st.preCompose;
+  st.preCompose = null;
+  syncFindInputScript(el, base);
+  syncFindInputKnownState(el);
+  return true;
+}
+
+function stepEditorFindMatch(delta) {
+  if (flushFindInputComposition("editorFindInput")) {
+    updateEditorFindMatches(true);
+    return;
+  }
+  if (!editorFindMatches.length) return;
+  const total = editorFindMatches.length;
+  editorFindIndex = (editorFindIndex + delta + total) % total;
+  renderEditorFindUI();
+  const m = editorFindMatches[editorFindIndex];
+  scrollEditorToRange(m.start, m.end);
+}
+
+function replaceCurrentEditorMatch() {
+  const fullEditor = $("fullEditor");
+  const repInput = $("editorReplaceInput");
+  if (!fullEditor || !repInput || !editorFindMatches.length || editorFindIndex < 0) return;
+
+  flushFindInputComposition("editorReplaceInput");
+
+  const m = editorFindMatches[editorFindIndex];
+  const replacement = getEffectiveReplaceText(repInput.value, activeField);
+  editorHistory.flush(() => captureEditorState());
+
+  isProgrammaticEdit = true;
+  try {
+    fullEditor.setRangeText(replacement, m.start, m.end, "end");
+    syncKnownEditorState();
+    editorCount();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  updateEditorFindMatches(true, m.start + replacement.length);
+}
+
+function replaceAllEditorMatches() {
+  const fullEditor = $("fullEditor");
+  const repInput = $("editorReplaceInput");
+  if (!fullEditor || !repInput || !editorFindMatches.length) return;
+
+  flushFindInputComposition("editorReplaceInput");
+
+  const count = editorFindMatches.length;
+  const replacement = getEffectiveReplaceText(repInput.value, activeField);
+  const src = fullEditor.value;
+  let out = "";
+  let cursor = 0;
+  for (let i = 0; i < count; i++) {
+    const m = editorFindMatches[i];
+    out += src.slice(cursor, m.start) + replacement;
+    cursor = m.end;
+  }
+  out += src.slice(cursor);
+
+  editorHistory.flush(() => captureEditorState());
+  const savedScroll = fullEditor.scrollTop;
+  isProgrammaticEdit = true;
+  try {
+    fullEditor.value = out;
+    fullEditor.scrollTop = savedScroll;
+    syncKnownEditorState();
+    editorCount();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  updateEditorFindMatches(false);
+  flash(`Replaced ${count} ${count === 1 ? "match" : "matches"}`);
+}
+
+function setEditorReplaceOpen(open) {
+  const row = $("editorReplaceRow");
+  const toggle = $("editorReplaceToggle");
+  if (!row || !toggle) return;
+  const next = Boolean(open);
+  row.hidden = !next;
+  toggle.setAttribute("aria-expanded", String(next));
+  if (next) {
+    applyFindInputStyle($("editorReplaceInput"));
+  }
+}
+
+function openEditorFind(showReplace = false) {
+  const bar = $("editorFindBar");
+  const btn = $("editorFindBtn");
+  const findInput = $("editorFindInput");
+  const fullEditor = $("fullEditor");
+  if (!bar || !findInput || !fullEditor) return;
+
+  const wasOpen = !bar.hidden;
+  bar.hidden = false;
+  if (btn) btn.setAttribute("aria-expanded", "true");
+  if (showReplace) {
+    setEditorReplaceOpen(true);
+  }
+
+  // Pre-fill Find from single-line selection in #fullEditor when newly opening
+  const selStart = fullEditor.selectionStart ?? 0;
+  const selEnd = fullEditor.selectionEnd ?? 0;
+  if (!wasOpen && selEnd > selStart && (selEnd - selStart) <= 120) {
+    const selText = fullEditor.value.slice(selStart, selEnd);
+    if (selText.trim() && !/[\r\n]/.test(selText)) {
+      findInput.value = selText;
+      findInputStates.editorFindInput.script = activeField === "legacy_text"
+        ? (detectFindScript(selText) === "legacy" ? "legacy" : null)
+        : (HAS_DEVANAGARI_RE.test(selText) ? "unicode" : null);
+      syncFindInputKnownState(findInput);
+    }
+  }
+
+  syncAllFindInputStyles();
+  updateEditorFindMatches(true);
+  editorCount();
+
+  const focusEl = (showReplace && findInput.value) ? $("editorReplaceInput") : findInput;
+  if (focusEl) {
+    focusEl.focus();
+    focusEl.select();
+  }
+}
+
+function closeEditorFind(restoreEditorFocus = true) {
+  const bar = $("editorFindBar");
+  const btn = $("editorFindBtn");
+  if (!bar) return;
+  const wasOpen = !bar.hidden;
+  bar.hidden = true;
+  setEditorReplaceOpen(false);
+  if (btn) btn.setAttribute("aria-expanded", "false");
+  editorFindMatches = [];
+  editorFindIndex = -1;
+  renderEditorFindUI();
+  clearEditorFindMirror();
+  if (wasOpen && restoreEditorFocus && $("fullEditor") && $("editorOverlay").classList.contains("open")) {
+    $("fullEditor").focus();
+    editorCount();
+  }
+}
+
 function hideEditorOverlay(restoreFocus = true) {
+  closeEditorFind(false);
+  if ($("editorFindInput")) $("editorFindInput").value = "";
+  if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
+  findInputStates.editorFindInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
+  findInputStates.editorReplaceInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   $("editorOverlay").classList.remove("open");
   $("editorOverlay").setAttribute("aria-hidden", "true");
   document.body.classList.remove("editor-open");
@@ -3772,6 +4377,10 @@ function discardAndCloseEditor() {
 function convertFromEditor() {
   editorHistory.flush(() => captureEditorState());
   const fullEditor = $("fullEditor");
+  if (!fullEditor.value.trim()) {
+    flash("Nothing to convert");
+    return;
+  }
   if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(fullEditor.value)) {
     handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
   }
@@ -3797,6 +4406,7 @@ function convertFromEditor() {
     editorCount();
     editorHistory.init(captureEditorState());
     updateUndoButtons();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
     flash(wasAutoDetected ? "Detected DevLys — converted to Unicode" : "Converted to Unicode");
   } else {
     const converted = typeof unicodeToDevlys === "function"
@@ -3808,6 +4418,7 @@ function convertFromEditor() {
     editorCount();
     editorHistory.init(captureEditorState());
     updateUndoButtons();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
     flash(wasAutoDetected ? "Detected Unicode — converted to DevLys 010" : "Converted to DevLys 010");
   }
 }
@@ -3815,6 +4426,13 @@ function convertFromEditor() {
 function markButtonCopied(button) {
   if (!button) return;
   clearTimeout(button._copiedTimer);
+  if (button.classList.contains("icon-copy-btn")) {
+    button.classList.add("copied");
+    button._copiedTimer = setTimeout(() => {
+      button.classList.remove("copied");
+    }, 1500);
+    return;
+  }
   const labelEl = button.querySelector(".copy-label") || button;
   if (!button.dataset.origLabel) {
     button.dataset.origLabel = labelEl.textContent.trim() || "Copy";
@@ -3946,6 +4564,7 @@ function applyPastedTextToField(textarea, text) {
       switched = handleEditorScriptSync(prevSnap, true);
       syncKnownEditorState();
       editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
     } finally {
       isProgrammaticEdit = false;
     }
@@ -4171,6 +4790,7 @@ function clearTextarea(textarea) {
       handleEditorScriptSync(lastKnownEditorState, false);
       syncKnownEditorState();
       editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
     } else {
       panesInSync = inferPanesInSync();
       unsyncedSourceField = panesInSync ? null : textarea.id;
@@ -4212,6 +4832,7 @@ function enableTabAsSpaces(textarea) {
       if (this.id === "fullEditor") {
         syncKnownEditorState();
         editorCount();
+        if (isEditorFindOpen()) updateEditorFindMatches(false);
       } else {
         lastQuickViewInputTs = Date.now();
         lastManualScrollTs = 0;
@@ -4308,10 +4929,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  $("toastAction").addEventListener("mousedown", e => e.preventDefault());
+  bindKeepMobileFocus($("toastAction"));
   $("toastAction").addEventListener("click", () => {
     if (typeof toastActionHandler === "function") {
       toastActionHandler();
+      restoreMobileFocusIfNeeded();
     }
   });
 
@@ -4384,6 +5006,7 @@ document.addEventListener("DOMContentLoaded", () => {
     handleEditorScriptSync(prevSnap, e.inputType === "insertFromPaste");
     syncKnownEditorState();
     editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
     editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
     updateUndoButtons();
   });
@@ -4394,6 +5017,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const upgraded = handleEditorScriptSync(baseSnap, false);
     syncKnownEditorState();
     editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
     if (upgraded) {
       editorHistory.commit(captureEditorState());
       updateUndoButtons();
@@ -4415,9 +5039,18 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.target === $("recentOverlay")) closeRecentModal();
   });
   $("recentClearAll").addEventListener("click", () => {
+    const backup = loadRecentDrafts();
+    if (backup.length === 0) return;
     try { localStorage.removeItem(RECENT_KEY); } catch (e) {}
     renderRecentList();
-    flash("Recent history cleared");
+    flash("Recent history cleared", {
+      actionLabel: "Undo",
+      onAction: () => {
+        hideToast();
+        restoreRecentDraftsList(backup, "Recent history restored");
+      },
+      duration: 5000
+    });
   });
   bindKeepMobileFocus($("undo"));
   bindKeepMobileFocus($("redo"));
@@ -4461,13 +5094,19 @@ document.addEventListener("DOMContentLoaded", () => {
     b.addEventListener("click", () => openEditor(b.dataset.expand))
   );
 
-  // Mobile Quick View controls (prevent mousedown blur so virtual keyboard stays open)
+  // Mobile Quick View controls (preserve mobile virtual keyboard focus across taps)
   document.querySelectorAll("[data-quick-view]").forEach(b => {
-    b.addEventListener("mousedown", e => e.preventDefault());
-    b.addEventListener("click", () => setQuickViewOpen(!quickViewOpen, true));
+    bindKeepMobileFocus(b);
+    b.addEventListener("click", () => {
+      setQuickViewOpen(!quickViewOpen, true);
+      restoreMobileFocusIfNeeded();
+    });
   });
-  $("quickViewClose").addEventListener("mousedown", e => e.preventDefault());
-  $("quickViewClose").addEventListener("click", () => setQuickViewOpen(false, true));
+  bindKeepMobileFocus($("quickViewClose"));
+  $("quickViewClose").addEventListener("click", () => {
+    setQuickViewOpen(false, true);
+    restoreMobileFocusIfNeeded();
+  });
   bindKeepMobileFocus($("quickViewCopy"));
   $("quickViewCopy").addEventListener("click", () => {
     flushAutoConvert();
@@ -4485,6 +5124,84 @@ document.addEventListener("DOMContentLoaded", () => {
   $("editorUndo").addEventListener("click", performEditorUndo);
   $("editorRedo").addEventListener("click", performEditorRedo);
   $("editorShare").addEventListener("click", () => shareText($("fullEditor").value));
+  $("editorFindBtn").addEventListener("click", () => {
+    if (isEditorFindOpen()) {
+      closeEditorFind(true);
+    } else {
+      openEditorFind(false);
+    }
+  });
+  $("editorFindClose").addEventListener("click", () => closeEditorFind(true));
+  $("editorReplaceToggle").addEventListener("mousedown", e => e.preventDefault());
+  $("editorReplaceToggle").addEventListener("click", () => {
+    const isOpen = !$("editorReplaceRow").hidden;
+    setEditorReplaceOpen(!isOpen);
+    if (!isOpen && $("editorReplaceInput")) {
+      $("editorReplaceInput").focus();
+    }
+  });
+  [$("editorFindPrev"), $("editorFindNext"), $("editorReplaceOne"), $("editorReplaceAll")].forEach(btn => {
+    if (btn) btn.addEventListener("mousedown", e => e.preventDefault());
+  });
+  $("editorFindPrev").addEventListener("click", () => stepEditorFindMatch(-1));
+  $("editorFindNext").addEventListener("click", () => stepEditorFindMatch(1));
+  $("editorReplaceOne").addEventListener("click", replaceCurrentEditorMatch);
+  $("editorReplaceAll").addEventListener("click", replaceAllEditorMatches);
+
+  ["editorFindInput", "editorReplaceInput"].forEach(inputId => {
+    const el = $(inputId);
+    if (!el) return;
+    const st = findInputStates[inputId];
+    el.addEventListener("focus", () => {
+      applyFindInputStyle(el);
+      syncFindInputKnownState(el);
+      editorCount();
+    });
+    el.addEventListener("click", () => {
+      if (!st.preCompose) syncFindInputKnownState(el);
+    });
+    el.addEventListener("keyup", e => {
+      if (NAV_KEYS.has(e.key) && !st.preCompose) syncFindInputKnownState(el);
+    });
+    el.addEventListener("compositionstart", () => {
+      st.preCompose = { ...st.lastSnap };
+    });
+    el.addEventListener("input", e => {
+      if (e.isComposing) {
+        const wasLegacy = st.script === "legacy" || (st.script === null && activeField === "legacy_text");
+        if (wasLegacy && HAS_DEVANAGARI_RE.test(el.value)) {
+          return;
+        }
+        if (inputId === "editorFindInput") updateEditorFindMatches(true);
+        return;
+      }
+      const prevSnap = { ...st.lastSnap };
+      syncFindInputScript(el, prevSnap);
+      syncFindInputKnownState(el);
+      if (inputId === "editorFindInput") {
+        updateEditorFindMatches(true);
+      }
+    });
+    el.addEventListener("compositionend", () => {
+      const baseSnap = st.preCompose || { ...st.lastSnap };
+      st.preCompose = null;
+      syncFindInputScript(el, baseSnap);
+      syncFindInputKnownState(el);
+      if (inputId === "editorFindInput") {
+        updateEditorFindMatches(true);
+      }
+    });
+    el.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (inputId === "editorFindInput") {
+          stepEditorFindMatch(e.shiftKey ? -1 : 1);
+        } else {
+          replaceCurrentEditorMatch();
+        }
+      }
+    });
+  });
 
   document.addEventListener("keydown", e => {
     const recentOpen = $("recentOverlay").classList.contains("open");
@@ -4495,7 +5212,11 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (editorOpen) {
-        discardAndCloseEditor();
+        if (isEditorFindOpen()) {
+          closeEditorFind(true);
+        } else {
+          discardAndCloseEditor();
+        }
         return;
       }
     }
@@ -4503,15 +5224,30 @@ document.addEventListener("DOMContentLoaded", () => {
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
+    const focusedId = document.activeElement ? document.activeElement.id : "";
+    const inFindInput = focusedId === "editorFindInput" || focusedId === "editorReplaceInput";
+    if (editorOpen && key === "f") {
+      e.preventDefault();
+      openEditorFind(false);
+      return;
+    }
+    if (editorOpen && key === "h") {
+      e.preventDefault();
+      openEditorFind(true);
+      return;
+    }
     if (key === "z" && !e.shiftKey) {
+      if (inFindInput) return;
       e.preventDefault();
       if (editorOpen) performEditorUndo();
       else performUndo();
     } else if (key === "y" || (key === "z" && e.shiftKey)) {
+      if (inFindInput) return;
       e.preventDefault();
       if (editorOpen) performEditorRedo();
       else performRedo();
     } else if (key === "enter") {
+      if (inFindInput) return;
       e.preventDefault();
       if (editorOpen) {
         convertFromEditor();
@@ -4556,6 +5292,7 @@ document.addEventListener("DOMContentLoaded", () => {
     el.addEventListener("focus", () => {
       lastMasterPane = id;
       syncKnownFieldState(id);
+      updateMainStatusBar();
       const ownCard = cardForPane(id);
       if (ownCard && ownCard.classList.contains("pane-synced")) {
         clearPaneLineMirror(id, false);
@@ -4574,6 +5311,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (otherMirror && paneLineMirrorState.targetId === otherPaneId(id)) {
         setSyncedActiveLine(otherMirror, paneLineMirrorState, -1);
       }
+      setTimeout(updateMainStatusBar, 0);
     });
 
     // Passive 1:1 mirror view interactions (scroll syncs master 1:1; click/tap switches to live editing)
@@ -4653,7 +5391,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (quickViewOpen && activeMobileField === id) {
         if (!panesInSync) return;
         const manualScroll = (now - lastManualScrollTs) < 1500;
-        const waitingOnTypingPause = Boolean(autoConvertTimer || qvPauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60));
+        const waitingOnTypingPause = Boolean(autoConvertTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60));
         if (manualScroll || !waitingOnTypingPause) {
           scheduleQuickViewScroll("scroll");
         }
@@ -4667,7 +5405,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       const isMaster = paneScrollMaster.id === id && (now - paneScrollMaster.ts) < 1500;
       const waitingOnTypingPause = Boolean(
-        autoConvertTimer || panePauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)
+        autoConvertTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)
       );
       if (isMaster || !waitingOnTypingPause) {
         paneScrollMaster = { id, ts: now };
@@ -4707,15 +5445,26 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.addEventListener("selectionchange", () => {
     const active = document.activeElement;
+    if (active && (active.id === "editorFindInput" || active.id === "editorReplaceInput")) {
+      const st = findInputStates[active.id];
+      if (st && !st.preCompose) {
+        syncFindInputKnownState(active);
+      }
+      return;
+    }
     if (active && active.id === "fullEditor") {
       if (!preComposeEditorState && !isProgrammaticEdit) {
         syncKnownEditorState();
+        editorCount();
       }
       return;
     }
     if (!active || (active.id !== "legacy_text" && active.id !== "unicode_text")) return;
+    if (!isProgrammaticEdit) {
+      updateMainStatusBar();
+    }
     // Stay calm while waiting for a typing pause to finish
-    if (autoConvertTimer || qvPauseTimer || panePauseTimer || (Date.now() - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)) {
+    if (autoConvertTimer || (Date.now() - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)) {
       return;
     }
     const start = active.selectionStart ?? -1;
@@ -4782,8 +5531,49 @@ document.addEventListener("DOMContentLoaded", () => {
   updateUndoButtons();
 });
 
+function showAppUpdatedToast() {
+  flash("App updated — reload for latest version", {
+    actionLabel: "Reload",
+    onAction: () => {
+      if (isUnlocked()) {
+        flushAutoConvert();
+        saveDraft();
+        saveRecentDraft();
+      }
+      window.location.reload();
+    },
+    duration: 8000
+  });
+}
+
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("service-worker.js").catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let updateNotified = false;
+    const handleServiceWorkerUpdate = () => {
+      if (updateNotified) return;
+      updateNotified = true;
+      if (isUnlocked()) {
+        flushAutoConvert();
+        saveDraft();
+        showAppUpdatedToast();
+      } else {
+        pendingUpdateToast = true;
+      }
+    };
+
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController) {
+        handleServiceWorkerUpdate();
+      }
+    });
+
+    navigator.serviceWorker.register("service-worker.js")
+      .then(reg => {
+        if (reg && reg.waiting && hadController) {
+          handleServiceWorkerUpdate();
+        }
+      })
+      .catch(() => {});
   });
 }

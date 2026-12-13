@@ -13,6 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>RajyaKaryaHindi Offline Font Converter</title>
+  <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="app.css">
   <script>
     try {
@@ -124,7 +125,7 @@
           </button>
         </div>
         <div class="footer-right">
-          <button type="button" id="toUnicode" class="btn-primary convert-btn" aria-label="Convert to Unicode">
+          <button type="button" id="toUnicode" class="btn-primary convert-btn" aria-label="Convert to Unicode" disabled>
             <span class="convert-full">Convert to Unicode</span>
             <span class="convert-short" aria-hidden="true">To Unicode</span>
           </button>
@@ -167,7 +168,7 @@
           </button>
         </div>
         <div class="footer-right">
-          <button type="button" id="toLegacy" class="btn-primary convert-btn" aria-label="Convert to DevLys">
+          <button type="button" id="toLegacy" class="btn-primary convert-btn" aria-label="Convert to DevLys" disabled>
             <span class="convert-full">Convert to DevLys</span>
             <span class="convert-short" aria-hidden="true">To DevLys</span>
           </button>
@@ -228,11 +229,51 @@
               <span class="editor-btn-label">Redo</span>
             </button>
           </div>
+          <button type="button" id="editorFindBtn" class="editor-tool-btn ghost-tool" title="Find & Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <span class="editor-btn-label">Find</span>
+          </button>
           <button type="button" id="editorShare" class="editor-tool-btn ghost-tool" title="Share or download text" aria-label="Share">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
             <span class="editor-btn-label">Share</span>
           </button>
           <button type="button" id="editorDone" class="editor-done-btn">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="editorFindBar" class="editor-find-bar" role="search" aria-label="Find and replace" hidden>
+      <div class="editor-find-inner">
+        <div class="editor-find-row">
+          <div class="find-input-wrap">
+            <input id="editorFindInput" type="text" class="find-input" placeholder="Find…" autocomplete="off" spellcheck="false" aria-label="Find text">
+            <span id="editorFindScriptBadge" class="find-script-badge" hidden>Auto</span>
+            <span id="editorFindCount" class="find-count" aria-live="polite"></span>
+          </div>
+          <div class="find-nav-group">
+            <button type="button" id="editorFindPrev" class="find-icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+            </button>
+            <button type="button" id="editorFindNext" class="find-icon-btn" title="Next match (Enter)" aria-label="Next match" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <button type="button" id="editorReplaceToggle" class="find-icon-btn" aria-expanded="false" aria-controls="editorReplaceRow" title="Toggle replace (Ctrl+H)" aria-label="Toggle replace" aria-keyshortcuts="Control+H">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+            <button type="button" id="editorFindClose" class="find-icon-btn" title="Close find (Esc)" aria-label="Close find">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="editorReplaceRow" class="editor-find-row editor-replace-row" hidden>
+          <div class="find-input-wrap">
+            <input id="editorReplaceInput" type="text" class="find-input" placeholder="Replace with…" autocomplete="off" spellcheck="false" aria-label="Replace with text">
+            <span id="editorReplaceScriptBadge" class="find-script-badge" hidden>Auto</span>
+          </div>
+          <div class="find-nav-group">
+            <button type="button" id="editorReplaceOne" class="find-action-btn" disabled>Replace</button>
+            <button type="button" id="editorReplaceAll" class="find-action-btn primary-soft" disabled>All</button>
+          </div>
         </div>
       </div>
     </div>
@@ -251,7 +292,7 @@
             <button type="button" class="quiet" data-paste="fullEditor">Paste</button>
             <button type="button" class="quiet copy-btn" data-copy="fullEditor" disabled><span class="copy-label">Copy</span></button>
           </div>
-          <button type="button" id="editorConvert" class="btn-primary convert-btn" aria-label="Convert">
+          <button type="button" id="editorConvert" class="btn-primary convert-btn" aria-label="Convert" disabled>
             <span class="convert-full">Convert</span>
             <span class="convert-short" aria-hidden="true">Convert</span>
           </button>

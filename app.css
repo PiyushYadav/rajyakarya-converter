@@ -1573,6 +1573,188 @@ html[data-theme="dark"] .pwd-toggle:hover {
   background: var(--primary-hover);
 }
 
+#editorFindBtn[aria-expanded="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border-color: var(--primary-soft-border);
+}
+
+/* Collapsible Find & Replace bar inside Fullscreen Editor */
+.editor-find-bar {
+  width: 100%;
+  min-width: 0;
+  flex-shrink: 0;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--divider);
+  padding: 8px 16px;
+}
+
+.editor-find-bar[hidden] {
+  display: none;
+}
+
+.editor-find-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-find-row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-replace-row[hidden] {
+  display: none;
+}
+
+.find-input-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.find-input-wrap:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-glow);
+}
+
+.find-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.3;
+  outline: none;
+}
+
+.find-input:focus-visible {
+  outline: none;
+}
+
+.find-input.legacy-font {
+  font-size: 19px;
+}
+
+.find-input::placeholder {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 14px;
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+.find-script-badge {
+  flex-shrink: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--auto-on-bg);
+  color: var(--auto-on-text);
+  border: 1px solid var(--auto-on-border);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.find-script-badge[hidden] {
+  display: none;
+}
+
+.find-count {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-count.no-match {
+  color: var(--danger-text);
+}
+
+.find-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.find-icon-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--quiet-text);
+}
+
+.find-icon-btn:hover:not(:disabled) {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.find-icon-btn[aria-expanded="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border-color: var(--primary-soft-border);
+}
+
+.find-icon-btn .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.find-action-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--quiet-text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.find-action-btn:hover:not(:disabled) {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.find-action-btn.primary-soft {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border-color: var(--primary-soft-border);
+}
+
+.find-action-btn.primary-soft:hover:not(:disabled) {
+  background: var(--primary-soft-hover);
+}
+
 .editor-stage {
   width: 100%;
   flex: 1 1 0;
@@ -1603,6 +1785,10 @@ html[data-theme="dark"] .pwd-toggle:hover {
 @media (min-width: 900px) {
   .editor-topbar {
     padding: 9px 24px;
+  }
+
+  .editor-find-bar {
+    padding: 8px 24px;
   }
 
   .editor-stage {
@@ -1638,6 +1824,11 @@ html[data-theme="dark"] .pwd-toggle:hover {
   font-size: 22px;
   line-height: 1.65;
   background: var(--surface-alt);
+}
+
+.full-editor::selection {
+  background: var(--primary);
+  color: #ffffff;
 }
 
 .editor-controls {
@@ -1913,6 +2104,26 @@ html[data-theme="dark"] .pwd-toggle:hover {
     padding: 0 12px;
     font-size: 13px;
   }
+
+  .editor-find-bar {
+    padding: 6px 8px;
+  }
+
+  .find-input-wrap {
+    height: 36px;
+    padding: 0 8px;
+  }
+
+  .find-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .find-action-btn {
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
 }
 
 /* Narrow phone safeguards (320px - 460px): zero button wrapping or overflow */
@@ -2021,12 +2232,43 @@ html[data-theme="dark"] .pwd-toggle:hover {
   .footer-right {
     gap: 4px;
   }
+
+  .editor-top-actions {
+    gap: 4px;
+  }
+
+  .editor-history-seg .editor-tool-btn,
+  .editor-tool-btn.ghost-tool {
+    width: 32px;
+    min-height: 32px;
+  }
+
+  .editor-cancel-btn {
+    width: 32px;
+  }
+
+  .editor-done-btn {
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
 }
 
 /* Short viewport (mobile virtual keyboard open in fullscreen editor) */
 @media (max-height: 500px) {
   .editor-meta {
     display: none;
+  }
+
+  .editor-find-bar {
+    padding: 5px 8px;
+  }
+
+  .editor-find-inner {
+    gap: 4px;
+  }
+
+  .find-input-wrap {
+    height: 34px;
   }
 
   .editor-controls {
@@ -2151,8 +2393,15 @@ html[data-theme="dark"] .pwd-toggle:hover {
   background: var(--quiet-hover);
 }
 
+.recent-row-actions {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.recent-copy,
 .recent-delete {
-  width: 40px;
+  width: 38px;
   min-height: 40px;
   padding: 0;
   border-radius: 0;
@@ -2160,6 +2409,29 @@ html[data-theme="dark"] .pwd-toggle:hover {
   background: transparent;
   color: var(--muted);
   flex-shrink: 0;
+}
+
+.recent-copy:hover {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+}
+
+.recent-copy .ic-check {
+  display: none;
+}
+
+.recent-copy.copied,
+.recent-copy.copied:hover {
+  background: var(--copied-bg);
+  color: #ffffff;
+}
+
+.recent-copy.copied .ic-copy {
+  display: none;
+}
+
+.recent-copy.copied .ic-check {
+  display: block;
 }
 
 .recent-delete:hover {
