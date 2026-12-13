@@ -291,12 +291,17 @@
           <div class="footer-left">
             <button type="button" class="quiet danger" data-clear="fullEditor">Clear</button>
             <button type="button" class="quiet" data-paste="fullEditor">Paste</button>
-            <button type="button" class="quiet copy-btn" data-copy="fullEditor" disabled><span class="copy-label">Copy</span></button>
           </div>
-          <button type="button" id="editorConvert" class="btn-primary convert-btn" aria-label="Convert" disabled>
-            <span class="convert-full">Convert</span>
-            <span class="convert-short" aria-hidden="true">Convert</span>
-          </button>
+          <div class="footer-right">
+            <button type="button" id="editorConvert" class="btn-convert-secondary convert-btn" aria-label="Convert" disabled>
+              <span class="convert-full">Convert</span>
+              <span class="convert-short" aria-hidden="true">Convert</span>
+            </button>
+            <button type="button" class="btn-copy copy-btn" data-copy="fullEditor" aria-label="Copy text" title="Copy text" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span class="copy-label">Copy</span>
+            </button>
+          </div>
         </div>
         <div class="editor-meta">
           <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>

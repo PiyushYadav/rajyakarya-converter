@@ -8,50 +8,50 @@
 }
 
 :root {
-  --bg: #f1f4f8;
-  --text: #162231;
-  --muted: #526378;
-  --surface: #fbfcfd;
-  --surface-alt: #f8fafc;
-  --surface-subtle: #edf2f7;
-  --border: rgba(22, 34, 49, 0.10);
-  --divider: rgba(22, 34, 49, 0.07);
-  --header-bg: #0f2d4d;
-  --primary: #1b65a8;
-  --primary-hover: #145087;
-  --primary-soft-bg: #e2edf7;
-  --primary-soft-hover: #d3e3f2;
-  --primary-soft-text: #144d82;
-  --primary-soft-border: rgba(27, 101, 168, 0.20);
-  --primary-shadow: 0 2px 5px rgba(15, 45, 77, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  --quiet-hover: rgba(22, 34, 49, 0.05);
-  --quiet-text: #394b61;
-  --seg-bg: #e5ebf2;
-  --danger-text: #b42318;
-  --danger-hover: rgba(180, 35, 24, 0.08);
-  --error-text: #b42318;
-  --focus-ring: #2570b5;
-  --focus-glow: rgba(37, 112, 181, 0.14);
-  --overlay-bg: rgba(11, 27, 46, 0.86);
-  --card-shadow: 0 6px 20px rgba(15, 36, 60, 0.05), 0 1px 3px rgba(15, 36, 60, 0.03);
-  --placeholder: #6e8096;
-  --auto-on-bg: #dff3e8;
-  --auto-on-hover: #cde9da;
-  --auto-on-text: #155736;
-  --auto-on-border: rgba(21, 87, 54, 0.22);
-  --auto-dot-on: #197648;
-  --auto-off-bg: #e5ebf2;
-  --auto-off-text: #394b61;
-  --auto-dot-off: #64768c;
-  --copied-bg: #197648;
-  --toast-bg: #12283f;
-  --toast-text: #f3f7fb;
-  --toast-action: #8ad2fc;
-  --qv-active-line: rgba(27, 101, 168, 0.08);
-  --stale-dot: #c97308;
-  --find-hl-bg: rgba(250, 204, 21, 0.44);
-  --find-hl-active-bg: rgba(249, 115, 22, 0.48);
-  --find-hl-active-ring: rgba(217, 92, 16, 0.68);
+  --bg: #f3f2ee;
+  --text: #1c2430;
+  --muted: #5b6777;
+  --surface: #fcfbf8;
+  --surface-alt: #f9f8f4;
+  --surface-subtle: #ebe8e1;
+  --border: rgba(28, 36, 48, 0.10);
+  --divider: rgba(28, 36, 48, 0.07);
+  --header-bg: #182c44;
+  --primary: #245d8c;
+  --primary-hover: #1b496f;
+  --primary-soft-bg: #e3ebf2;
+  --primary-soft-hover: #d4e0ea;
+  --primary-soft-text: #1c4c74;
+  --primary-soft-border: rgba(36, 93, 140, 0.20);
+  --primary-shadow: 0 2px 5px rgba(24, 44, 68, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --quiet-hover: rgba(28, 36, 48, 0.05);
+  --quiet-text: #3f4b5b;
+  --seg-bg: #e5e2da;
+  --danger-text: #a93226;
+  --danger-hover: rgba(169, 50, 38, 0.08);
+  --error-text: #a93226;
+  --focus-ring: #2b6799;
+  --focus-glow: rgba(43, 103, 153, 0.14);
+  --overlay-bg: rgba(18, 30, 46, 0.84);
+  --card-shadow: 0 6px 20px rgba(24, 44, 68, 0.05), 0 1px 3px rgba(24, 44, 68, 0.03);
+  --placeholder: #788392;
+  --auto-on-bg: #e1ece6;
+  --auto-on-hover: #d1e3d9;
+  --auto-on-text: #1f5c43;
+  --auto-on-border: rgba(31, 92, 67, 0.22);
+  --auto-dot-on: #236e50;
+  --auto-off-bg: #e5e2da;
+  --auto-off-text: #3f4b5b;
+  --auto-dot-off: #6e7988;
+  --copied-bg: #236e50;
+  --toast-bg: #182c44;
+  --toast-text: #f6f4ef;
+  --toast-action: #93c7ee;
+  --qv-active-line: rgba(36, 93, 140, 0.08);
+  --stale-dot: #b97416;
+  --find-hl-bg: rgba(234, 198, 92, 0.42);
+  --find-hl-active-bg: rgba(228, 138, 68, 0.46);
+  --find-hl-active-ring: rgba(196, 102, 34, 0.65);
   color-scheme: light;
 }
 
@@ -387,6 +387,28 @@ input:focus-visible {
   background: var(--primary-hover);
 }
 
+.btn-convert-secondary {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border: 1px solid var(--primary-soft-border);
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  font-weight: 650;
+  border-radius: 9px;
+  box-shadow: none;
+}
+
+.btn-convert-secondary:hover:not(:disabled) {
+  background: var(--primary-soft-hover);
+}
+
+.editor-actions .btn-copy {
+  min-height: 40px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+
 /* Primary Copy CTA (solid blue when Auto: On & inside QuickView; soft secondary tint when Auto: Off) */
 .btn-copy {
   background: var(--primary);
@@ -406,6 +428,15 @@ input:focus-visible {
 
 .btn-copy:disabled {
   box-shadow: none;
+}
+
+@keyframes copyReadyPulse {
+  0%, 100% { box-shadow: var(--primary-shadow); }
+  50% { box-shadow: 0 0 0 5px var(--focus-glow), var(--primary-shadow); }
+}
+
+.btn-copy.copy-ready-pulse {
+  animation: copyReadyPulse 0.6s ease 3;
 }
 
 .btn-copy .ic {
@@ -2071,7 +2102,8 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 
   .btn-primary,
-  .btn-copy {
+  .btn-copy,
+  .btn-convert-secondary {
     min-height: 36px;
     padding: 0 12px;
     font-size: 13px;
@@ -2222,7 +2254,8 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 
   .btn-primary,
-  .btn-copy {
+  .btn-copy,
+  .btn-convert-secondary {
     padding: 0 9px;
     font-size: 12.5px;
   }
@@ -2276,7 +2309,8 @@ html[data-theme="dark"] .pwd-toggle:hover {
     font-size: 11.5px;
   }
 
-  .card-footer .btn-primary {
+  .card-footer .btn-primary,
+  .editor-actions .btn-convert-secondary {
     padding: 0 8px;
     font-size: 11.5px;
   }
@@ -2696,7 +2730,9 @@ html[data-theme="dark"] .pwd-toggle:hover {
   body.kb-focus-legacy.quick-view-open .card-footer .btn-primary,
   body.kb-focus-unicode.quick-view-open .card-footer .btn-primary,
   body.kb-focus-legacy.quick-view-open .card-footer .btn-copy,
-  body.kb-focus-unicode.quick-view-open .card-footer .btn-copy {
+  body.kb-focus-unicode.quick-view-open .card-footer .btn-copy,
+  body.kb-focus-legacy.quick-view-open .btn-convert-secondary,
+  body.kb-focus-unicode.quick-view-open .btn-convert-secondary {
     min-height: 28px;
   }
 

@@ -4504,6 +4504,13 @@ function convertFromEditor() {
     editorHistory.init(captureEditorState());
     updateUndoButtons();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
+    const edCopyBtn = document.querySelector('[data-copy="fullEditor"]');
+    if (edCopyBtn && !edCopyBtn.disabled) {
+      edCopyBtn.classList.remove("copy-ready-pulse");
+      void edCopyBtn.offsetWidth;
+      edCopyBtn.classList.add("copy-ready-pulse");
+      setTimeout(() => edCopyBtn.classList.remove("copy-ready-pulse"), 1800);
+    }
     flash(wasAutoDetected ? "Detected DevLys — converted to Unicode" : "Converted to Unicode");
   } else {
     const converted = typeof unicodeToDevlys === "function"
@@ -4516,6 +4523,13 @@ function convertFromEditor() {
     editorHistory.init(captureEditorState());
     updateUndoButtons();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
+    const edCopyBtn = document.querySelector('[data-copy="fullEditor"]');
+    if (edCopyBtn && !edCopyBtn.disabled) {
+      edCopyBtn.classList.remove("copy-ready-pulse");
+      void edCopyBtn.offsetWidth;
+      edCopyBtn.classList.add("copy-ready-pulse");
+      setTimeout(() => edCopyBtn.classList.remove("copy-ready-pulse"), 1800);
+    }
     flash(wasAutoDetected ? "Detected Unicode — converted to DevLys 010" : "Converted to DevLys 010");
   }
 }
