@@ -5306,11 +5306,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("clear").addEventListener("click", clearAllTextareas);
 
   $("recentBtn").addEventListener("click", openRecentModal);
-  bindKeepMobileFocus($("saveDraftBtn"));
-  $("saveDraftBtn").addEventListener("click", () => {
-    saveMainDraftSnapshot();
-    restoreMobileFocusIfNeeded();
-  });
+  if ($("saveDraftBtn")) {
+    bindKeepMobileFocus($("saveDraftBtn"));
+    $("saveDraftBtn").addEventListener("click", () => {
+      saveMainDraftSnapshot();
+      restoreMobileFocusIfNeeded();
+    });
+  }
   $("recentClose").addEventListener("click", () => closeRecentModal());
   $("recentOverlay").addEventListener("click", e => {
     if (e.target === $("recentOverlay")) closeRecentModal();
@@ -5400,7 +5402,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("editorConvert").addEventListener("click", convertFromEditor);
   $("editorUndo").addEventListener("click", performEditorUndo);
   $("editorRedo").addEventListener("click", performEditorRedo);
-  $("editorSaveDraftBtn").addEventListener("click", saveEditorDraftSnapshot);
+  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText($("fullEditor").value));
   $("editorFindBtn").addEventListener("click", () => {
     if (isEditorFindOpen()) {
