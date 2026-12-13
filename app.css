@@ -49,8 +49,8 @@
   --toast-action: #7dd3fc;
   --qv-active-line: rgba(20, 93, 160, 0.08);
   --stale-dot: #d97706;
-  --find-hl-bg: rgba(250, 204, 21, 0.42);
-  --find-hl-active-bg: rgba(249, 115, 22, 0.45);
+  --find-hl-bg: rgba(250, 204, 21, 0.50);
+  --find-hl-active-bg: rgba(249, 115, 22, 0.56);
   --find-hl-active-ring: rgba(234, 88, 12, 0.72);
   color-scheme: light;
 }
@@ -97,8 +97,8 @@ html[data-theme="dark"] {
   --toast-action: #7dd3fc;
   --qv-active-line: rgba(96, 165, 250, 0.14);
   --stale-dot: #fbbf24;
-  --find-hl-bg: rgba(250, 204, 21, 0.24);
-  --find-hl-active-bg: rgba(251, 146, 60, 0.42);
+  --find-hl-bg: rgba(250, 204, 21, 0.34);
+  --find-hl-active-bg: rgba(251, 146, 60, 0.55);
   --find-hl-active-ring: rgba(251, 146, 60, 0.85);
   color-scheme: dark;
 }
@@ -1815,7 +1815,7 @@ html[data-theme="dark"] .pwd-toggle:hover {
 .editor-paper.find-highlights-active .full-editor {
   position: relative;
   z-index: 1;
-  background: transparent;
+  background: transparent !important;
 }
 
 .editor-highlights mark.find-hl {

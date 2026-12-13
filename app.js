@@ -820,6 +820,7 @@ function clearAllMirrors() {
   clearQuickViewMirror();
   clearAllPaneLineMirrors(true);
   clearEditorFindMirror();
+  clearEditorFindHighlights();
   if (paneSyncRaf !== null && typeof cancelAnimationFrame === "function") {
     cancelAnimationFrame(paneSyncRaf);
     paneSyncRaf = null;
@@ -2510,6 +2511,9 @@ function setAppHeight() {
     } else {
       refreshMainPaneMirror(lastMasterPane, true);
     }
+    if (isEditorFindOpen() && editorFindMatches.length > 0) {
+      renderEditorFindHighlights();
+    }
   }
   if (window.scrollY !== 0) window.scrollTo(0, 0);
   syncWorkspaceScroll();
@@ -2913,6 +2917,9 @@ function applyEditorFontSize(sizeKey, save = true) {
   document.querySelectorAll("[data-size]").forEach(btn =>
     btn.classList.toggle("active", btn.dataset.size === currentEditorSize)
   );
+  if (isEditorFindOpen() && editorFindMatches.length > 0) {
+    renderEditorFindHighlights();
+  }
 }
 
 function setEditorConvertLabel(isLegacy) {
@@ -3964,6 +3971,94 @@ function clearEditorFindMirror() {
   }
 }
 
+function ensureEditorHighlightsEl() {
+  let hl = $("editorHighlights");
+  if (hl) return hl;
+  const fullEditor = $("fullEditor");
+  const paper = fullEditor ? fullEditor.parentElement : null;
+  if (!paper) return null;
+  hl = document.createElement("div");
+  hl.id = "editorHighlights";
+  hl.className = "editor-highlights";
+  hl.setAttribute("aria-hidden", "true");
+  paper.insertBefore(hl, fullEditor);
+  return hl;
+}
+
+function clearEditorFindHighlights() {
+  const hl = $("editorHighlights");
+  const paper = hl ? hl.parentElement : null;
+  if (paper) paper.classList.remove("find-highlights-active");
+  if (hl) hl.textContent = "";
+}
+
+function syncEditorHighlightsScroll() {
+  const hl = $("editorHighlights");
+  const fullEditor = $("fullEditor");
+  if (!hl || !fullEditor) return;
+  hl.scrollTop = fullEditor.scrollTop;
+  hl.scrollLeft = fullEditor.scrollLeft;
+}
+
+function renderEditorFindHighlights() {
+  const fullEditor = $("fullEditor");
+  if (!fullEditor) return;
+  const hl = ensureEditorHighlightsEl();
+  if (!hl) return;
+  const paper = hl.parentElement;
+
+  if (!isEditorFindOpen() || editorFindMatches.length === 0) {
+    clearEditorFindHighlights();
+    return;
+  }
+
+  const cs = window.getComputedStyle(fullEditor);
+  hl.classList.toggle("legacy-font", fullEditor.classList.contains("legacy-font"));
+  hl.style.width = fullEditor.clientWidth + "px";
+  hl.style.fontFamily = cs.fontFamily;
+  hl.style.fontSize = cs.fontSize;
+  hl.style.lineHeight = cs.lineHeight;
+  hl.style.fontWeight = cs.fontWeight;
+  hl.style.letterSpacing = cs.letterSpacing;
+  hl.style.fontKerning = cs.fontKerning;
+  hl.style.fontFeatureSettings = cs.fontFeatureSettings;
+  hl.style.paddingTop = cs.paddingTop;
+  hl.style.paddingRight = cs.paddingRight;
+  hl.style.paddingBottom = cs.paddingBottom;
+  hl.style.paddingLeft = cs.paddingLeft;
+  hl.style.textAlign = cs.textAlign;
+  hl.style.textJustify = cs.textJustify;
+  hl.style.textAlignLast = cs.textAlignLast;
+  hl.style.direction = cs.direction;
+  hl.lang = fullEditor.lang || "";
+
+  const text = fullEditor.value;
+  const frag = document.createDocumentFragment();
+  let cursor = 0;
+  for (let i = 0; i < editorFindMatches.length; i++) {
+    const m = editorFindMatches[i];
+    if (m.start > cursor) {
+      frag.appendChild(document.createTextNode(text.slice(cursor, m.start)));
+    }
+    const mark = document.createElement("mark");
+    mark.className = i === editorFindIndex ? "find-hl find-hl-active" : "find-hl";
+    mark.textContent = text.slice(m.start, m.end);
+    frag.appendChild(mark);
+    cursor = m.end;
+  }
+  if (cursor < text.length) {
+    frag.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+  if (text.endsWith("\n")) {
+    frag.appendChild(document.createTextNode("\u200B"));
+  }
+
+  hl.textContent = "";
+  hl.appendChild(frag);
+  if (paper) paper.classList.add("find-highlights-active");
+  syncEditorHighlightsScroll();
+}
+
 function scrollEditorToRange(start, end) {
   const fullEditor = $("fullEditor");
   if (!fullEditor) return;
@@ -4021,6 +4116,7 @@ function renderEditorFindUI() {
   if (nextBtn) nextBtn.disabled = !hasMatches;
   if (repOneBtn) repOneBtn.disabled = !hasMatches;
   if (repAllBtn) repAllBtn.disabled = !hasMatches;
+  renderEditorFindHighlights();
 }
 
 function updateEditorFindMatches(autoJump = true, preferPos = null) {
@@ -4215,6 +4311,7 @@ function closeEditorFind(restoreEditorFocus = true) {
   editorFindIndex = -1;
   renderEditorFindUI();
   clearEditorFindMirror();
+  clearEditorFindHighlights();
   if (wasOpen && restoreEditorFocus && $("fullEditor") && $("editorOverlay").classList.contains("open")) {
     $("fullEditor").focus();
     editorCount();
@@ -4977,6 +5074,11 @@ document.addEventListener("DOMContentLoaded", () => {
       updateUndoButtons();
     }
   });
+  $("fullEditor").addEventListener("scroll", () => {
+    if (isEditorFindOpen() && editorFindMatches.length > 0) {
+      syncEditorHighlightsScroll();
+    }
+  }, { passive: true });
   $("fullEditor").addEventListener("compositionstart", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
