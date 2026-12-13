@@ -5195,6 +5195,21 @@ document.addEventListener("DOMContentLoaded", () => {
       checkPassword();
     }
   });
+  const syncPasswordOverlayPosition = () => {
+    setAppHeight();
+    const overlay = $("passwordOverlay");
+    if (overlay && overlay.style.display !== "none") {
+      overlay.scrollTop = overlay.scrollHeight;
+    }
+  };
+  $("pwd").addEventListener("focus", () => {
+    syncPasswordOverlayPosition();
+    setTimeout(syncPasswordOverlayPosition, 120);
+    setTimeout(syncPasswordOverlayPosition, 300);
+  });
+  $("pwd").addEventListener("blur", () => {
+    setTimeout(setAppHeight, 120);
+  });
 
   bindKeepMobileFocus($("toastAction"));
   $("toastAction").addEventListener("click", () => {
