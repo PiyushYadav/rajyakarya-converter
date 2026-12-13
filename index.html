@@ -99,16 +99,16 @@
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>Quick View</span>
           </button>
-          <button type="button" class="expand-btn" data-expand="legacy_text" title="Open fullscreen editor">
+          <button type="button" class="expand-btn" data-expand="legacy_text" aria-label="Expand DevLys 010 editor" title="Open fullscreen editor">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-            <span>Expand</span>
+            <span class="expand-label">Expand</span>
           </button>
         </div>
       </div>
       <textarea id="legacy_text" spellcheck="false" placeholder="nsoY;kl 010 Q+‚UV ;gk¡ Hkjsa"></textarea>
       <div class="card-footer">
         <div class="footer-left">
-          <button type="button" class="quiet danger" data-clear="legacy_text" disabled title="Disabled while Auto-convert is On — use Clear All">Clear</button>
+          <button type="button" class="quiet danger" data-clear="legacy_text" title="Clear both boxes">Clear All</button>
           <button type="button" class="quiet" data-paste="legacy_text">Paste</button>
           <button type="button" class="quiet copy-btn" data-copy="legacy_text">Copy</button>
         </div>
@@ -130,16 +130,16 @@
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>Quick View</span>
           </button>
-          <button type="button" class="expand-btn" data-expand="unicode_text" title="Open fullscreen editor">
+          <button type="button" class="expand-btn" data-expand="unicode_text" aria-label="Expand Unicode editor" title="Open fullscreen editor">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-            <span>Expand</span>
+            <span class="expand-label">Expand</span>
           </button>
         </div>
       </div>
       <textarea id="unicode_text" lang="hi" placeholder="यूनिकोड / मंगल फ़ॉन्ट यहाँ भरें"></textarea>
       <div class="card-footer">
         <div class="footer-left">
-          <button type="button" class="quiet danger" data-clear="unicode_text" disabled title="Disabled while Auto-convert is On — use Clear All">Clear</button>
+          <button type="button" class="quiet danger" data-clear="unicode_text" title="Clear both boxes">Clear All</button>
           <button type="button" class="quiet" data-paste="unicode_text">Paste</button>
           <button type="button" class="quiet copy-btn" data-copy="unicode_text">Copy</button>
         </div>
@@ -216,7 +216,10 @@
             <button type="button" class="quiet" data-paste="fullEditor">Paste</button>
             <button type="button" class="quiet copy-btn" data-copy="fullEditor">Copy</button>
           </div>
-          <button type="button" id="editorConvert" class="btn-primary convert-btn">Convert</button>
+          <button type="button" id="editorConvert" class="btn-primary convert-btn" aria-label="Convert">
+            <span class="convert-full">Convert</span>
+            <span class="convert-short" aria-hidden="true">Convert</span>
+          </button>
         </div>
         <div class="editor-meta">
           <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>

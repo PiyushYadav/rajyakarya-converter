@@ -364,7 +364,7 @@ function isVirtualKeyboardOpen(vh) {
 function setMobileFocusMode(fieldId) {
   clearTimeout(kbFocusBlurTimer);
   const editorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
-  const isMobile = window.innerWidth < 860;
+  const isMobile = window.innerWidth < 900;
   const nextField = (!editorOpen && isMobile && (fieldId === "legacy_text" || fieldId === "unicode_text")) ? fieldId : null;
   activeMobileField = nextField;
 
@@ -386,7 +386,7 @@ function syncWorkspaceScroll() {
     window.scrollTo(0, 0);
   }
   const editorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
-  if (editorOpen || window.innerWidth >= 860) {
+  if (editorOpen || window.innerWidth >= 900) {
     setMobileFocusMode(null);
     return;
   }
@@ -612,6 +612,22 @@ function applyEditorFontSize(sizeKey, save = true) {
   );
 }
 
+function setEditorConvertLabel(isLegacy) {
+  const btn = $("editorConvert");
+  if (!btn) return;
+  const full = isLegacy ? "Convert to Unicode" : "Convert to DevLys";
+  const shortLabel = isLegacy ? "To Unicode" : "To DevLys";
+  btn.setAttribute("aria-label", full);
+  const fullSpan = btn.querySelector(".convert-full");
+  const shortSpan = btn.querySelector(".convert-short");
+  if (fullSpan && shortSpan) {
+    fullSpan.textContent = full;
+    shortSpan.textContent = shortLabel;
+  } else {
+    btn.textContent = full;
+  }
+}
+
 function applyEditorSnapshot(snap, message) {
   if (!snap) return;
   isProgrammaticEdit = true;
@@ -624,7 +640,7 @@ function applyEditorSnapshot(snap, message) {
     fullEditor.lang = isLegacy ? "" : "hi";
     applyEditorFontSize(null, false);
     $("editorTitle").textContent = isLegacy ? "DevLys 010 Editor" : "Unicode / Mangal Editor";
-    $("editorConvert").textContent = isLegacy ? "Convert to Unicode" : "Convert to DevLys";
+    setEditorConvertLabel(isLegacy);
     fullEditor.focus();
     if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
       fullEditor.setSelectionRange(snap.selStart, snap.selEnd);
@@ -650,15 +666,14 @@ function performEditorRedo() {
   applyEditorSnapshot(snap, ahead > 0 ? `Redone (${ahead} left)` : "Redone");
 }
 
-// Auto-convert helpers (disables individual card Clear buttons while Auto: On)
+// Auto-convert helpers (switches card Clear buttons to "Clear All" while Auto: On)
 function syncIndividualClearButtons() {
   ["legacy_text", "unicode_text"].forEach(id => {
     const btn = document.querySelector(`[data-clear="${id}"]`);
     if (!btn) return;
-    btn.disabled = autoConvertEnabled;
-    btn.title = autoConvertEnabled
-      ? "Disabled while Auto-convert is On — use Clear All"
-      : "Clear this box";
+    btn.disabled = false;
+    btn.textContent = autoConvertEnabled ? "Clear All" : "Clear";
+    btn.title = autoConvertEnabled ? "Clear both boxes" : "Clear this box";
   });
 }
 
@@ -902,7 +917,7 @@ function openEditor(id) {
   fullEditor.lang = id === "unicode_text" ? "hi" : "";
   applyEditorFontSize(null, false);
   $("editorTitle").textContent = id === "legacy_text" ? "DevLys 010 Editor" : "Unicode / Mangal Editor";
-  $("editorConvert").textContent = id === "legacy_text" ? "Convert to Unicode" : "Convert to DevLys";
+  setEditorConvertLabel(id === "legacy_text");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
   document.body.classList.add("editor-open");
@@ -1008,7 +1023,7 @@ function convertFromEditor() {
     fullEditor.classList.remove("legacy-font");
     fullEditor.lang = "hi";
     $("editorTitle").textContent = "Unicode / Mangal Result";
-    $("editorConvert").textContent = "Convert to DevLys";
+    setEditorConvertLabel(false);
   } else {
     const converted = typeof unicodeToDevlys === "function"
       ? unicodeToDevlys(currentVal)
@@ -1018,7 +1033,7 @@ function convertFromEditor() {
     fullEditor.classList.add("legacy-font");
     fullEditor.lang = "";
     $("editorTitle").textContent = "DevLys 010 Result";
-    $("editorConvert").textContent = "Convert to Unicode";
+    setEditorConvertLabel(true);
   }
 
   applyEditorFontSize(null, false);
@@ -1114,9 +1129,30 @@ async function pasteIntoTextarea(textarea) {
   }
 }
 
+function clearAllTextareas() {
+  if (!$("legacy_text").value && !$("unicode_text").value) return;
+  saveRecentDraft();
+  mainHistory.flush(() => captureMainState());
+  isProgrammaticEdit = true;
+  try {
+    $("legacy_text").value = "";
+    $("unicode_text").value = "";
+    updateCount();
+    saveDraft();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitMainSnapshot();
+  flash("Cleared — tap Undo to restore");
+}
+
 function clearTextarea(textarea) {
-  if (!textarea || !textarea.value) return;
-  if (textarea.id !== "fullEditor" && autoConvertEnabled) return;
+  if (!textarea) return;
+  if (textarea.id !== "fullEditor" && autoConvertEnabled) {
+    clearAllTextareas();
+    return;
+  }
+  if (!textarea.value) return;
 
   if (textarea.id === "fullEditor") {
     editorHistory.flush(() => captureEditorState());
@@ -1286,23 +1322,7 @@ document.addEventListener("DOMContentLoaded", () => {
     commitMainSnapshot("legacy_text");
     flash("Converted to DevLys 010");
   });
-  $("clear").addEventListener("click", () => {
-    if ($("legacy_text").value || $("unicode_text").value) {
-      saveRecentDraft();
-      mainHistory.flush(() => captureMainState());
-      isProgrammaticEdit = true;
-      try {
-        $("legacy_text").value = "";
-        $("unicode_text").value = "";
-        updateCount();
-        saveDraft();
-      } finally {
-        isProgrammaticEdit = false;
-      }
-      commitMainSnapshot();
-      flash("Cleared — tap Undo to restore");
-    }
-  });
+  $("clear").addEventListener("click", clearAllTextareas);
 
   $("recentBtn").addEventListener("click", openRecentModal);
   $("recentClose").addEventListener("click", () => closeRecentModal());
