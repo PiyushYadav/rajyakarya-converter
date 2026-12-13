@@ -41,6 +41,9 @@ let isProgrammaticEdit = false;
 let quickViewOpen = false;
 let quickViewPreferred = false;
 let draftNeedsFreshStart = false;
+let panesInSync = true;
+let unsyncedSourceField = null;
+let keepFocusTap = { field: null, ts: 0 };
 let activeMobileField = null;
 let quickViewScrollRaf = null;
 let quickViewPendingMode = null;
@@ -70,6 +73,7 @@ function createLineRenderState() {
     mode: "plain",
     field: null,
     targetId: null,
+    plainValue: null,
     innerW: 0,
     basePx: 18,
     rowPx: 27,
@@ -202,6 +206,8 @@ function lockApp() {
   }
 
   draftNeedsFreshStart = false;
+  panesInSync = true;
+  unsyncedSourceField = null;
   cancelPendingConversions();
   lastMismatchToast = { field: null, value: "" };
   hideToast();
@@ -238,6 +244,8 @@ function unlockAndResume(showToastMsg) {
 
   const restored = restoreDraft();
   draftNeedsFreshStart = restored;
+  panesInSync = inferPanesInSync();
+  unsyncedSourceField = null;
   syncAllKnownFieldStates();
   updateCount();
   updateUndoButtons();
@@ -341,6 +349,80 @@ function syncActionButtonStates() {
   if (qvCopy) {
     const qvReady = activeMobileField === "legacy_text" ? unicodeReady : legacyReady;
     qvCopy.disabled = !qvReady;
+  }
+  const qvConv = $("quickViewConvert");
+  if (qvConv) {
+    const srcVal = activeMobileField ? $(activeMobileField).value : "";
+    qvConv.disabled = !srcVal;
+  }
+}
+
+function inferPanesInSync() {
+  const legacy = $("legacy_text").value;
+  const unicode = $("unicode_text").value;
+  if (!legacy && !unicode) return true;
+  if (!legacy || !unicode) return false;
+  if (legacy.length + unicode.length > 20000) return true;
+  try {
+    if (typeof devlysToUnicode === "function" && devlysToUnicode(legacy) === unicode) return true;
+    if (typeof unicodeToDevlys === "function" && unicodeToDevlys(unicode) === legacy) return true;
+  } catch (e) {}
+  return false;
+}
+
+function syncQuickViewStatus() {
+  const drawer = $("quickViewDrawer");
+  if (!drawer || !quickViewOpen || !activeMobileField) {
+    if (drawer) drawer.classList.remove("qv-stale");
+    return;
+  }
+  const sourceVal = $(activeMobileField).value;
+  const showingUnicode = activeMobileField === "legacy_text";
+  const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
+  const isStale = Boolean(!autoConvertEnabled && !panesInSync && (sourceVal || outputVal));
+  drawer.classList.toggle("qv-stale", isStale);
+  $("quickViewTitle").textContent = showingUnicode ? "Unicode Preview" : "DevLys 010 Preview";
+  if (isStale && outputVal) {
+    $("quickViewCount").textContent = "Outdated";
+  } else {
+    const len = outputVal.length;
+    $("quickViewCount").textContent = len + (len === 1 ? " char" : " chars");
+  }
+  syncActionButtonStates();
+}
+
+function markPanesUnsynced(sourceId) {
+  const hasAny = Boolean($("legacy_text").value || $("unicode_text").value);
+  panesInSync = !hasAny;
+  unsyncedSourceField = panesInSync ? null : (sourceId || null);
+  if (!panesInSync) {
+    clearAllPaneLineMirrors(false);
+    syncQuickViewStatus();
+  }
+}
+
+function bindKeepMobileFocus(btn) {
+  if (!btn) return;
+  btn.addEventListener("mousedown", e => e.preventDefault());
+  btn.addEventListener("touchstart", () => {
+    if (activeMobileField) {
+      keepFocusTap = { field: activeMobileField, ts: Date.now() };
+    }
+  }, { passive: true });
+}
+
+function restoreMobileFocusIfNeeded(preferredFieldId) {
+  const recentField = (Date.now() - keepFocusTap.ts) < 800 ? keepFocusTap.field : null;
+  const focusId = activeMobileField || recentField;
+  if (!focusId) return;
+  clearTimeout(kbFocusBlurTimer);
+  const el = $(preferredFieldId || focusId);
+  if (el && document.activeElement !== el) {
+    try {
+      el.focus({ preventScroll: true });
+    } catch (e) {
+      el.focus();
+    }
   }
 }
 
@@ -594,30 +676,6 @@ function cancelQuickViewScrollAnim() {
   cancelElementScrollAnim($("quickViewContent"));
 }
 
-function scheduleQuickViewPauseSync() {
-  clearTimeout(qvPauseTimer);
-  if (!quickViewOpen || !activeMobileField) return;
-  setQuickViewPending(true);
-  qvPauseTimer = setTimeout(() => {
-    qvPauseTimer = null;
-    setQuickViewPending(false);
-    if (quickViewOpen && activeMobileField) {
-      updateQuickView(true, false);
-    }
-  }, QUICKVIEW_PAUSE_MS);
-}
-
-function schedulePanePauseSync(sourceId) {
-  clearTimeout(panePauseTimer);
-  if (!sourceId || !isOppositePaneVisible(sourceId)) return;
-  panePauseTimer = setTimeout(() => {
-    panePauseTimer = null;
-    if (isOppositePaneVisible(sourceId)) {
-      schedulePaneSync(sourceId, "caret", false);
-    }
-  }, QUICKVIEW_PAUSE_MS);
-}
-
 function tokenizeWords(text) {
   const words = [];
   const re = /\S+/g;
@@ -660,6 +718,8 @@ function clearQuickViewMirror() {
   clearTimeout(qvPauseTimer);
   qvPauseTimer = null;
   setQuickViewPending(false);
+  const drawer = $("quickViewDrawer");
+  if (drawer) drawer.classList.remove("qv-stale");
   const content = $("quickViewContent");
   if (content) {
     content.textContent = "";
@@ -1740,7 +1800,7 @@ function syncOppositePane(sourceId, mode = "caret", instant = false) {
 
   const sourceVal = sourceEl.value;
   const targetVal = targetEl.value;
-  if (!sourceVal.trim() || !targetVal.trim()) {
+  if (!panesInSync || !sourceVal.trim() || !targetVal.trim()) {
     clearPaneLineMirror(targetId, true);
     return;
   }
@@ -2106,39 +2166,72 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
 
   const showingUnicode = activeMobileField === "legacy_text";
   const outputVal = showingUnicode ? $("unicode_text").value : $("legacy_text").value;
-  const len = outputVal.length;
-
-  $("quickViewTitle").textContent = showingUnicode ? "Unicode Preview" : "DevLys 010 Preview";
-  $("quickViewCount").textContent = len + (len === 1 ? " char" : " chars");
+  syncQuickViewStatus();
 
   if (outputVal) {
-    content.classList.remove("empty");
-    content.classList.toggle("legacy-font", !showingUnicode);
-    content.lang = showingUnicode ? "hi" : "";
+    const canUseSyncedLines = Boolean(panesInSync && sourceEl.value.trim());
     const basePx = getCalibratedQuickViewFontSize(sourceEl, showingUnicode);
     const rowPx = Math.round(basePx * (showingUnicode ? 1.5 : 1.45));
-    const nextState = renderSyncedLinesInto(
-      sourceEl,
-      content,
-      outputVal,
-      showingUnicode,
-      basePx,
-      rowPx,
-      qvLineRenderState,
-      "quickViewContent"
-    );
-    if (nextState) {
-      qvLineRenderState = nextState;
-    } else {
-      content.classList.remove("qv-line-mode");
-      content.style.fontSize = basePx + "px";
-      content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
-      if (qvLineRenderState.mode !== "plain" || content.textContent !== outputVal) {
-        content.textContent = outputVal;
+
+    if (canUseSyncedLines) {
+      content.classList.remove("empty");
+      content.classList.toggle("legacy-font", !showingUnicode);
+      content.lang = showingUnicode ? "hi" : "";
+      const nextState = renderSyncedLinesInto(
+        sourceEl,
+        content,
+        outputVal,
+        showingUnicode,
+        basePx,
+        rowPx,
+        qvLineRenderState,
+        "quickViewContent"
+      );
+      if (nextState) {
+        nextState.plainValue = outputVal;
+        qvLineRenderState = nextState;
+      } else {
+        content.classList.remove("qv-line-mode");
+        content.style.fontSize = basePx + "px";
+        content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
+        if (qvLineRenderState.mode !== "plain" || qvLineRenderState.plainValue !== outputVal) {
+          content.textContent = outputVal;
+        }
+        qvLineRenderState = createLineRenderState();
+        qvLineRenderState.mode = "plain";
+        qvLineRenderState.field = sourceEl.id;
+        qvLineRenderState.plainValue = outputVal;
+        qvLineRenderState.basePx = basePx;
+        qvLineRenderState.rowPx = rowPx;
       }
-      qvLineRenderState = createLineRenderState();
-      qvLineRenderState.basePx = basePx;
-      qvLineRenderState.rowPx = rowPx;
+      if (shouldSyncScroll) {
+        scheduleQuickViewScroll("caret", instantScroll);
+      }
+    } else {
+      // Boxes are out of sync (e.g., Auto: Off): never re-slice or deform existing converted text against new source lines!
+      const qvCS = window.getComputedStyle(content);
+      const qvPadL = parseFloat(qvCS.paddingLeft) || 12;
+      const qvPadR = parseFloat(qvCS.paddingRight) || 12;
+      const curInnerW = Math.max(40, content.clientWidth - qvPadL - qvPadR - 2);
+      const widthOk = qvLineRenderState.mode !== "lines" || Math.abs(qvLineRenderState.innerW - curInnerW) <= 2;
+      const alreadyShowingSameOutput = qvLineRenderState.field === sourceEl.id &&
+        qvLineRenderState.plainValue === outputVal &&
+        widthOk &&
+        (qvLineRenderState.mode === "lines" || qvLineRenderState.mode === "plain");
+      if (!alreadyShowingSameOutput) {
+        content.classList.remove("empty", "qv-line-mode");
+        content.classList.toggle("legacy-font", !showingUnicode);
+        content.lang = showingUnicode ? "hi" : "";
+        content.style.fontSize = basePx + "px";
+        content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
+        content.textContent = outputVal;
+        qvLineRenderState = createLineRenderState();
+        qvLineRenderState.mode = "plain";
+        qvLineRenderState.field = sourceEl.id;
+        qvLineRenderState.plainValue = outputVal;
+        qvLineRenderState.basePx = basePx;
+        qvLineRenderState.rowPx = rowPx;
+      }
     }
   } else {
     content.classList.remove("qv-line-mode", "legacy-font");
@@ -2154,10 +2247,6 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
     }
     qvLineRenderState = createLineRenderState();
     qvLineRenderState.mode = "empty";
-  }
-
-  if (shouldSyncScroll) {
-    scheduleQuickViewScroll("caret", instantScroll);
   }
 }
 
@@ -2653,7 +2742,9 @@ function applyMainDelta(entry, direction, message) {
           el.setSelectionRange(Math.min(s, maxLen), Math.min(e, maxLen));
         }
       }
-      if (!$("legacy_text").value && !$("unicode_text").value) {
+      panesInSync = inferPanesInSync();
+      unsyncedSourceField = null;
+      if (!panesInSync || (!$("legacy_text").value && !$("unicode_text").value)) {
         clearAllPaneLineMirrors(true);
       }
     } else {
@@ -2678,8 +2769,13 @@ function applyMainDelta(entry, direction, message) {
         } else {
           Convert_to_Kritidev_010();
         }
+        panesInSync = true;
+        unsyncedSourceField = null;
+      } else {
+        panesInSync = inferPanesInSync();
+        unsyncedSourceField = panesInSync ? null : fieldId;
       }
-      if (!$("legacy_text").value && !$("unicode_text").value) {
+      if (!panesInSync || (!$("legacy_text").value && !$("unicode_text").value)) {
         clearAllPaneLineMirrors(true);
       }
     }
@@ -3036,6 +3132,7 @@ function syncIndividualClearButtons() {
 }
 
 function applyAutoConvert(enabled, save = true) {
+  const wasPendingSource = autoConvertTimer ? autoConvertPendingSource : null;
   autoConvertEnabled = Boolean(enabled);
   document.documentElement.dataset.auto = autoConvertEnabled ? "on" : "off";
   const btn = $("autoConvert");
@@ -3043,6 +3140,11 @@ function applyAutoConvert(enabled, save = true) {
   btn.textContent = autoConvertEnabled ? "Auto: On" : "Auto: Off";
   if (!autoConvertEnabled) {
     cancelPendingConversions();
+    if (wasPendingSource) {
+      markPanesUnsynced(wasPendingSource);
+    }
+  } else if (!panesInSync && unsyncedSourceField && $(unsyncedSourceField) && $(unsyncedSourceField).value) {
+    runAutoConvertNow(unsyncedSourceField, false);
   }
   syncIndividualClearButtons();
   updateQuickView();
@@ -3077,6 +3179,8 @@ function fixAndConvertMainBox(wrongId, rightId) {
     } else {
       convert_to_unicode();
     }
+    panesInSync = true;
+    unsyncedSourceField = null;
     lastMasterPane = rightId;
     lastMismatchToast = { field: null, value: "" };
     syncAllKnownFieldStates();
@@ -3179,6 +3283,8 @@ function runAutoConvertNow(sourceId, checkMismatch = false) {
     } else {
       Convert_to_Kritidev_010();
     }
+    panesInSync = true;
+    unsyncedSourceField = null;
     syncAllKnownFieldStates();
     updateCount({ syncQuickView: true });
     saveDraft();
@@ -3230,6 +3336,34 @@ function scheduleAutoConvert(sourceId, immediate = false) {
     setPanePending(otherPaneId(sourceId), true);
   }
   autoConvertTimer = setTimeout(() => runAutoConvertNow(sourceId, true), QUICKVIEW_PAUSE_MS);
+}
+
+function runManualConvert(sourceId) {
+  if (!sourceId) return;
+  const sourceEl = $(sourceId);
+  if (!sourceEl) return;
+  cancelPendingConversions();
+  mainHistory.flush();
+  if (sourceId === "legacy_text") {
+    convert_to_unicode();
+  } else {
+    Convert_to_Kritidev_010();
+  }
+  panesInSync = true;
+  unsyncedSourceField = null;
+  lastMasterPane = sourceId;
+  syncAllKnownFieldStates();
+  updateCount({ instantScroll: false });
+  saveDraft();
+  saveRecentDraft();
+  updateUndoButtons();
+  restoreMobileFocusIfNeeded(sourceId);
+  if (quickViewOpen && activeMobileField === sourceId) {
+    ensureSourceCaretVisible(sourceEl);
+  } else if (isOppositePaneVisible(sourceId)) {
+    schedulePaneSync(sourceId, "caret", false);
+  }
+  flash(sourceId === "legacy_text" ? "Converted to Unicode" : "Converted to DevLys 010");
 }
 
 // Share helper (Web Share API with .txt download fallback on desktop)
@@ -3375,6 +3509,8 @@ function renderRecentList() {
       try {
         $("legacy_text").value = afterLegacy;
         $("unicode_text").value = afterUnicode;
+        panesInSync = inferPanesInSync();
+        unsyncedSourceField = null;
         syncAllKnownFieldStates();
         updateCount();
         saveDraft();
@@ -3523,6 +3659,8 @@ function saveAndCloseEditor() {
       if (autoConvertEnabled) {
         scheduleAutoConvert(targetField, true);
       } else {
+        panesInSync = inferPanesInSync();
+        unsyncedSourceField = panesInSync ? null : targetField;
         syncAllKnownFieldStates();
         updateCount();
         saveDraft();
@@ -3835,6 +3973,8 @@ function applyPastedTextToField(textarea, text) {
       if (autoConvertEnabled) {
         scheduleAutoConvert(targetId, true);
       } else {
+        panesInSync = inferPanesInSync();
+        unsyncedSourceField = panesInSync ? null : targetId;
         syncAllKnownFieldStates();
         clearAllPaneLineMirrors(true);
         updateCount();
@@ -3868,7 +4008,10 @@ function applyPastedTextToField(textarea, text) {
       if (autoConvertEnabled) {
         scheduleAutoConvert(targetId, true);
       } else {
+        panesInSync = inferPanesInSync();
+        unsyncedSourceField = panesInSync ? null : targetId;
         syncKnownFieldState(targetId);
+        clearAllPaneLineMirrors(false);
         updateCount();
         saveDraft();
         refreshMainPaneMirror(targetId, false);
@@ -3959,6 +4102,8 @@ function clearAllTextareas() {
   try {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
+    panesInSync = true;
+    unsyncedSourceField = null;
     syncAllKnownFieldStates();
     clearAllPaneLineMirrors(true);
     updateCount();
@@ -3967,6 +4112,7 @@ function clearAllTextareas() {
     isProgrammaticEdit = false;
   }
   commitBothEdit(beforeLegacy, beforeUnicode, "", "", activeId);
+  restoreMobileFocusIfNeeded();
   flash("Cleared — tap Undo to restore");
 }
 
@@ -4001,6 +4147,8 @@ function clearTextarea(textarea) {
       syncKnownEditorState();
       editorCount();
     } else {
+      panesInSync = inferPanesInSync();
+      unsyncedSourceField = panesInSync ? null : textarea.id;
       syncKnownFieldState(textarea.id);
       clearAllPaneLineMirrors(true);
       updateCount();
@@ -4013,6 +4161,7 @@ function clearTextarea(textarea) {
     commitEditorSnapshot();
   } else {
     commitFieldEdit(textarea.id, beforeSnap, { value: "", selStart: 0, selEnd: 0 });
+    restoreMobileFocusIfNeeded(textarea.id);
   }
   flash("Cleared — tap Undo to restore");
 }
@@ -4046,10 +4195,8 @@ function enableTabAsSpaces(textarea) {
         scheduleSaveDraft();
         if (autoConvertEnabled) {
           scheduleAutoConvert(this.id);
-        } else if (quickViewOpen) {
-          scheduleQuickViewPauseSync();
-        } else if (isOppositePaneVisible(this.id)) {
-          schedulePanePauseSync(this.id);
+        } else {
+          markPanesUnsynced(this.id);
         }
       }
     } finally {
@@ -4109,8 +4256,10 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (e) {
     applyAutoConvert(true, false);
   }
+  bindKeepMobileFocus($("autoConvert"));
   $("autoConvert").addEventListener("click", () => {
     applyAutoConvert(!autoConvertEnabled);
+    restoreMobileFocusIfNeeded();
     flash(autoConvertEnabled ? "Auto-convert On" : "Auto-convert Off");
   });
 
@@ -4154,8 +4303,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (autoConvertEnabled) {
         scheduleAutoConvert("legacy_text");
       } else {
-        if (quickViewOpen) scheduleQuickViewPauseSync();
-        else if (isOppositePaneVisible("legacy_text")) schedulePanePauseSync("legacy_text");
+        markPanesUnsynced("legacy_text");
         scheduleMainMismatchCheck("legacy_text");
       }
       mainHistory.recordTyping("legacy_text", prevSnap, nextSnap, e, updateUndoButtons);
@@ -4175,8 +4323,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (autoConvertEnabled) {
         scheduleAutoConvert("unicode_text");
       } else {
-        if (quickViewOpen) scheduleQuickViewPauseSync();
-        else if (isOppositePaneVisible("unicode_text")) schedulePanePauseSync("unicode_text");
+        markPanesUnsynced("unicode_text");
         scheduleMainMismatchCheck("unicode_text");
       }
       mainHistory.recordTyping("unicode_text", prevSnap, nextSnap, e, updateUndoButtons);
@@ -4230,34 +4377,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  $("toUnicode").addEventListener("click", () => {
-    cancelPendingConversions();
-    mainHistory.flush();
-    convert_to_unicode();
-    syncAllKnownFieldStates();
-    updateCount();
-    saveDraft();
-    saveRecentDraft();
-    updateUndoButtons();
-    if (isOppositePaneVisible("legacy_text")) {
-      schedulePaneSync("legacy_text", "caret", false);
-    }
-    flash("Converted to Unicode");
-  });
-  $("toLegacy").addEventListener("click", () => {
-    cancelPendingConversions();
-    mainHistory.flush();
-    Convert_to_Kritidev_010();
-    syncAllKnownFieldStates();
-    updateCount();
-    saveDraft();
-    saveRecentDraft();
-    updateUndoButtons();
-    if (isOppositePaneVisible("unicode_text")) {
-      schedulePaneSync("unicode_text", "caret", false);
-    }
-    flash("Converted to DevLys 010");
-  });
+  bindKeepMobileFocus($("toUnicode"));
+  bindKeepMobileFocus($("toLegacy"));
+  bindKeepMobileFocus($("clear"));
+  $("toUnicode").addEventListener("click", () => runManualConvert("legacy_text"));
+  $("toLegacy").addEventListener("click", () => runManualConvert("unicode_text"));
   $("clear").addEventListener("click", clearAllTextareas);
 
   $("recentBtn").addEventListener("click", openRecentModal);
@@ -4270,23 +4394,26 @@ document.addEventListener("DOMContentLoaded", () => {
     renderRecentList();
     flash("Recent history cleared");
   });
-  $("undo").addEventListener("mousedown", e => e.preventDefault());
-  $("redo").addEventListener("mousedown", e => e.preventDefault());
+  bindKeepMobileFocus($("undo"));
+  bindKeepMobileFocus($("redo"));
   $("undo").addEventListener("click", performUndo);
   $("redo").addEventListener("click", performRedo);
 
-  document.querySelectorAll("[data-clear]").forEach(b =>
-    b.addEventListener("click", () => clearTextarea($(b.dataset.clear)))
-  );
+  document.querySelectorAll("[data-clear]").forEach(b => {
+    if (b.dataset.clear !== "fullEditor") {
+      bindKeepMobileFocus(b);
+    }
+    b.addEventListener("click", () => clearTextarea($(b.dataset.clear)));
+  });
   document.querySelectorAll("[data-paste]").forEach(b => {
     if (b.dataset.paste !== "fullEditor") {
-      b.addEventListener("mousedown", e => e.preventDefault());
+      bindKeepMobileFocus(b);
     }
     b.addEventListener("click", () => pasteIntoTextarea($(b.dataset.paste)));
   });
   document.querySelectorAll("[data-copy]").forEach(b => {
     if (b.dataset.copy !== "fullEditor") {
-      b.addEventListener("mousedown", e => e.preventDefault());
+      bindKeepMobileFocus(b);
     }
     b.addEventListener("click", () => {
       const targetId = b.dataset.copy;
@@ -4299,7 +4426,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
   document.querySelectorAll("[data-share]").forEach(b => {
-    b.addEventListener("mousedown", e => e.preventDefault());
+    bindKeepMobileFocus(b);
     b.addEventListener("click", () => {
       flushAutoConvert();
       shareText($(b.dataset.share).value);
@@ -4316,7 +4443,13 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("quickViewClose").addEventListener("mousedown", e => e.preventDefault());
   $("quickViewClose").addEventListener("click", () => setQuickViewOpen(false, true));
-  $("quickViewCopy").addEventListener("mousedown", e => e.preventDefault());
+  bindKeepMobileFocus($("quickViewConvert"));
+  $("quickViewConvert").addEventListener("click", () => {
+    if (activeMobileField) {
+      runManualConvert(activeMobileField);
+    }
+  });
+  bindKeepMobileFocus($("quickViewCopy"));
   $("quickViewCopy").addEventListener("click", () => {
     flushAutoConvert();
     const targetId = activeMobileField === "legacy_text" ? "unicode_text" : "legacy_text";
@@ -4416,7 +4549,8 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     el.addEventListener("blur", () => {
       clearTimeout(kbFocusBlurTimer);
-      kbFocusBlurTimer = setTimeout(setAppHeight, 140);
+      const keepTapActive = (Date.now() - keepFocusTap.ts) < 400;
+      kbFocusBlurTimer = setTimeout(setAppHeight, keepTapActive ? 260 : 140);
       const otherMirror = $(mirrorIdForPane(otherPaneId(id)));
       if (otherMirror && paneLineMirrorState.targetId === otherPaneId(id)) {
         setSyncedActiveLine(otherMirror, paneLineMirrorState, -1);
@@ -4498,6 +4632,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (isProgrammaticScrollEvent(el)) return;
       const now = Date.now();
       if (quickViewOpen && activeMobileField === id) {
+        if (!panesInSync) return;
         const manualScroll = (now - lastManualScrollTs) < 1500;
         const waitingOnTypingPause = Boolean(autoConvertTimer || qvPauseTimer || (now - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60));
         if (manualScroll || !waitingOnTypingPause) {
@@ -4531,6 +4666,7 @@ document.addEventListener("DOMContentLoaded", () => {
       draftNeedsFreshStart = false;
       syncKnownFieldState(id);
       lastManualScrollTs = 0;
+      if (!panesInSync) return;
       if (quickViewOpen && activeMobileField === id) {
         scheduleQuickViewScroll("caret");
       } else if (isOppositePaneVisible(id)) {
@@ -4541,6 +4677,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!NAV_KEYS.has(e.key)) return;
       syncKnownFieldState(id);
       lastManualScrollTs = 0;
+      if (!panesInSync) return;
       if (quickViewOpen && activeMobileField === id) {
         scheduleQuickViewScroll("caret");
       } else if (isOppositePaneVisible(id)) {
@@ -4571,6 +4708,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ) {
       return;
     }
+    if (!panesInSync) return;
     lastManualScrollTs = 0;
     if (quickViewOpen && activeMobileField === active.id) {
       scheduleQuickViewScroll("caret");
