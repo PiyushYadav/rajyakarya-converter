@@ -49,6 +49,9 @@
   --toast-action: #7dd3fc;
   --qv-active-line: rgba(20, 93, 160, 0.08);
   --stale-dot: #d97706;
+  --find-hl-bg: rgba(250, 204, 21, 0.42);
+  --find-hl-active-bg: rgba(249, 115, 22, 0.45);
+  --find-hl-active-ring: rgba(234, 88, 12, 0.72);
   color-scheme: light;
 }
 
@@ -94,6 +97,9 @@ html[data-theme="dark"] {
   --toast-action: #7dd3fc;
   --qv-active-line: rgba(96, 165, 250, 0.14);
   --stale-dot: #fbbf24;
+  --find-hl-bg: rgba(250, 204, 21, 0.24);
+  --find-hl-active-bg: rgba(251, 146, 60, 0.42);
+  --find-hl-active-ring: rgba(251, 146, 60, 0.85);
   color-scheme: dark;
 }
 
@@ -1768,6 +1774,7 @@ html[data-theme="dark"] .pwd-toggle:hover {
 }
 
 .editor-paper {
+  position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -1776,6 +1783,51 @@ html[data-theme="dark"] .pwd-toggle:hover {
   background: var(--surface-alt);
   overflow: hidden;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.editor-highlights {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 0;
+  box-sizing: border-box;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-align: justify;
+  text-justify: inter-word;
+  text-align-last: left;
+  color: transparent;
+  background: var(--surface-alt);
+}
+
+.editor-paper.find-highlights-active .editor-highlights {
+  display: block;
+}
+
+.editor-paper.find-highlights-active .full-editor {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.editor-highlights mark.find-hl {
+  color: transparent;
+  background: var(--find-hl-bg);
+  border-radius: 3px;
+  padding: 0;
+}
+
+.editor-highlights mark.find-hl-active {
+  background: var(--find-hl-active-bg);
+  box-shadow: 0 0 0 1px var(--find-hl-active-ring);
 }
 
 .editor-paper:focus-within {
