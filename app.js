@@ -3181,7 +3181,6 @@ function fixAndConvertMainBox(wrongId, rightId) {
     syncAllKnownFieldStates();
     updateCount({ instantScroll: true });
     saveDraft();
-    saveRecentDraft();
   } finally {
     isProgrammaticEdit = false;
   }
