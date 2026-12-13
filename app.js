@@ -22,6 +22,8 @@ const EDITOR_FONT_SIZES = {
 let activeField = null;
 let editorAutoSwitched = false;
 let editorHeaderKind = "editor";
+let lastKnownEditorState = { value: "", selStart: 0, selEnd: 0 };
+let preComposeEditorState = null;
 let currentEditorSize = "M";
 let lastFocusedBeforeEditor = null;
 let lastFocusedBeforeRecent = null;
@@ -83,6 +85,8 @@ const QV_SCROLL_DEADZONE_PX = 4;
 const QV_MAX_VLINE_WORDS = 1200;
 const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 const DEVANAGARI_RE = /[\u0900-\u097F]/g;
+const HAS_DEVANAGARI_RE = /[\u0900-\u097F]/;
+const DEVA_MIXED_RUN_RE = /([\u0900-\u097F\u200C\u200D]+(?:[\s.,!?:;।॥0-9\-]+[\u0900-\u097F\u200C\u200D]+)*(?:[.,!?:;।॥]+(?=\s|$))?)/;
 const DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/g;
 const DEVLYS_COMMON_WORDS = new Set([
   "gS", "gSa", "esa", "dks", "ds", "dh", "dk", "ls", "fd", "vkSj", "gks", "fd;k", "tkrk",
@@ -2779,12 +2783,86 @@ function applyEditorFieldUI(fieldId, kind = "editor") {
   setEditorConvertLabel(isLegacy);
 }
 
-function syncEditorScriptFromContent(announceSwitch = false) {
+function syncKnownEditorState() {
+  const el = $("fullEditor");
+  if (!el) return;
+  const val = el.value;
+  lastKnownEditorState = {
+    value: val,
+    selStart: el.selectionStart ?? val.length,
+    selEnd: el.selectionEnd ?? val.length
+  };
+}
+
+function extractEditDiff(prevVal, nextVal, prevSelStart, prevSelEnd) {
+  const prevLen = prevVal.length;
+  const nextLen = nextVal.length;
+
+  if (
+    typeof prevSelStart === "number" &&
+    typeof prevSelEnd === "number" &&
+    prevSelStart >= 0 &&
+    prevSelEnd >= prevSelStart &&
+    prevSelEnd <= prevLen
+  ) {
+    const p = prevVal.slice(0, prevSelStart);
+    const s = prevVal.slice(prevSelEnd);
+    if (nextLen >= p.length + s.length && nextVal.startsWith(p) && nextVal.endsWith(s)) {
+      return {
+        prefix: p,
+        inserted: nextVal.slice(p.length, nextLen - s.length),
+        suffix: s
+      };
+    }
+  }
+
+  let start = 0;
+  const minLen = Math.min(prevLen, nextLen);
+  while (start < minLen && prevVal.charCodeAt(start) === nextVal.charCodeAt(start)) {
+    start++;
+  }
+  let prevEnd = prevLen;
+  let nextEnd = nextLen;
+  while (prevEnd > start && nextEnd > start && prevVal.charCodeAt(prevEnd - 1) === nextVal.charCodeAt(nextEnd - 1)) {
+    prevEnd--;
+    nextEnd--;
+  }
+  return {
+    prefix: nextVal.slice(0, start),
+    inserted: nextVal.slice(start, nextEnd),
+    suffix: nextVal.slice(nextEnd)
+  };
+}
+
+// Convert only non-Devanagari DevLys chunks to Unicode while keeping Devanagari Unicode runs verbatim
+function convertDevlysSegmentsToUnicode(text) {
+  if (!text || typeof devlysToUnicode !== "function") return text || "";
+  if (!HAS_DEVANAGARI_RE.test(text)) {
+    return devlysToUnicode(text);
+  }
+  const parts = text.split(DEVA_MIXED_RUN_RE);
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (i % 2 === 1) {
+      out += part;
+    } else if (part.trim()) {
+      out += devlysToUnicode(part);
+    } else {
+      out += part;
+    }
+  }
+  return out;
+}
+
+// Handle script detection & seamless DevLys->Unicode upgrade on editor edits without corrupting pre-existing text
+function handleEditorScriptSync(prevSnap, announceSwitch = false) {
   if (!activeField || !$("editorOverlay").classList.contains("open")) return false;
   const fullEditor = $("fullEditor");
-  const val = fullEditor.value;
+  const curVal = fullEditor.value;
 
-  if (!val.trim()) {
+  if (!curVal.trim()) {
     if (editorAutoSwitched && editorSnapshotBeforeOpen && editorSnapshotBeforeOpen.field) {
       applyEditorFieldUI(editorSnapshotBeforeOpen.field, "editor");
       editorCount();
@@ -2793,20 +2871,120 @@ function syncEditorScriptFromContent(announceSwitch = false) {
     return false;
   }
 
+  const prevVal = prevSnap ? prevSnap.value : "";
+  const diff = extractEditDiff(
+    prevVal,
+    curVal,
+    prevSnap ? prevSnap.selStart : null,
+    prevSnap ? prevSnap.selEnd : null
+  );
+  const inserted = diff.inserted;
+
+  // Case 1: DevLys editor received Unicode Devanagari -> upgrade pre-existing DevLys cleanly so zero gibberish occurs
+  if (activeField === "legacy_text" && inserted && HAS_DEVANAGARI_RE.test(inserted)) {
+    const hasExistingText = Boolean(diff.prefix.trim() || diff.suffix.trim());
+    const origField = editorSnapshotBeforeOpen ? editorSnapshotBeforeOpen.field : null;
+    const nextKind = origField === "unicode_text" ? "editor" : "detected";
+
+    if (hasExistingText && typeof devlysToUnicode === "function") {
+      const convPrefix = convertDevlysSegmentsToUnicode(diff.prefix);
+      const convSuffix = convertDevlysSegmentsToUnicode(diff.suffix);
+      const nextVal = convPrefix + inserted + convSuffix;
+      const nextCaret = convPrefix.length + inserted.length;
+      const savedScroll = fullEditor.scrollTop;
+
+      isProgrammaticEdit = true;
+      try {
+        fullEditor.value = nextVal;
+        applyEditorFieldUI("unicode_text", nextKind);
+        fullEditor.scrollTop = savedScroll;
+        try { fullEditor.setSelectionRange(nextCaret, nextCaret); } catch (e) {}
+      } finally {
+        isProgrammaticEdit = false;
+      }
+      editorCount();
+      flash("Converted existing DevLys to Unicode");
+      return true;
+    }
+
+    applyEditorFieldUI("unicode_text", nextKind);
+    editorCount();
+    if (announceSwitch) {
+      flash("Detected Unicode — switched to Unicode editor");
+    }
+    return true;
+  }
+
+  // Case 2: Unicode editor received unmistakable DevLys
+  if (activeField === "unicode_text" && inserted) {
+    const hasExistingUnicode = HAS_DEVANAGARI_RE.test(diff.prefix) || HAS_DEVANAGARI_RE.test(diff.suffix);
+    if (hasExistingUnicode) {
+      // Keep existing Unicode document clean by converting only the pasted/typed DevLys chunk to Unicode
+      if (detectPastedScript(inserted) === "legacy" && typeof devlysToUnicode === "function") {
+        const convInserted = devlysToUnicode(inserted);
+        const nextVal = diff.prefix + convInserted + diff.suffix;
+        const nextCaret = diff.prefix.length + convInserted.length;
+        const savedScroll = fullEditor.scrollTop;
+
+        isProgrammaticEdit = true;
+        try {
+          fullEditor.value = nextVal;
+          fullEditor.scrollTop = savedScroll;
+          try { fullEditor.setSelectionRange(nextCaret, nextCaret); } catch (e) {}
+        } finally {
+          isProgrammaticEdit = false;
+        }
+        editorCount();
+        flash("Detected DevLys — converted pasted text to Unicode");
+        return true;
+      }
+      return false;
+    }
+
+    if (detectPastedScript(curVal) === "legacy") {
+      const origField = editorSnapshotBeforeOpen ? editorSnapshotBeforeOpen.field : null;
+      const nextKind = origField === "legacy_text" ? "editor" : "detected";
+      applyEditorFieldUI("legacy_text", nextKind);
+      editorCount();
+      if (announceSwitch) {
+        flash("Detected DevLys 010 — switched to DevLys 010 editor");
+      }
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// Initial script check when opening the fullscreen editor on existing content
+function syncEditorScriptOnOpen() {
+  if (!activeField || !$("editorOverlay").classList.contains("open")) return false;
+  const fullEditor = $("fullEditor");
+  const val = fullEditor.value;
+  if (!val.trim()) return false;
+
+  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(val)) {
+    if (detectPastedScript(val) !== "unicode" && typeof devlysToUnicode === "function") {
+      isProgrammaticEdit = true;
+      try {
+        fullEditor.value = convertDevlysSegmentsToUnicode(val);
+      } finally {
+        isProgrammaticEdit = false;
+      }
+    }
+    applyEditorFieldUI("unicode_text", "detected");
+    editorCount();
+    return true;
+  }
+
   const detected = detectPastedScript(val);
   const expectedField = detected === "unicode"
     ? "unicode_text"
     : (detected === "legacy" ? "legacy_text" : null);
 
   if (expectedField && expectedField !== activeField) {
-    const origField = editorSnapshotBeforeOpen ? editorSnapshotBeforeOpen.field : null;
-    const nextKind = (origField && expectedField === origField) ? "editor" : "detected";
-    applyEditorFieldUI(expectedField, nextKind);
+    applyEditorFieldUI(expectedField, "detected");
     editorCount();
-    if (announceSwitch) {
-      const label = expectedField === "unicode_text" ? "Unicode" : "DevLys 010";
-      flash(`Detected ${label} — switched to ${label} editor`);
-    }
     return true;
   }
   return false;
@@ -2814,6 +2992,7 @@ function syncEditorScriptFromContent(announceSwitch = false) {
 
 function applyEditorSnapshot(snap, message) {
   if (!snap) return;
+  preComposeEditorState = null;
   isProgrammaticEdit = true;
   try {
     const fullEditor = $("fullEditor");
@@ -2823,6 +3002,7 @@ function applyEditorSnapshot(snap, message) {
     if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
       fullEditor.setSelectionRange(snap.selStart, snap.selEnd);
     }
+    syncKnownEditorState();
     editorCount();
   } finally {
     isProgrammaticEdit = false;
@@ -2884,9 +3064,14 @@ function fixAndConvertMainBox(wrongId, rightId) {
   const beforeLegacy = $("legacy_text").value;
   const beforeUnicode = $("unicode_text").value;
 
+  let cleanSourceVal = sourceVal;
+  if (wrongId === "legacy_text" && HAS_DEVANAGARI_RE.test(sourceVal) && detectPastedScript(sourceVal) !== "unicode") {
+    cleanSourceVal = convertDevlysSegmentsToUnicode(sourceVal);
+  }
+
   isProgrammaticEdit = true;
   try {
-    rightEl.value = sourceVal;
+    rightEl.value = cleanSourceVal;
     if (rightId === "unicode_text") {
       Convert_to_Kritidev_010();
     } else {
@@ -2909,7 +3094,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
   }
   try {
     rightEl.focus();
-    rightEl.setSelectionRange(sourceVal.length, sourceVal.length);
+    rightEl.setSelectionRange(cleanSourceVal.length, cleanSourceVal.length);
   } catch (e) {}
 
   if (isOppositePaneVisible(rightId)) {
@@ -2943,7 +3128,8 @@ function checkMainBoxScriptMismatch(sourceId) {
     return;
   }
   const detected = detectPastedScript(val);
-  const isMismatch = (sourceId === "legacy_text" && detected === "unicode") ||
+  // Any Unicode Devanagari inside DevLys box is always a mismatch (DevLys 010 never uses U+0900..U+097F)
+  const isMismatch = (sourceId === "legacy_text" && HAS_DEVANAGARI_RE.test(val)) ||
     (sourceId === "unicode_text" && detected === "legacy");
   if (!isMismatch) {
     if (lastMismatchToast.field === sourceId) {
@@ -3262,8 +3448,10 @@ function openEditor(id) {
   document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
+  preComposeEditorState = null;
   applyEditorFieldUI(id, "editor");
-  syncEditorScriptFromContent(false);
+  syncEditorScriptOnOpen();
+  syncKnownEditorState();
   editorHistory.init(captureEditorState());
   updateUndoButtons();
   syncInertState();
@@ -3280,6 +3468,8 @@ function hideEditorOverlay(restoreFocus = true) {
   editorAutoSwitched = false;
   editorHeaderKind = "editor";
   editorSnapshotBeforeOpen = null;
+  preComposeEditorState = null;
+  lastKnownEditorState = { value: "", selStart: 0, selEnd: 0 };
   const badgeEl = $("editorDetectBadge");
   if (badgeEl) badgeEl.hidden = true;
   editorHistory.init({ field: null, headerKind: "editor", value: "", selStart: 0, selEnd: 0 });
@@ -3297,17 +3487,26 @@ function hideEditorOverlay(restoreFocus = true) {
 function saveAndCloseEditor() {
   let routedToastMsg = null;
   if (activeField) {
+    // Final safety check in case user tapped Done mid-IME composition before compositionend fired
+    if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test($("fullEditor").value)) {
+      handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
+    }
     const snap = editorSnapshotBeforeOpen;
     const origField = snap ? snap.field : activeField;
-    const nextValue = $("fullEditor").value;
-    const detected = detectPastedScript(nextValue);
+    let nextValue = $("fullEditor").value;
+    let mixedUpgraded = false;
+    if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(nextValue)) {
+      nextValue = convertDevlysSegmentsToUnicode(nextValue);
+      mixedUpgraded = true;
+    }
+    const detected = mixedUpgraded ? "unicode" : detectPastedScript(nextValue);
     const detectedField = detected === "unicode"
       ? "unicode_text"
       : (detected === "legacy" ? "legacy_text" : null);
     const targetField = detectedField || activeField;
     const autoRouted = Boolean(
       nextValue.trim() &&
-      ((detectedField && detectedField !== activeField) || (editorAutoSwitched && targetField !== origField))
+      (mixedUpgraded || (detectedField && detectedField !== activeField) || (editorAutoSwitched && targetField !== origField))
     );
 
     const beforeLegacy = $("legacy_text").value;
@@ -3362,8 +3561,13 @@ function saveAndCloseEditor() {
 function discardAndCloseEditor() {
   const snap = editorSnapshotBeforeOpen;
   const currentField = activeField;
-  const currentValue = $("fullEditor").value;
-  const detected = detectPastedScript(currentValue);
+  let currentValue = $("fullEditor").value;
+  let mixedUpgraded = false;
+  if (currentField === "legacy_text" && HAS_DEVANAGARI_RE.test(currentValue) && detectPastedScript(currentValue) !== "unicode") {
+    currentValue = convertDevlysSegmentsToUnicode(currentValue);
+    mixedUpgraded = true;
+  }
+  const detected = mixedUpgraded ? "unicode" : detectPastedScript(currentValue);
   const resolvedField = detected === "unicode"
     ? "unicode_text"
     : (detected === "legacy" ? "legacy_text" : currentField);
@@ -3405,12 +3609,20 @@ function discardAndCloseEditor() {
 function convertFromEditor() {
   editorHistory.flush(() => captureEditorState());
   const fullEditor = $("fullEditor");
-  const currentVal = fullEditor.value;
-  const detected = detectPastedScript(currentVal);
+  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(fullEditor.value)) {
+    handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
+  }
+  let currentVal = fullEditor.value;
+  let mixedUpgraded = false;
+  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(currentVal) && detectPastedScript(currentVal) !== "unicode") {
+    currentVal = convertDevlysSegmentsToUnicode(currentVal);
+    mixedUpgraded = true;
+  }
+  const detected = mixedUpgraded ? "unicode" : detectPastedScript(currentVal);
   const sourceField = detected === "unicode"
     ? "unicode_text"
     : (detected === "legacy" ? "legacy_text" : activeField);
-  const wasAutoDetected = Boolean(detected && (sourceField !== activeField || editorAutoSwitched));
+  const wasAutoDetected = Boolean(mixedUpgraded || (detected && (sourceField !== activeField || editorAutoSwitched)));
 
   if (sourceField === "legacy_text") {
     const converted = typeof devlysToUnicode === "function"
@@ -3418,6 +3630,7 @@ function convertFromEditor() {
       : currentVal;
     fullEditor.value = converted;
     applyEditorFieldUI("unicode_text", "result");
+    syncKnownEditorState();
     editorCount();
     editorHistory.init(captureEditorState());
     updateUndoButtons();
@@ -3428,6 +3641,7 @@ function convertFromEditor() {
       : currentVal;
     fullEditor.value = converted;
     applyEditorFieldUI("legacy_text", "result");
+    syncKnownEditorState();
     editorCount();
     editorHistory.init(captureEditorState());
     updateUndoButtons();
@@ -3561,11 +3775,13 @@ function applyPastedTextToField(textarea, text) {
     editorHistory.flush(() => captureEditorState());
     const start = textarea.selectionStart ?? textarea.value.length;
     const end = textarea.selectionEnd ?? textarea.value.length;
+    const prevSnap = { value: textarea.value, selStart: start, selEnd: end };
     let switched = false;
     isProgrammaticEdit = true;
     try {
       textarea.setRangeText(text, start, end, "end");
-      switched = syncEditorScriptFromContent(true);
+      switched = handleEditorScriptSync(prevSnap, true);
+      syncKnownEditorState();
       editorCount();
     } finally {
       isProgrammaticEdit = false;
@@ -3780,7 +3996,9 @@ function clearTextarea(textarea) {
   try {
     textarea.value = "";
     if (textarea.id === "fullEditor") {
-      syncEditorScriptFromContent(false);
+      preComposeEditorState = null;
+      handleEditorScriptSync(lastKnownEditorState, false);
+      syncKnownEditorState();
       editorCount();
     } else {
       syncKnownFieldState(textarea.id);
@@ -3818,6 +4036,7 @@ function enableTabAsSpaces(textarea) {
     try {
       this.setRangeText("    ", this.selectionStart, this.selectionEnd, "end");
       if (this.id === "fullEditor") {
+        syncKnownEditorState();
         editorCount();
       } else {
         lastQuickViewInputTs = Date.now();
@@ -3964,21 +4183,49 @@ document.addEventListener("DOMContentLoaded", () => {
       updateUndoButtons();
     }
   });
-  $("fullEditor").addEventListener("input", e => {
-    if (!isProgrammaticEdit) {
-      if (!e.isComposing) {
-        syncEditorScriptFromContent(e.inputType === "insertFromPaste");
-      }
-      editorCount();
-      editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
-      updateUndoButtons();
-    } else {
-      editorCount();
+  $("fullEditor").addEventListener("compositionstart", () => {
+    preComposeEditorState = { ...lastKnownEditorState };
+  });
+  $("fullEditor").addEventListener("click", () => {
+    if (!preComposeEditorState) syncKnownEditorState();
+  });
+  $("fullEditor").addEventListener("keyup", e => {
+    if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
+      syncKnownEditorState();
     }
+  });
+  $("fullEditor").addEventListener("input", e => {
+    if (isProgrammaticEdit) {
+      editorCount();
+      return;
+    }
+    if (e.isComposing) {
+      editorCount();
+      // Hold off recording mixed DevLys+Unicode mid-composition until compositionend upgrades it cleanly
+      if (!(activeField === "legacy_text" && HAS_DEVANAGARI_RE.test($("fullEditor").value))) {
+        editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
+        updateUndoButtons();
+      }
+      return;
+    }
+    const prevSnap = { ...lastKnownEditorState };
+    handleEditorScriptSync(prevSnap, e.inputType === "insertFromPaste");
+    syncKnownEditorState();
+    editorCount();
+    editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
+    updateUndoButtons();
   });
   $("fullEditor").addEventListener("compositionend", () => {
     if (isProgrammaticEdit) return;
-    if (syncEditorScriptFromContent(false) && !editorHistory.pending) {
+    const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
+    preComposeEditorState = null;
+    const upgraded = handleEditorScriptSync(baseSnap, false);
+    syncKnownEditorState();
+    editorCount();
+    if (upgraded) {
+      editorHistory.commit(captureEditorState());
+      updateUndoButtons();
+    } else if (!editorHistory.pending) {
       editorHistory.replaceCurrent(captureEditorState());
     }
   });
@@ -4304,6 +4551,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.addEventListener("selectionchange", () => {
     const active = document.activeElement;
+    if (active && active.id === "fullEditor") {
+      if (!preComposeEditorState && !isProgrammaticEdit) {
+        syncKnownEditorState();
+      }
+      return;
+    }
     if (!active || (active.id !== "legacy_text" && active.id !== "unicode_text")) return;
     // Stay calm while waiting for a typing pause to finish
     if (autoConvertTimer || qvPauseTimer || panePauseTimer || (Date.now() - lastQuickViewInputTs) < (QUICKVIEW_PAUSE_MS + 60)) {
