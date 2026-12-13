@@ -201,7 +201,17 @@ function setCapsLockActive(active) {
 function syncCapsLockState(e) {
   if (e && typeof e.getModifierState === "function") {
     setCapsLockActive(e.getModifierState("CapsLock"));
-  } else {
+    return;
+  }
+  const pwdEl = $("pwd");
+  if (!pwdEl || document.activeElement !== pwdEl || !pwdEl.value) return;
+  // Fallback heuristic when an input/synthetic event lacks getModifierState:
+  // if the latest character is an ASCII uppercase letter without Shift held, CapsLock is likely on
+  const shiftOn = Boolean(e && e.shiftKey);
+  const lastCh = pwdEl.value.slice(-1);
+  if (!shiftOn && /^[A-Z]$/.test(lastCh)) {
+    setCapsLockActive(true);
+  } else if (shiftOn && /^[A-Z]$/.test(lastCh)) {
     setCapsLockActive(false);
   }
 }
@@ -5526,7 +5536,16 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  document.addEventListener("keyup", e => {
+    if (e.key === "CapsLock" && $("passwordOverlay") && $("passwordOverlay").style.display !== "none") {
+      syncCapsLockState(e);
+    }
+  });
+
   document.addEventListener("keydown", e => {
+    if (e.key === "CapsLock" && $("passwordOverlay") && $("passwordOverlay").style.display !== "none") {
+      syncCapsLockState(e);
+    }
     const recentOpen = $("recentOverlay").classList.contains("open");
     const editorOpen = $("editorOverlay").classList.contains("open");
     if (e.key === "Escape") {
