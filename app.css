@@ -151,6 +151,14 @@ body.editor-open {
   overflow: hidden;
 }
 
+body.editor-open #appHeader,
+body.editor-open #appMain,
+body.editor-open .quick-view-drawer,
+body.editor-open .qv-scroll-mirror,
+body.editor-open .qv-measure-span {
+  display: none !important;
+}
+
 /* Crisp inline SVG icons */
 .ic {
   width: 16px;
@@ -1286,7 +1294,6 @@ html[data-theme="dark"] .pwd-toggle:hover {
 
 .editor-overlay.open {
   display: block;
-  animation: overlayFadeIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .editor-shell {

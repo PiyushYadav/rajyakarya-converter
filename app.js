@@ -190,6 +190,7 @@ function lockApp() {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
     $("fullEditor").value = "";
+    syncAllKnownFieldStates();
     updateCount();
   } finally {
     isProgrammaticEdit = false;
@@ -211,9 +212,7 @@ function unlockAndResume(showToastMsg) {
   syncInertState();
 
   const restored = restoreDraft();
-  if (mainHistory.stack.length === 0) {
-    mainHistory.init(captureMainState());
-  }
+  syncAllKnownFieldStates();
   updateCount();
   updateUndoButtons();
   updateQuickView();
@@ -573,6 +572,11 @@ function clearQuickViewMirror() {
   clearTimeout(qvPauseTimer);
   qvPauseTimer = null;
   setQuickViewPending(false);
+  const content = $("quickViewContent");
+  if (content) {
+    content.textContent = "";
+    content.classList.remove("qv-line-mode", "legacy-font", "empty");
+  }
   qvLineRenderState = createLineRenderState();
 }
 
@@ -2339,20 +2343,142 @@ function createHistoryManager(equalsFn) {
   };
 }
 
-const mainHistory = createHistoryManager((a, b) => a.legacy === b.legacy && a.unicode === b.unicode);
-const editorHistory = createHistoryManager((a, b) => a.field === b.field && a.value === b.value);
+// Typing-only delta Undo / Redo manager for main workspace (never records conversion steps)
+const lastKnownFieldState = {
+  legacy_text: { value: "", selStart: 0, selEnd: 0 },
+  unicode_text: { value: "", selStart: 0, selEnd: 0 }
+};
 
-function captureMainState(preferredId) {
-  const activeId = preferredId || (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text") ? document.activeElement.id : null);
-  const el = activeId ? $(activeId) : null;
-  return {
-    legacy: $("legacy_text").value,
-    unicode: $("unicode_text").value,
-    activeId,
-    selStart: el ? (el.selectionStart ?? el.value.length) : null,
-    selEnd: el ? (el.selectionEnd ?? el.value.length) : null
+function syncKnownFieldState(fieldId) {
+  const el = $(fieldId);
+  if (!el || !lastKnownFieldState[fieldId]) return;
+  const val = el.value;
+  lastKnownFieldState[fieldId] = {
+    value: val,
+    selStart: el.selectionStart ?? val.length,
+    selEnd: el.selectionEnd ?? val.length
   };
 }
+
+function syncAllKnownFieldStates() {
+  syncKnownFieldState("legacy_text");
+  syncKnownFieldState("unicode_text");
+}
+
+function createMainDeltaHistory() {
+  return {
+    stack: [],
+    index: -1,
+    timer: null,
+    pending: null,
+    reset() {
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.pending = null;
+      this.stack = [];
+      this.index = -1;
+    },
+    commitEntry(entry) {
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.pending = null;
+      if (!entry) return false;
+      if (entry.kind === "field" && entry.before === entry.after) return false;
+      if (entry.kind === "both" && entry.beforeLegacy === entry.afterLegacy && entry.beforeUnicode === entry.afterUnicode) {
+        return false;
+      }
+      this.stack.length = this.index + 1;
+      this.stack.push(entry);
+      if (this.stack.length > MAX_HISTORY) {
+        this.stack.shift();
+      }
+      this.index = this.stack.length - 1;
+      return true;
+    },
+    flush() {
+      clearTimeout(this.timer);
+      this.timer = null;
+      if (!this.pending) return;
+      const p = this.pending;
+      this.pending = null;
+      this.commitEntry({
+        kind: "field",
+        field: p.field,
+        before: p.before,
+        after: p.after,
+        beforeSelStart: p.beforeSelStart,
+        beforeSelEnd: p.beforeSelEnd,
+        afterSelStart: p.afterSelStart,
+        afterSelEnd: p.afterSelEnd
+      });
+    },
+    canUndo() {
+      return this.index >= 0 || Boolean(this.pending && this.pending.before !== this.pending.after);
+    },
+    canRedo() {
+      return !this.pending && this.index < this.stack.length - 1;
+    },
+    undo() {
+      if (this.pending) {
+        this.flush();
+      }
+      if (this.index < 0) return null;
+      const entry = this.stack[this.index];
+      this.index -= 1;
+      return entry;
+    },
+    redo() {
+      if (this.pending || this.index >= this.stack.length - 1) return null;
+      this.index += 1;
+      return this.stack[this.index];
+    },
+    recordTyping(fieldId, prevSnap, nextSnap, inputEvent, onCommit) {
+      if (!prevSnap || !nextSnap || prevSnap.value === nextSnap.value) return;
+      const inputType = (inputEvent && inputEvent.inputType) || "";
+      const data = inputEvent && typeof inputEvent.data === "string" ? inputEvent.data : "";
+      const isDelete = inputType.startsWith("delete");
+      const isBulk = inputType === "insertFromPaste" || inputType === "insertFromDrop" || inputType === "deleteByCut" || data.length > 1;
+      const editKind = isDelete ? "delete" : "insert";
+
+      if (this.pending && (this.pending.field !== fieldId || this.pending.editKind !== editKind)) {
+        this.flush();
+        if (onCommit) onCommit();
+      }
+
+      if (!this.pending) {
+        this.pending = {
+          field: fieldId,
+          editKind,
+          before: prevSnap.value,
+          after: nextSnap.value,
+          beforeSelStart: prevSnap.selStart,
+          beforeSelEnd: prevSnap.selEnd,
+          afterSelStart: nextSnap.selStart,
+          afterSelEnd: nextSnap.selEnd
+        };
+      } else {
+        this.pending.after = nextSnap.value;
+        this.pending.afterSelStart = nextSnap.selStart;
+        this.pending.afterSelEnd = nextSnap.selEnd;
+      }
+
+      clearTimeout(this.timer);
+      const isWordBreak = isBulk || inputType === "insertLineBreak" || inputType === "insertParagraph" || (data && WORD_BREAK_RE.test(data));
+      if (isWordBreak) {
+        this.flush();
+        if (onCommit) onCommit();
+      } else {
+        this.timer = setTimeout(() => {
+          this.flush();
+          if (onCommit) onCommit();
+        }, TYPING_PAUSE_MS);
+      }
+    }
+  };
+}
+
+const mainHistory = createMainDeltaHistory();
+const editorHistory = createHistoryManager((a, b) => a.field === b.field && a.value === b.value);
 
 function captureEditorState() {
   const fullEditor = $("fullEditor");
@@ -2371,8 +2497,34 @@ function updateUndoButtons() {
   $("editorRedo").disabled = !editorHistory.canRedo();
 }
 
-function commitMainSnapshot(preferredId) {
-  mainHistory.commit(captureMainState(preferredId));
+function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
+  mainHistory.commitEntry({
+    kind: "field",
+    field: fieldId,
+    before: beforeSnap.value,
+    after: afterSnap.value,
+    beforeSelStart: beforeSnap.selStart,
+    beforeSelEnd: beforeSnap.selEnd,
+    afterSelStart: afterSnap.selStart,
+    afterSelEnd: afterSnap.selEnd
+  });
+  updateUndoButtons();
+}
+
+function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, activeId) {
+  const el = activeId ? $(activeId) : null;
+  mainHistory.commitEntry({
+    kind: "both",
+    beforeLegacy,
+    beforeUnicode,
+    afterLegacy,
+    afterUnicode,
+    activeId: activeId || null,
+    beforeSelStart: el ? (el.selectionStart ?? el.value.length) : null,
+    beforeSelEnd: el ? (el.selectionEnd ?? el.value.length) : null,
+    afterSelStart: 0,
+    afterSelEnd: 0
+  });
   updateUndoButtons();
 }
 
@@ -2381,23 +2533,64 @@ function commitEditorSnapshot() {
   updateUndoButtons();
 }
 
-function applyMainSnapshot(snap, message) {
-  if (!snap) return;
+function applyMainDelta(entry, direction, message) {
+  if (!entry) return;
+  const isUndo = direction === "undo";
   cancelPendingConversions();
   isProgrammaticEdit = true;
+  let focusId = null;
   try {
-    $("legacy_text").value = snap.legacy;
-    $("unicode_text").value = snap.unicode;
-    if (snap.activeId && $(snap.activeId)) {
-      const el = $(snap.activeId);
-      el.focus();
-      if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
-        el.setSelectionRange(snap.selStart, snap.selEnd);
+    if (entry.kind === "both") {
+      $("legacy_text").value = isUndo ? entry.beforeLegacy : entry.afterLegacy;
+      $("unicode_text").value = isUndo ? entry.beforeUnicode : entry.afterUnicode;
+      focusId = entry.activeId;
+      if (focusId && $(focusId)) {
+        const el = $(focusId);
+        const s = isUndo ? entry.beforeSelStart : entry.afterSelStart;
+        const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
+        el.focus();
+        if (typeof s === "number" && typeof e === "number") {
+          const maxLen = el.value.length;
+          el.setSelectionRange(Math.min(s, maxLen), Math.min(e, maxLen));
+        }
+      }
+      if (!$("legacy_text").value && !$("unicode_text").value) {
+        clearAllPaneLineMirrors(true);
+      }
+    } else {
+      const fieldId = entry.field;
+      const el = $(fieldId);
+      focusId = fieldId;
+      if (el) {
+        const nextVal = isUndo ? entry.before : entry.after;
+        const s = isUndo ? entry.beforeSelStart : entry.afterSelStart;
+        const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
+        el.value = nextVal;
+        el.focus();
+        if (typeof s === "number" && typeof e === "number") {
+          const maxLen = nextVal.length;
+          el.setSelectionRange(Math.min(s, maxLen), Math.min(e, maxLen));
+        }
+      }
+      // Keep opposite pane / QuickView synced when Auto: On; leave converted text untouched when Auto: Off
+      if (autoConvertEnabled) {
+        if (fieldId === "legacy_text") {
+          convert_to_unicode();
+        } else {
+          Convert_to_Kritidev_010();
+        }
+      }
+      if (!$("legacy_text").value && !$("unicode_text").value) {
+        clearAllPaneLineMirrors(true);
       }
     }
+    syncAllKnownFieldStates();
     updateCount();
     saveDraft();
-    refreshMainPaneMirror(snap.activeId || lastMasterPane, false);
+    refreshMainPaneMirror(focusId || lastMasterPane, false);
+    if (quickViewOpen && activeMobileField && $(activeMobileField)) {
+      ensureSourceCaretVisible($(activeMobileField));
+    }
   } finally {
     isProgrammaticEdit = false;
   }
@@ -2407,17 +2600,18 @@ function applyMainSnapshot(snap, message) {
 
 function performUndo() {
   if (!mainHistory.canUndo()) return;
-  flushAutoConvert();
-  const snap = mainHistory.undo(() => captureMainState());
-  if (!snap) return;
-  applyMainSnapshot(snap, mainHistory.index > 0 ? `Undone (${mainHistory.index} left)` : "Undone (start)");
+  const entry = mainHistory.undo();
+  if (!entry) return;
+  const remaining = mainHistory.index + 1;
+  applyMainDelta(entry, "undo", remaining > 0 ? `Undone (${remaining} left)` : "Undone (start)");
 }
 
 function performRedo() {
-  const snap = mainHistory.redo();
-  if (!snap) return;
+  if (!mainHistory.canRedo()) return;
+  const entry = mainHistory.redo();
+  if (!entry) return;
   const ahead = mainHistory.stack.length - 1 - mainHistory.index;
-  applyMainSnapshot(snap, ahead > 0 ? `Redone (${ahead} left)` : "Redone");
+  applyMainDelta(entry, "redo", ahead > 0 ? `Redone (${ahead} left)` : "Redone");
 }
 
 function applyEditorFontSize(sizeKey, save = true) {
@@ -2532,11 +2726,9 @@ function runAutoConvertNow(sourceId) {
     } else {
       Convert_to_Kritidev_010();
     }
+    syncAllKnownFieldStates();
     updateCount({ syncQuickView: true });
     saveDraft();
-    if (!mainHistory.pending) {
-      mainHistory.replaceCurrent(captureMainState(sourceId));
-    }
     if (isOppositePaneVisible(sourceId)) {
       schedulePaneSync(sourceId, "caret", false);
     }
@@ -2712,18 +2904,24 @@ function renderRecentList() {
     btn.appendChild(preview);
     btn.appendChild(meta);
     btn.addEventListener("click", () => {
+      if (autoConvertEnabled) flushAutoConvert();
       cancelPendingConversions();
-      mainHistory.flush(() => captureMainState());
+      mainHistory.flush();
+      const beforeLegacy = $("legacy_text").value;
+      const beforeUnicode = $("unicode_text").value;
+      const afterLegacy = item.legacy || "";
+      const afterUnicode = item.unicode || "";
       isProgrammaticEdit = true;
       try {
-        $("legacy_text").value = item.legacy || "";
-        $("unicode_text").value = item.unicode || "";
+        $("legacy_text").value = afterLegacy;
+        $("unicode_text").value = afterUnicode;
+        syncAllKnownFieldStates();
         updateCount();
         saveDraft();
       } finally {
         isProgrammaticEdit = false;
       }
-      commitMainSnapshot();
+      commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, lastMasterPane);
       closeRecentModal();
       refreshMainPaneMirror(lastMasterPane, true);
       flash("Draft restored");
@@ -2765,15 +2963,24 @@ function closeRecentModal(restoreFocus = true) {
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves)
 function openEditor(id) {
   flushAutoConvert();
+  clearTimeout(kbFocusBlurTimer);
   lastFocusedBeforeEditor = document.activeElement;
-  mainHistory.flush(() => captureMainState());
-  const initialValue = $(id).value;
+  mainHistory.flush();
+  const sourceEl = $(id);
+  const initialValue = sourceEl.value;
   editorSnapshotBeforeOpen = {
     field: id,
     value: initialValue,
+    selStart: sourceEl.selectionStart ?? initialValue.length,
+    selEnd: sourceEl.selectionEnd ?? initialValue.length,
     legacy: $("legacy_text").value,
     unicode: $("unicode_text").value
   };
+
+  // Tear down QuickView & mobile focus mirrors BEFORE showing the fullscreen editor so nothing can overlap
+  setQuickViewOpen(false);
+  clearAllMirrors();
+  setMobileFocusMode(null);
 
   activeField = id;
   const fullEditor = $("fullEditor");
@@ -2785,10 +2992,9 @@ function openEditor(id) {
   applyEditorFontSize(null, false);
   $("editorTitle").textContent = id === "legacy_text" ? "DevLys 010 Editor" : "Unicode / Mangal Editor";
   setEditorConvertLabel(id === "legacy_text");
+  document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
-  document.body.classList.add("editor-open");
-  setQuickViewOpen(false);
   syncInertState();
   setAppHeight();
   editorCount();
@@ -2806,6 +3012,7 @@ function hideEditorOverlay(restoreFocus = true) {
   editorHistory.index = -1;
   updateUndoButtons();
   syncInertState();
+  setAppHeight();
   if (restoreFocus && lastFocusedBeforeEditor && typeof lastFocusedBeforeEditor.focus === "function") {
     lastFocusedBeforeEditor.focus();
   }
@@ -2814,16 +3021,21 @@ function hideEditorOverlay(restoreFocus = true) {
 
 function saveAndCloseEditor() {
   if (activeField) {
+    const targetField = activeField;
     const snap = editorSnapshotBeforeOpen;
     const nextValue = $("fullEditor").value;
-    const changed = !snap || activeField !== snap.field || nextValue !== snap.value;
+    const prevValue = $(targetField).value;
+    const prevSelStart = (snap && snap.field === targetField) ? snap.selStart : prevValue.length;
+    const prevSelEnd = (snap && snap.field === targetField) ? snap.selEnd : prevValue.length;
+    const changed = prevValue !== nextValue || !snap || targetField !== snap.field;
 
     isProgrammaticEdit = true;
     try {
-      $(activeField).value = nextValue;
+      $(targetField).value = nextValue;
       if (autoConvertEnabled) {
-        scheduleAutoConvert(activeField, true);
+        scheduleAutoConvert(targetField, true);
       } else {
+        syncAllKnownFieldStates();
         updateCount();
         saveDraft();
       }
@@ -2831,11 +3043,17 @@ function saveAndCloseEditor() {
       isProgrammaticEdit = false;
     }
 
-    if (changed) {
-      commitMainSnapshot(activeField);
+    if (changed && prevValue !== nextValue) {
+      commitFieldEdit(
+        targetField,
+        { value: prevValue, selStart: prevSelStart, selEnd: prevSelEnd },
+        { value: nextValue, selStart: nextValue.length, selEnd: nextValue.length }
+      );
+      saveRecentDraft();
+    } else if (changed) {
       saveRecentDraft();
     }
-    lastMasterPane = activeField;
+    lastMasterPane = targetField;
   }
   hideEditorOverlay();
   refreshMainPaneMirror(lastMasterPane, true);
@@ -2909,7 +3127,8 @@ function convertFromEditor() {
 
   applyEditorFontSize(null, false);
   editorCount();
-  commitEditorSnapshot();
+  editorHistory.init(captureEditorState());
+  updateUndoButtons();
   flash("Converted");
 }
 
@@ -2968,10 +3187,11 @@ async function pasteIntoTextarea(textarea) {
     if (textarea.id === "fullEditor") {
       editorHistory.flush(() => captureEditorState());
     } else {
-      mainHistory.flush(() => captureMainState(textarea.id));
+      mainHistory.flush();
     }
     const start = textarea.selectionStart ?? textarea.value.length;
     const end = textarea.selectionEnd ?? textarea.value.length;
+    const beforeSnap = { value: textarea.value, selStart: start, selEnd: end };
     isProgrammaticEdit = true;
     try {
       textarea.setRangeText(text, start, end, "end");
@@ -2982,6 +3202,7 @@ async function pasteIntoTextarea(textarea) {
         scheduleAutoConvert(textarea.id, true);
       } else {
         lastMasterPane = textarea.id;
+        syncKnownFieldState(textarea.id);
         updateCount();
         saveDraft();
         refreshMainPaneMirror(textarea.id, false);
@@ -2992,7 +3213,11 @@ async function pasteIntoTextarea(textarea) {
     if (textarea.id === "fullEditor") {
       commitEditorSnapshot();
     } else {
-      commitMainSnapshot(textarea.id);
+      commitFieldEdit(textarea.id, beforeSnap, {
+        value: textarea.value,
+        selStart: textarea.selectionStart ?? textarea.value.length,
+        selEnd: textarea.selectionEnd ?? textarea.value.length
+      });
     }
     textarea.focus();
     flash("Pasted");
@@ -3003,21 +3228,28 @@ async function pasteIntoTextarea(textarea) {
 }
 
 function clearAllTextareas() {
+  if (autoConvertEnabled) flushAutoConvert();
   cancelPendingConversions();
   if (!$("legacy_text").value && !$("unicode_text").value) return;
   saveRecentDraft();
-  mainHistory.flush(() => captureMainState());
+  mainHistory.flush();
+  const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
+    ? document.activeElement.id
+    : lastMasterPane;
+  const beforeLegacy = $("legacy_text").value;
+  const beforeUnicode = $("unicode_text").value;
   isProgrammaticEdit = true;
   try {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
+    syncAllKnownFieldStates();
     clearAllPaneLineMirrors(true);
     updateCount();
     saveDraft();
   } finally {
     isProgrammaticEdit = false;
   }
-  commitMainSnapshot();
+  commitBothEdit(beforeLegacy, beforeUnicode, "", "", activeId);
   flash("Cleared — tap Undo to restore");
 }
 
@@ -3029,12 +3261,17 @@ function clearTextarea(textarea) {
   }
   if (!textarea.value) return;
 
+  const beforeSnap = {
+    value: textarea.value,
+    selStart: textarea.selectionStart ?? textarea.value.length,
+    selEnd: textarea.selectionEnd ?? textarea.value.length
+  };
   if (textarea.id === "fullEditor") {
     editorHistory.flush(() => captureEditorState());
   } else {
     cancelPendingConversions();
     saveRecentDraft();
-    mainHistory.flush(() => captureMainState(textarea.id));
+    mainHistory.flush();
   }
   isProgrammaticEdit = true;
   try {
@@ -3042,6 +3279,7 @@ function clearTextarea(textarea) {
     if (textarea.id === "fullEditor") {
       editorCount();
     } else {
+      syncKnownFieldState(textarea.id);
       clearAllPaneLineMirrors(true);
       updateCount();
       saveDraft();
@@ -3052,7 +3290,7 @@ function clearTextarea(textarea) {
   if (textarea.id === "fullEditor") {
     commitEditorSnapshot();
   } else {
-    commitMainSnapshot(textarea.id);
+    commitFieldEdit(textarea.id, beforeSnap, { value: "", selStart: 0, selEnd: 0 });
   }
   flash("Cleared — tap Undo to restore");
 }
@@ -3065,8 +3303,13 @@ function enableTabAsSpaces(textarea) {
     if (this.id === "fullEditor") {
       editorHistory.flush(() => captureEditorState());
     } else {
-      mainHistory.flush(() => captureMainState(this.id));
+      mainHistory.flush();
     }
+    const beforeSnap = {
+      value: this.value,
+      selStart: this.selectionStart ?? this.value.length,
+      selEnd: this.selectionEnd ?? this.value.length
+    };
     isProgrammaticEdit = true;
     try {
       this.setRangeText("    ", this.selectionStart, this.selectionEnd, "end");
@@ -3075,6 +3318,7 @@ function enableTabAsSpaces(textarea) {
       } else {
         lastQuickViewInputTs = Date.now();
         lastManualScrollTs = 0;
+        syncKnownFieldState(this.id);
         updateCount({ syncQuickView: false });
         scheduleSaveDraft();
         if (autoConvertEnabled) {
@@ -3091,7 +3335,11 @@ function enableTabAsSpaces(textarea) {
     if (this.id === "fullEditor") {
       commitEditorSnapshot();
     } else {
-      commitMainSnapshot(this.id);
+      commitFieldEdit(this.id, beforeSnap, {
+        value: this.value,
+        selStart: this.selectionStart ?? this.value.length,
+        selEnd: this.selectionEnd ?? this.value.length
+      });
     }
   });
 }
@@ -3166,6 +3414,9 @@ document.addEventListener("DOMContentLoaded", () => {
   $("legacy_text").addEventListener("input", e => {
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
+    const prevSnap = { ...lastKnownFieldState.legacy_text };
+    syncKnownFieldState("legacy_text");
+    const nextSnap = { ...lastKnownFieldState.legacy_text };
     updateCount({ syncQuickView: false });
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -3176,13 +3427,16 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (isOppositePaneVisible("legacy_text")) {
         schedulePanePauseSync("legacy_text");
       }
-      mainHistory.recordTyping(() => captureMainState("legacy_text"), e, "legacy_text", updateUndoButtons);
+      mainHistory.recordTyping("legacy_text", prevSnap, nextSnap, e, updateUndoButtons);
       updateUndoButtons();
     }
   });
   $("unicode_text").addEventListener("input", e => {
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
+    const prevSnap = { ...lastKnownFieldState.unicode_text };
+    syncKnownFieldState("unicode_text");
+    const nextSnap = { ...lastKnownFieldState.unicode_text };
     updateCount({ syncQuickView: false });
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -3193,7 +3447,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (isOppositePaneVisible("unicode_text")) {
         schedulePanePauseSync("unicode_text");
       }
-      mainHistory.recordTyping(() => captureMainState("unicode_text"), e, "unicode_text", updateUndoButtons);
+      mainHistory.recordTyping("unicode_text", prevSnap, nextSnap, e, updateUndoButtons);
       updateUndoButtons();
     }
   });
@@ -3207,12 +3461,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("toUnicode").addEventListener("click", () => {
     cancelPendingConversions();
-    mainHistory.flush(() => captureMainState("legacy_text"));
+    mainHistory.flush();
     convert_to_unicode();
+    syncAllKnownFieldStates();
     updateCount();
     saveDraft();
     saveRecentDraft();
-    commitMainSnapshot("unicode_text");
+    updateUndoButtons();
     if (isOppositePaneVisible("legacy_text")) {
       schedulePaneSync("legacy_text", "caret", false);
     }
@@ -3220,12 +3475,13 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("toLegacy").addEventListener("click", () => {
     cancelPendingConversions();
-    mainHistory.flush(() => captureMainState("unicode_text"));
+    mainHistory.flush();
     Convert_to_Kritidev_010();
+    syncAllKnownFieldStates();
     updateCount();
     saveDraft();
     saveRecentDraft();
-    commitMainSnapshot("legacy_text");
+    updateUndoButtons();
     if (isOppositePaneVisible("unicode_text")) {
       schedulePaneSync("unicode_text", "caret", false);
     }
@@ -3243,6 +3499,8 @@ document.addEventListener("DOMContentLoaded", () => {
     renderRecentList();
     flash("Recent history cleared");
   });
+  $("undo").addEventListener("mousedown", e => e.preventDefault());
+  $("redo").addEventListener("mousedown", e => e.preventDefault());
   $("undo").addEventListener("click", performUndo);
   $("redo").addEventListener("click", performRedo);
 
@@ -3340,6 +3598,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = $(id);
     el.addEventListener("focus", () => {
       lastMasterPane = id;
+      syncKnownFieldState(id);
       const ownCard = cardForPane(id);
       if (ownCard && ownCard.classList.contains("pane-synced")) {
         clearPaneLineMirror(id, false);
@@ -3457,6 +3716,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }, { passive: true });
     el.addEventListener("click", () => {
+      syncKnownFieldState(id);
       lastManualScrollTs = 0;
       if (quickViewOpen && activeMobileField === id) {
         scheduleQuickViewScroll("caret");
@@ -3466,6 +3726,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     el.addEventListener("keyup", e => {
       if (!NAV_KEYS.has(e.key)) return;
+      syncKnownFieldState(id);
       lastManualScrollTs = 0;
       if (quickViewOpen && activeMobileField === id) {
         scheduleQuickViewScroll("caret");
@@ -3538,6 +3799,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }).catch(() => {});
   }
 
+  syncAllKnownFieldStates();
   calibrateMainPanesTypography(true);
   setAppHeight();
   updateCount();
