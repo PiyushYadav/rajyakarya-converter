@@ -245,15 +245,41 @@ async function checkPassword() {
   }
 }
 
+function countWordsForText(text, isLegacy) {
+  const trimmed = text ? text.trim() : "";
+  if (!trimmed) return 0;
+  const tokens = trimmed.split(/\s+/);
+  const skip = isLegacy ? "%" : ":";
+  let count = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== skip) count++;
+  }
+  return count;
+}
+
+function countParagraphs(text) {
+  if (!text || !text.trim()) return 0;
+  const parts = text.split(/\r?\n/);
+  let count = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].trim().length > 0) count++;
+  }
+  return count;
+}
+
 function updateCount(options) {
   const legacyVal = $("legacy_text").value;
   const unicodeVal = $("unicode_text").value;
   const l = legacyVal.length;
   const u = unicodeVal.length;
-  const primaryText = unicodeVal || legacyVal;
-  const words = primaryText.trim() ? primaryText.trim().split(/\s+/).length : 0;
-  const lines = primaryText ? primaryText.split(/\r?\n/).length : 0;
-  $("lblcount1").textContent = `Words: ${words} · Lines: ${lines}`;
+  const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
+    ? document.activeElement.id
+    : lastMasterPane;
+  const useLegacy = Boolean((activeId === "legacy_text" && legacyVal) || (!unicodeVal && legacyVal));
+  const primaryText = useLegacy ? legacyVal : unicodeVal;
+  const words = countWordsForText(primaryText, useLegacy);
+  const paragraphs = countParagraphs(primaryText);
+  $("lblcount1").textContent = `Words: ${words} · Paragraphs: ${paragraphs}`;
   if ($("legacyCount")) $("legacyCount").textContent = l + (l === 1 ? " char" : " chars");
   if ($("unicodeCount")) $("unicodeCount").textContent = u + (u === 1 ? " char" : " chars");
   const shouldSyncQV = !options || options.syncQuickView !== false;
@@ -353,7 +379,7 @@ function triggerRecentPulse() {
 
 function editorCount() {
   const text = $("fullEditor").value;
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const words = countWordsForText(text, activeField === "legacy_text");
   $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
 }
 
