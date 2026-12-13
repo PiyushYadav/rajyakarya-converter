@@ -50,6 +50,7 @@ const programmaticScrollMeta = new WeakMap();
 const paneMirrors = { legacy_text: null, unicode_text: null };
 let lastAppliedVh = 0;
 let lastAppliedVw = 0;
+let lastAppliedOffsetTop = -1;
 let lastCalibratedPaneKey = "";
 let lastMasterPane = "legacy_text";
 let qvMeasureSpan = null;
@@ -2067,6 +2068,45 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
   }
 }
 
+// Keep the active typing line/cursor visibly inside the textarea when QuickView shrinks it
+function ensureSourceCaretVisible(sourceEl) {
+  if (!sourceEl) return;
+  const maxScroll = sourceEl.scrollHeight - sourceEl.clientHeight;
+  if (maxScroll <= 0) {
+    if (sourceEl.scrollTop !== 0) {
+      applyProgrammaticScrollTop(sourceEl, 0);
+    }
+    return;
+  }
+
+  const val = sourceEl.value;
+  const caret = sourceEl.selectionEnd ?? val.length;
+  if (caret <= 0) {
+    applyProgrammaticScrollTop(sourceEl, 0);
+    return;
+  }
+  if (caret >= val.length || !val.slice(caret).trim()) {
+    applyProgrammaticScrollTop(sourceEl, maxScroll);
+    return;
+  }
+
+  const srcIsLegacy = sourceEl.id === "legacy_text";
+  const selfAnchor = mapSourceCharToOutputAnchor(val, val, caret, srcIsLegacy);
+  const pos = measureAnchorInTextareaMirror(sourceEl, selfAnchor);
+  if (!pos) return;
+
+  const pad = 8;
+  const visibleTop = sourceEl.scrollTop + pad;
+  const visibleBottom = sourceEl.scrollTop + sourceEl.clientHeight - pad;
+  const lineTop = pos.top;
+  const lineBottom = pos.top + pos.height;
+
+  if (lineTop < visibleTop || lineBottom > visibleBottom) {
+    const targetTop = Math.round(lineTop - Math.max(0, sourceEl.clientHeight - pos.height) * 0.55);
+    applyProgrammaticScrollTop(sourceEl, Math.max(0, Math.min(maxScroll, targetTop)));
+  }
+}
+
 function setQuickViewOpen(open) {
   const nextOpen = Boolean(open && activeMobileField);
   const wasOpen = quickViewOpen;
@@ -2090,7 +2130,19 @@ function setQuickViewOpen(open) {
   });
   if (quickViewOpen) {
     flushAutoConvert();
+    const sourceEl = $(activeMobileField);
     updateQuickView(true, !wasOpen);
+    if (sourceEl) {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (quickViewOpen && activeMobileField === sourceEl.id) {
+            ensureSourceCaretVisible(sourceEl);
+          }
+        });
+      } else {
+        ensureSourceCaretVisible(sourceEl);
+      }
+    }
   }
 }
 
@@ -2156,21 +2208,29 @@ function syncWorkspaceScroll() {
 function setAppHeight() {
   const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
   const vw = Math.round(window.innerWidth);
+  const vTop = Math.max(0, Math.round(window.visualViewport ? window.visualViewport.offsetTop : 0));
   if (vw !== lastViewportWidth || vh > maxViewportHeight) {
     maxViewportHeight = vh;
     lastViewportWidth = vw;
+  }
+  if (vTop !== lastAppliedOffsetTop) {
+    lastAppliedOffsetTop = vTop;
+    document.documentElement.style.setProperty("--app-offset-top", `${vTop}px`);
   }
   const sizeChanged = vh !== lastAppliedVh || vw !== lastAppliedVw;
   if (sizeChanged) {
     lastAppliedVh = vh;
     lastAppliedVw = vw;
-    const usable = Math.max(160, vh - 51);
-    const qvHeight = Math.max(84, Math.min(144, Math.round(usable * 0.34), Math.max(84, usable - 144)));
+    const avail = Math.max(120, vh - 43);
+    const maxQvForTyping = Math.max(62, avail - 128);
+    const qvHeight = Math.max(62, Math.min(132, Math.round(avail * 0.34), maxQvForTyping));
     document.documentElement.style.setProperty("--app-height", `${vh}px`);
     document.documentElement.style.setProperty("--qv-height", `${qvHeight}px`);
     calibrateMainPanesTypography(false);
     if (quickViewOpen && activeMobileField) {
       updateQuickView(true, true);
+      const activeEl = $(activeMobileField);
+      if (activeEl) ensureSourceCaretVisible(activeEl);
     } else {
       refreshMainPaneMirror(lastMasterPane, true);
     }
