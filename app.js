@@ -2152,6 +2152,21 @@ function scheduleQuickViewScroll(mode = "caret", instant = false) {
   }
 }
 
+function getVisibleConvertLabel(showingUnicode) {
+  const btn = $(showingUnicode ? "toUnicode" : "toLegacy");
+  if (btn) {
+    const shortSpan = btn.querySelector(".convert-short");
+    const fullSpan = btn.querySelector(".convert-full");
+    if (shortSpan && window.getComputedStyle(shortSpan).display !== "none") {
+      return shortSpan.textContent.trim();
+    }
+    if (fullSpan && fullSpan.textContent.trim()) {
+      return fullSpan.textContent.trim();
+    }
+  }
+  return showingUnicode ? "To Unicode" : "To DevLys";
+}
+
 function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
   const drawer = $("quickViewDrawer");
   const content = $("quickViewContent");
@@ -2234,14 +2249,30 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
     content.style.fontSize = "";
     content.style.lineHeight = "";
     content.lang = "";
-    const emptyMsg = autoConvertEnabled
-      ? "Live converted output will appear here…"
-      : "Tap Convert to preview output…";
-    if (qvLineRenderState.mode !== "empty" || content.textContent !== emptyMsg) {
-      content.textContent = emptyMsg;
+    if (autoConvertEnabled) {
+      const emptyKey = "auto";
+      if (qvLineRenderState.mode !== "empty" || qvLineRenderState.key !== emptyKey) {
+        content.textContent = "Live converted output will appear here…";
+      }
+      qvLineRenderState = createLineRenderState();
+      qvLineRenderState.mode = "empty";
+      qvLineRenderState.key = emptyKey;
+    } else {
+      const label = getVisibleConvertLabel(showingUnicode);
+      const emptyKey = "manual:" + label;
+      if (qvLineRenderState.mode !== "empty" || qvLineRenderState.key !== emptyKey) {
+        content.textContent = "";
+        content.appendChild(document.createTextNode("Tap "));
+        const pill = document.createElement("span");
+        pill.className = "qv-hint-pill";
+        pill.textContent = label;
+        content.appendChild(pill);
+        content.appendChild(document.createTextNode(" below to preview output…"));
+      }
+      qvLineRenderState = createLineRenderState();
+      qvLineRenderState.mode = "empty";
+      qvLineRenderState.key = emptyKey;
     }
-    qvLineRenderState = createLineRenderState();
-    qvLineRenderState.mode = "empty";
   }
 }
 
