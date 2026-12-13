@@ -1,4 +1,4 @@
-const CACHE = "rajyakaryahindi-v39";
+const CACHE = "rajyakaryahindi-v34";
 const ASSETS = [
   "./",
   "./index.html",
@@ -10,14 +10,21 @@ const ASSETS = [
   "./icon-192.png",
   "./icon-512.png",
   "./icon-maskable-512.png",
-  "./DevLys010.woff2",
-  "./DevLys010.ttf"
+  "./DevLys010.woff2"
 ];
 
 self.addEventListener("install", event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(ASSETS))
+      .then(cache => Promise.all(
+        ASSETS.map(url =>
+          fetch(new Request(url, { cache: "reload" }))
+            .then(resp => {
+              if (!resp.ok) throw new Error("Precache failed: " + url);
+              return cache.put(url, resp);
+            })
+        )
+      ))
       .then(() => self.skipWaiting())
   );
 });
@@ -35,19 +42,31 @@ self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  const isNavigate = event.request.mode === "navigate";
+
   event.respondWith(
-    caches.match(event.request).then(cached => {
+    caches.match(event.request, { ignoreSearch: true }).then(cached => {
       const networkFetch = fetch(event.request)
         .then(response => {
           if (response && response.ok && response.type === "basic") {
             const copy = response.clone();
-            caches.open(CACHE).then(cache => cache.put(event.request, copy));
+            caches.open(CACHE)
+              .then(cache => cache.put(event.request, copy))
+              .catch(() => {});
           }
           return response;
         })
-        .catch(() => cached || caches.match("./index.html"));
+        .catch(() => {
+          if (cached) return cached;
+          if (isNavigate) return caches.match("./index.html");
+          return Response.error();
+        });
 
-      return cached || networkFetch;
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+      return networkFetch;
     })
   );
 });

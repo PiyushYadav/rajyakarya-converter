@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-auto="on">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-visual">
-  <meta name="theme-color" content="#113b66">
+  <meta name="description" content="Offline DevLys 010 and Unicode/Mangal Hindi font converter">
+  <meta name="theme-color" content="#0f355c">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="RajyaKaryaHindi">
@@ -17,6 +19,8 @@
       const t = localStorage.getItem("rajyakaryahindi-theme");
       document.documentElement.dataset.theme =
         (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) ? "dark" : "light";
+      const a = localStorage.getItem("rajyakaryahindi-autoconvert");
+      document.documentElement.dataset.auto = (a === "0") ? "off" : "on";
     } catch (e) {}
   </script>
 </head>
@@ -25,26 +29,39 @@
   <div class="password-card">
     <div class="password-badge">OFFLINE CONVERTER</div>
     <h2 id="passwordHeading">RajyaKaryaHindi</h2>
-    <input id="pwd" type="password" placeholder="Enter Password" autocomplete="current-password">
-    <button type="button" id="passwordOpen" class="btn-primary">Open</button>
+    <label for="pwd" class="sr-only">Password</label>
+    <div class="pwd-field">
+      <input id="pwd" type="password" placeholder="Enter Password" autocomplete="current-password" aria-describedby="msg">
+      <button type="button" id="togglePwd" class="pwd-toggle" aria-label="Show password" aria-pressed="false" title="Show password">
+        <svg id="pwdEyeShow" class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg id="pwdEyeHide" class="ic" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a21.8 21.8 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+      </button>
+    </div>
+    <button type="button" id="passwordOpen" class="btn-primary">Unlock</button>
     <p id="msg" class="error" aria-live="polite"></p>
   </div>
 </div>
 
-<header class="app-header">
+<header class="app-header" id="appHeader">
   <div class="header-inner">
     <div class="brand">
       <h1>RajyaKaryaHindi</h1>
       <span class="brand-pill">DevLys 010 ↔ Unicode</span>
     </div>
-    <button type="button" id="themeToggle" class="theme-toggle" aria-label="Switch to dark theme" aria-pressed="false">
-      <span id="themeIcon" aria-hidden="true">☾</span>
-      <span id="themeLabel">Dark</span>
-    </button>
+    <div class="header-actions">
+      <button type="button" id="lockBtn" class="header-btn" aria-label="Lock app" title="Lock app">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span class="header-btn-label">Lock</span>
+      </button>
+      <button type="button" id="themeToggle" class="header-btn" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
+        <span id="themeIcon" class="theme-glyph" aria-hidden="true">☾</span>
+        <span id="themeLabel" class="header-btn-label">Dark</span>
+      </button>
+    </div>
   </div>
 </header>
 
-<main>
+<main id="appMain">
   <div class="command-bar" role="toolbar" aria-label="Workspace actions">
     <div class="cmd-group">
       <div class="segmented" role="group" aria-label="History">
@@ -71,103 +88,149 @@
   </div>
 
   <div class="workspace-grid">
-    <section class="card" aria-labelledby="legacyLabel">
+    <section class="card card-legacy" aria-labelledby="legacyLabel">
       <div class="card-header">
         <div class="card-title-group">
           <label id="legacyLabel" for="legacy_text">DevLys 010</label>
           <span id="legacyCount" class="pane-count" aria-live="polite">0 chars</span>
         </div>
-        <button type="button" class="expand-btn" data-expand="legacy_text" title="Open fullscreen editor">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-          <span>Expand</span>
-        </button>
+        <div class="card-header-actions">
+          <button type="button" class="quick-view-btn" data-quick-view="legacy_text" aria-pressed="false" title="Preview Unicode output">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Quick View</span>
+          </button>
+          <button type="button" class="expand-btn" data-expand="legacy_text" title="Open fullscreen editor">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            <span>Expand</span>
+          </button>
+        </div>
       </div>
       <textarea id="legacy_text" spellcheck="false" placeholder="nsoY;kl 010 Q+‚UV ;gk¡ Hkjsa"></textarea>
-      <div class="card-footer row">
+      <div class="card-footer">
         <div class="footer-left">
-          <button type="button" class="quiet danger" data-clear="legacy_text">Clear</button>
+          <button type="button" class="quiet danger" data-clear="legacy_text" disabled title="Disabled while Auto-convert is On — use Clear All">Clear</button>
           <button type="button" class="quiet" data-paste="legacy_text">Paste</button>
-          <button type="button" class="quiet" data-copy="legacy_text">Copy</button>
+          <button type="button" class="quiet copy-btn" data-copy="legacy_text">Copy</button>
         </div>
-        <button type="button" id="toUnicode" class="btn-primary convert-btn">Convert to Unicode</button>
+        <button type="button" id="toUnicode" class="btn-primary convert-btn" aria-label="Convert to Unicode">
+          <span class="convert-full">Convert to Unicode</span>
+          <span class="convert-short" aria-hidden="true">To Unicode</span>
+        </button>
       </div>
     </section>
 
-    <section class="card" aria-labelledby="unicodeLabel">
+    <section class="card card-unicode" aria-labelledby="unicodeLabel">
       <div class="card-header">
         <div class="card-title-group">
           <label id="unicodeLabel" for="unicode_text">Unicode / Mangal</label>
           <span id="unicodeCount" class="pane-count" aria-live="polite">0 chars</span>
         </div>
-        <button type="button" class="expand-btn" data-expand="unicode_text" title="Open fullscreen editor">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-          <span>Expand</span>
-        </button>
+        <div class="card-header-actions">
+          <button type="button" class="quick-view-btn" data-quick-view="unicode_text" aria-pressed="false" title="Preview DevLys 010 output">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Quick View</span>
+          </button>
+          <button type="button" class="expand-btn" data-expand="unicode_text" title="Open fullscreen editor">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            <span>Expand</span>
+          </button>
+        </div>
       </div>
       <textarea id="unicode_text" lang="hi" placeholder="यूनिकोड / मंगल फ़ॉन्ट यहाँ भरें"></textarea>
-      <div class="card-footer row">
+      <div class="card-footer">
         <div class="footer-left">
-          <button type="button" class="quiet danger" data-clear="unicode_text">Clear</button>
+          <button type="button" class="quiet danger" data-clear="unicode_text" disabled title="Disabled while Auto-convert is On — use Clear All">Clear</button>
           <button type="button" class="quiet" data-paste="unicode_text">Paste</button>
-          <button type="button" class="quiet" data-copy="unicode_text">Copy</button>
+          <button type="button" class="quiet copy-btn" data-copy="unicode_text">Copy</button>
         </div>
-        <button type="button" id="toLegacy" class="btn-primary convert-btn">Convert to DevLys</button>
+        <button type="button" id="toLegacy" class="btn-primary convert-btn" aria-label="Convert to DevLys">
+          <span class="convert-full">Convert to DevLys</span>
+          <span class="convert-short" aria-hidden="true">To DevLys</span>
+        </button>
       </div>
     </section>
   </div>
 
-  <div class="status-bar">
-    <span id="lblcount1" aria-live="polite">Total Characters: 0</span>
-    <span id="status" role="status" aria-live="polite"></span>
-  </div>
+  <aside id="quickViewDrawer" class="quick-view-drawer" aria-label="Converted output quick view" aria-hidden="true">
+    <div class="quick-view-bar">
+      <div class="quick-view-title-group">
+        <strong id="quickViewTitle">Unicode Preview</strong>
+        <span id="quickViewCount" class="pane-count">0 chars</span>
+      </div>
+      <div class="quick-view-actions">
+        <button type="button" id="quickViewCopy" class="quiet copy-btn">Copy</button>
+        <button type="button" id="quickViewClose" class="icon-btn" aria-label="Close quick view" title="Close quick view">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="quickViewContent" class="quick-view-content"></div>
+  </aside>
 
+  <div class="status-bar">
+    <span id="lblcount1" aria-live="polite">Words: 0 · Lines: 0</span>
+    <span class="shortcut-hint" aria-hidden="true">Ctrl+Enter Convert · Ctrl+E Expand · Ctrl+Z Undo</span>
+  </div>
 </main>
 
 <div id="editorOverlay" class="editor-overlay" role="dialog" aria-modal="true" aria-labelledby="editorTitle" aria-hidden="true">
   <div class="editor-shell">
     <div class="editor-topbar">
-      <button type="button" id="editorBack" class="editor-link" aria-label="Back (discard edits)">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-        <span class="back-label">Back</span>
-      </button>
-      <strong id="editorTitle">Editor</strong>
-      <div class="editor-top-actions">
-        <button type="button" id="editorUndo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+      <div class="editor-topbar-inner">
+        <button type="button" id="editorBack" class="editor-cancel-btn" aria-label="Cancel and discard edits" title="Cancel (Esc)">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <span class="cancel-label">Cancel</span>
         </button>
-        <button type="button" id="editorRedo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-        </button>
-        <button type="button" id="editorShare" class="icon-btn" title="Share text" aria-label="Share">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-        </button>
-        <button type="button" id="editorDone" class="editor-done-btn">Done</button>
+        <strong id="editorTitle">Editor</strong>
+        <div class="editor-top-actions">
+          <div class="segmented editor-history-seg" role="group" aria-label="Editor history">
+            <button type="button" id="editorUndo" class="editor-tool-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              <span class="editor-btn-label">Undo</span>
+            </button>
+            <button type="button" id="editorRedo" class="editor-tool-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              <span class="editor-btn-label">Redo</span>
+            </button>
+          </div>
+          <button type="button" id="editorShare" class="editor-tool-btn ghost-tool" title="Share or download text" aria-label="Share">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+            <span class="editor-btn-label">Share</span>
+          </button>
+          <button type="button" id="editorDone" class="editor-done-btn">Done</button>
+        </div>
       </div>
     </div>
-    <textarea id="fullEditor" class="full-editor" spellcheck="false"></textarea>
-    <div class="editor-controls">
-      <div class="editor-actions">
-        <div class="footer-left">
-          <button type="button" class="quiet danger" data-clear="fullEditor">Clear</button>
-          <button type="button" class="quiet" data-paste="fullEditor">Paste</button>
-          <button type="button" class="quiet" data-copy="fullEditor">Copy</button>
-        </div>
-        <button type="button" id="editorConvert" class="btn-primary convert-btn">Convert</button>
+
+    <div class="editor-stage">
+      <div class="editor-paper">
+        <textarea id="fullEditor" class="full-editor" spellcheck="false" aria-label="Fullscreen text editor"></textarea>
       </div>
-      <div class="editor-meta">
-        <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>
-        <span id="editorStatus" class="editor-status" role="status" aria-live="polite"></span>
-        <div class="size-control segmented" role="group" aria-label="Text size">
-          <button type="button" data-size="S">S</button>
-          <button type="button" data-size="M" class="active">M</button>
-          <button type="button" data-size="L">L</button>
-          <button type="button" data-size="XL">XL</button>
+    </div>
+
+    <div class="editor-controls">
+      <div class="editor-controls-inner">
+        <div class="editor-actions">
+          <div class="footer-left">
+            <button type="button" class="quiet danger" data-clear="fullEditor">Clear</button>
+            <button type="button" class="quiet" data-paste="fullEditor">Paste</button>
+            <button type="button" class="quiet copy-btn" data-copy="fullEditor">Copy</button>
+          </div>
+          <button type="button" id="editorConvert" class="btn-primary convert-btn">Convert</button>
+        </div>
+        <div class="editor-meta">
+          <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>
+          <div class="size-control segmented" role="group" aria-label="Text size">
+            <button type="button" data-size="S">S</button>
+            <button type="button" data-size="M" class="active">M</button>
+            <button type="button" data-size="L">L</button>
+            <button type="button" data-size="XL">XL</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 </div>
-
 
 <div id="recentOverlay" class="recent-overlay" role="dialog" aria-modal="true" aria-labelledby="recentTitle" aria-hidden="true">
   <div class="recent-sheet">
@@ -182,6 +245,11 @@
     </div>
     <div id="recentList" class="recent-list" role="list"></div>
   </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true">
+  <span id="toastText"></span>
+  <button type="button" id="toastAction" class="toast-action" hidden></button>
 </div>
 
 <script src="converter.js"></script>
