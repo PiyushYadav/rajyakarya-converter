@@ -72,6 +72,7 @@ let lastAppliedOffsetTop = -1;
 let lastCalibratedPaneKey = "";
 let lastMasterPane = "legacy_text";
 let legacyLatinSpans = [];
+let editorLatinSpans = [];
 let qvMeasureSpan = null;
 let qvFontCalibrationCache = {};
 function createLineRenderState() {
@@ -2574,6 +2575,33 @@ function getVisibleConvertLabel(showingUnicode) {
   return showingUnicode ? "To Unicode" : "To DevLys";
 }
 
+function populatePlainWithLatinSpans(el, text, spans) {
+  const cleanSpans = normalizeLatinSpans(spans, text ? text.length : 0);
+  if (!cleanSpans.length) {
+    el.textContent = text;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  let cursor = 0;
+  for (let i = 0; i < cleanSpans.length; i++) {
+    const s = cleanSpans[i][0];
+    const e = cleanSpans[i][1];
+    if (s > cursor) {
+      frag.appendChild(document.createTextNode(text.slice(cursor, s)));
+    }
+    const span = document.createElement("span");
+    span.className = "latin-run";
+    span.textContent = text.slice(s, e);
+    frag.appendChild(span);
+    cursor = e;
+  }
+  if (cursor < text.length) {
+    frag.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+  el.textContent = "";
+  el.appendChild(frag);
+}
+
 function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
   const drawer = $("quickViewDrawer");
   const content = $("quickViewContent");
@@ -2611,13 +2639,15 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
         content.classList.remove("qv-line-mode");
         content.style.fontSize = basePx + "px";
         content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
-        if (qvLineRenderState.mode !== "plain" || qvLineRenderState.plainValue !== outputVal) {
-          content.textContent = outputVal;
+        const qvLatinSpans = showingUnicode ? [] : normalizeLatinSpans(legacyLatinSpans, outputVal.length);
+        const qvPlainKey = outputVal + "\u0001" + serializeLatinSpansKey(qvLatinSpans);
+        if (qvLineRenderState.mode !== "plain" || qvLineRenderState.plainValue !== qvPlainKey) {
+          populatePlainWithLatinSpans(content, outputVal, qvLatinSpans);
         }
         qvLineRenderState = createLineRenderState();
         qvLineRenderState.mode = "plain";
         qvLineRenderState.field = sourceEl.id;
-        qvLineRenderState.plainValue = outputVal;
+        qvLineRenderState.plainValue = qvPlainKey;
         qvLineRenderState.basePx = basePx;
         qvLineRenderState.rowPx = rowPx;
       }
@@ -2631,8 +2661,10 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
       const qvPadR = parseFloat(qvCS.paddingRight) || 12;
       const curInnerW = Math.max(40, content.clientWidth - qvPadL - qvPadR - 2);
       const widthOk = qvLineRenderState.mode !== "lines" || Math.abs(qvLineRenderState.innerW - curInnerW) <= 2;
+      const qvLatinSpans = showingUnicode ? [] : normalizeLatinSpans(legacyLatinSpans, outputVal.length);
+      const qvPlainKey = outputVal + "\u0001" + serializeLatinSpansKey(qvLatinSpans);
       const alreadyShowingSameOutput = qvLineRenderState.field === sourceEl.id &&
-        qvLineRenderState.plainValue === outputVal &&
+        (qvLineRenderState.plainValue === outputVal || qvLineRenderState.plainValue === qvPlainKey) &&
         widthOk &&
         (qvLineRenderState.mode === "lines" || qvLineRenderState.mode === "plain");
       if (!alreadyShowingSameOutput) {
@@ -2641,11 +2673,11 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
         content.lang = showingUnicode ? "hi" : "";
         content.style.fontSize = basePx + "px";
         content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
-        content.textContent = outputVal;
+        populatePlainWithLatinSpans(content, outputVal, qvLatinSpans);
         qvLineRenderState = createLineRenderState();
         qvLineRenderState.mode = "plain";
         qvLineRenderState.field = sourceEl.id;
-        qvLineRenderState.plainValue = outputVal;
+        qvLineRenderState.plainValue = qvPlainKey;
         qvLineRenderState.basePx = basePx;
         qvLineRenderState.rowPx = rowPx;
       }
@@ -3108,6 +3140,7 @@ function captureEditorState() {
     field: activeField,
     headerKind: editorHeaderKind,
     value: fullEditor.value,
+    latinSpans: activeField === "legacy_text" ? normalizeLatinSpans(editorLatinSpans, fullEditor.value.length) : [],
     selStart: fullEditor.selectionStart ?? fullEditor.value.length,
     selEnd: fullEditor.selectionEnd ?? fullEditor.value.length
   };
@@ -3549,6 +3582,7 @@ function applyEditorSnapshot(snap, message) {
   try {
     const fullEditor = $("fullEditor");
     fullEditor.value = snap.value;
+    editorLatinSpans = snap.field === "legacy_text" ? normalizeLatinSpans(snap.latinSpans, snap.value.length) : [];
     applyEditorFieldUI(snap.field, snap.headerKind || "editor");
     fullEditor.focus();
     if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
@@ -3929,8 +3963,9 @@ function saveEditorDraftSnapshot() {
     : (detected === "legacy" ? "legacy_text" : activeField);
 
   if (resolvedField === "legacy_text") {
-    const pairedUnicode = (typeof devlysToUnicode === "function") ? devlysToUnicode(val) : "";
-    saveRecentDraft(val, pairedUnicode, []);
+    const spans = normalizeLatinSpans(editorLatinSpans, val.length);
+    const pairedUnicode = convertDevlysToUnicodeWithSpans(val, spans);
+    saveRecentDraft(val, pairedUnicode, spans);
   } else {
     const res = convertUnicodeToDevlysWithSpans(val);
     saveRecentDraft(res.text, val, res.spans);
@@ -4170,6 +4205,7 @@ function openEditor(id) {
 
   const fullEditor = $("fullEditor");
   fullEditor.value = initialValue;
+  editorLatinSpans = id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, initialValue.length) : [];
   document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
@@ -4774,6 +4810,7 @@ function hideEditorOverlay(restoreFocus = true) {
   $("editorOverlay").setAttribute("aria-hidden", "true");
   document.body.classList.remove("editor-open");
   activeField = null;
+  editorLatinSpans = [];
   editorAutoSwitched = false;
   editorHeaderKind = "editor";
   editorSnapshotBeforeOpen = null;
@@ -4828,7 +4865,9 @@ function saveAndCloseEditor() {
     isProgrammaticEdit = true;
     try {
       if (targetField === "legacy_text") {
-        legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, prevValue, nextValue, null, null);
+        legacyLatinSpans = editorLatinSpans.length
+          ? normalizeLatinSpans(editorLatinSpans, nextValue.length)
+          : shiftLatinSpansForEdit(legacyLatinSpans, prevValue, nextValue, null, null);
       }
       $(targetField).value = nextValue;
       lastMismatchToast = { field: null, value: "" };
@@ -4890,10 +4929,11 @@ function discardAndCloseEditor() {
 
   if (changed && hasContent) {
     if (resolvedField === "legacy_text") {
-      const pairedUnicode = (autoConvertEnabled && typeof devlysToUnicode === "function")
-        ? devlysToUnicode(currentValue)
+      const spans = normalizeLatinSpans(editorLatinSpans, currentValue.length);
+      const pairedUnicode = autoConvertEnabled
+        ? convertDevlysToUnicodeWithSpans(currentValue, spans)
         : "";
-      saveRecentDraft(currentValue, pairedUnicode, []);
+      saveRecentDraft(currentValue, pairedUnicode, spans);
     } else {
       const res = autoConvertEnabled
         ? convertUnicodeToDevlysWithSpans(currentValue)
@@ -4943,9 +4983,8 @@ function convertFromEditor() {
   const wasAutoDetected = Boolean(mixedUpgraded || (detected && (sourceField !== activeField || editorAutoSwitched)));
 
   if (sourceField === "legacy_text") {
-    const converted = typeof devlysToUnicode === "function"
-      ? devlysToUnicode(currentVal)
-      : currentVal;
+    const converted = convertDevlysToUnicodeWithSpans(currentVal, editorLatinSpans);
+    editorLatinSpans = [];
     fullEditor.value = converted;
     applyEditorFieldUI("unicode_text", "result");
     syncKnownEditorState();
@@ -4962,8 +5001,9 @@ function convertFromEditor() {
     }
     flash(wasAutoDetected ? "Detected DevLys — converted to Unicode" : "Converted to Unicode");
   } else {
-    const converted = convertUnicodeToDevlysWithSpans(currentVal).text;
-    fullEditor.value = converted;
+    const res = convertUnicodeToDevlysWithSpans(currentVal);
+    fullEditor.value = res.text;
+    editorLatinSpans = res.spans;
     applyEditorFieldUI("legacy_text", "result");
     syncKnownEditorState();
     editorCount();
@@ -5135,7 +5175,11 @@ function applyPastedTextToField(textarea, text) {
     isProgrammaticEdit = true;
     try {
       textarea.setRangeText(text, start, end, "end");
+      if (activeField === "legacy_text" && editorLatinSpans.length) {
+        editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevSnap.value, textarea.value, start, end);
+      }
       switched = handleEditorScriptSync(prevSnap, true);
+      if (activeField !== "legacy_text") editorLatinSpans = [];
       syncKnownEditorState();
       editorCount();
       if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -5368,6 +5412,7 @@ function clearTextarea(textarea) {
   try {
     textarea.value = "";
     if (textarea.id === "fullEditor") {
+      editorLatinSpans = [];
       preComposeEditorState = null;
       handleEditorScriptSync(lastKnownEditorState, false);
       syncKnownEditorState();
@@ -5422,6 +5467,9 @@ function enableTabAsSpaces(textarea) {
         );
       }
       if (this.id === "fullEditor") {
+        if (activeField === "legacy_text" && editorLatinSpans.length) {
+          editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, beforeSnap.value, this.value, beforeSnap.selStart, beforeSnap.selEnd);
+        }
         syncKnownEditorState();
         editorCount();
         if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -5633,7 +5681,11 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const prevSnap = { ...lastKnownEditorState };
+    if (activeField === "legacy_text" && editorLatinSpans.length) {
+      editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevSnap.value, $("fullEditor").value, prevSnap.selStart, prevSnap.selEnd);
+    }
     handleEditorScriptSync(prevSnap, e.inputType === "insertFromPaste");
+    if (activeField !== "legacy_text") editorLatinSpans = [];
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -5715,7 +5767,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (targetId !== "fullEditor") flushAutoConvert();
       const label = targetId === "unicode_text" ? "Copied Unicode" : (targetId === "legacy_text" ? "Copied DevLys 010" : "Copied");
       const val = $(targetId).value;
-      const richHtml = targetId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+      const richHtml = targetId === "legacy_text"
+        ? buildRichHtmlForDevlys(val, legacyLatinSpans)
+        : (targetId === "fullEditor" && activeField === "legacy_text" ? buildRichHtmlForDevlys(val, editorLatinSpans) : null);
       copyValue(val, b, {
         label,
         richHtml,
@@ -5918,7 +5972,9 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       if (editorOpen) {
         const edBtn = document.querySelector('[data-copy="fullEditor"]');
-        copyValue($("fullEditor").value, edBtn, { label: "Copied", clearTarget: "fullEditor" });
+        const val = $("fullEditor").value;
+        const richHtml = activeField === "legacy_text" ? buildRichHtmlForDevlys(val, editorLatinSpans) : null;
+        copyValue(val, edBtn, { label: "Copied", richHtml, clearTarget: "fullEditor" });
       } else {
         flushAutoConvert();
         const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
