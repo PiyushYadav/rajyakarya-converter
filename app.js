@@ -1592,7 +1592,7 @@ function populateSyncedLineText(textSpan, seg, outStart, outEnd, latinSpans) {
 }
 
 function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode, basePx, rowPx, stateObj, targetId) {
-  const srcIsLegacy = !showingUnicode;
+  const srcIsLegacy = sourceEl.id === "legacy_text";
   const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
   if (!srcVLines || !srcVLines.length) return null;
 
@@ -2209,7 +2209,7 @@ function syncOppositePane(sourceId, mode = "caret", instant = false) {
 
   lastMasterPane = sourceId;
   const srcIsLegacy = sourceId === "legacy_text";
-  const showingUnicode = !srcIsLegacy;
+  const showingUnicode = targetId === "unicode_text";
 
   // Reveal target 1:1 mirror before measuring width so clientWidth is exact
   const wasSynced = targetCard.classList.contains("pane-synced");
