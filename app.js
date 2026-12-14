@@ -3174,7 +3174,7 @@ function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
   updateUndoButtons();
 }
 
-function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, activeId) {
+function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, activeId, beforeLatinSpans, afterLatinSpans) {
   const el = activeId ? $(activeId) : null;
   mainHistory.commitEntry({
     kind: "both",
@@ -3182,6 +3182,8 @@ function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, 
     beforeUnicode,
     afterLegacy,
     afterUnicode,
+    beforeLatinSpans: Array.isArray(beforeLatinSpans) ? normalizeLatinSpans(beforeLatinSpans, beforeLegacy.length) : null,
+    afterLatinSpans: Array.isArray(afterLatinSpans) ? normalizeLatinSpans(afterLatinSpans, afterLegacy.length) : null,
     activeId: activeId || null,
     beforeSelStart: el ? (el.selectionStart ?? el.value.length) : null,
     beforeSelEnd: el ? (el.selectionEnd ?? el.value.length) : null,
@@ -3209,8 +3211,11 @@ function applyMainDelta(entry, direction, message) {
       const nextUnicode = isUndo ? entry.beforeUnicode : entry.afterUnicode;
       $("legacy_text").value = nextLegacy;
       $("unicode_text").value = nextUnicode;
+      const savedBothSpans = isUndo ? entry.beforeLatinSpans : entry.afterLatinSpans;
       if (!nextLegacy) {
         legacyLatinSpans = [];
+      } else if (Array.isArray(savedBothSpans)) {
+        legacyLatinSpans = normalizeLatinSpans(savedBothSpans, nextLegacy.length);
       } else if (nextUnicode) {
         const rebuilt = convertUnicodeToDevlysWithSpans(nextUnicode);
         legacyLatinSpans = rebuilt.text === nextLegacy ? rebuilt.spans : [];
@@ -3688,6 +3693,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
   mainHistory.flush();
   const beforeLegacy = $("legacy_text").value;
   const beforeUnicode = $("unicode_text").value;
+  const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
 
   let cleanSourceVal = sourceVal;
   if (wrongId === "legacy_text" && HAS_DEVANAGARI_RE.test(sourceVal) && detectPastedScript(sourceVal) !== "unicode") {
@@ -3713,7 +3719,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
     isProgrammaticEdit = false;
   }
 
-  commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, rightId);
+  commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, rightId, beforeLatinSpans, legacyLatinSpans);
 
   if (document.body.classList.contains("kb-focus-legacy") || document.body.classList.contains("kb-focus-unicode")) {
     setMobileFocusMode(rightId);
@@ -4133,6 +4139,7 @@ function renderRecentList() {
       mainHistory.flush();
       const beforeLegacy = $("legacy_text").value;
       const beforeUnicode = $("unicode_text").value;
+      const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
       const afterLegacy = item.legacy || "";
       const afterUnicode = item.unicode || "";
       isProgrammaticEdit = true;
@@ -4148,7 +4155,7 @@ function renderRecentList() {
       } finally {
         isProgrammaticEdit = false;
       }
-      commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, lastMasterPane);
+      commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, lastMasterPane, beforeLatinSpans, legacyLatinSpans);
       const wasEditorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
       if (wasEditorOpen) {
         hideEditorOverlay(false);
@@ -4914,6 +4921,7 @@ function saveAndCloseEditor() {
 
     const beforeLegacy = $("legacy_text").value;
     const beforeUnicode = $("unicode_text").value;
+    const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
     const prevValue = $(targetField).value;
     const prevSelStart = (snap && snap.field === targetField) ? snap.selStart : prevValue.length;
     const prevSelEnd = (snap && snap.field === targetField) ? snap.selEnd : prevValue.length;
@@ -4940,7 +4948,7 @@ function saveAndCloseEditor() {
     }
 
     if (autoRouted) {
-      commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetField);
+      commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetField, beforeLatinSpans, legacyLatinSpans);
       saveRecentDraft();
       const targetLabel = targetField === "unicode_text" ? "Unicode" : "DevLys 010";
       const otherLabel = targetField === "unicode_text" ? "DevLys 010" : "Unicode";
@@ -4950,8 +4958,18 @@ function saveAndCloseEditor() {
     } else if (changed && prevValue !== nextValue) {
       commitFieldEdit(
         targetField,
-        { value: prevValue, selStart: prevSelStart, selEnd: prevSelEnd },
-        { value: nextValue, selStart: nextValue.length, selEnd: nextValue.length }
+        {
+          value: prevValue,
+          latinSpans: targetField === "legacy_text" ? beforeLatinSpans : null,
+          selStart: prevSelStart,
+          selEnd: prevSelEnd
+        },
+        {
+          value: nextValue,
+          latinSpans: targetField === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, nextValue.length) : null,
+          selStart: nextValue.length,
+          selEnd: nextValue.length
+        }
       );
       saveRecentDraft();
     } else if (changed) {
@@ -5280,6 +5298,7 @@ function applyPastedTextToField(textarea, text) {
     saveRecentDraft();
     const beforeLegacy = $("legacy_text").value;
     const beforeUnicode = $("unicode_text").value;
+    const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
     isProgrammaticEdit = true;
     try {
       $("legacy_text").value = "";
@@ -5302,13 +5321,14 @@ function applyPastedTextToField(textarea, text) {
     } finally {
       isProgrammaticEdit = false;
     }
-    commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetId);
+    commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetId, beforeLatinSpans, legacyLatinSpans);
   } else {
     const start = routed ? targetEl.value.length : origStart;
     const end = routed ? targetEl.value.length : origEnd;
     const shouldReplaceRouted = routed && !textarea.value.trim() && autoConvertEnabled;
     const beforeSnap = {
       value: targetEl.value,
+      latinSpans: targetId === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, targetEl.value.length) : null,
       selStart: shouldReplaceRouted ? 0 : start,
       selEnd: shouldReplaceRouted ? targetEl.value.length : end
     };
@@ -5343,6 +5363,7 @@ function applyPastedTextToField(textarea, text) {
     }
     commitFieldEdit(targetId, beforeSnap, {
       value: targetEl.value,
+      latinSpans: targetId === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, targetEl.value.length) : null,
       selStart: targetEl.selectionStart ?? targetEl.value.length,
       selEnd: targetEl.selectionEnd ?? targetEl.value.length
     });
@@ -5422,6 +5443,7 @@ function clearAllTextareas() {
     : lastMasterPane;
   const beforeLegacy = $("legacy_text").value;
   const beforeUnicode = $("unicode_text").value;
+  const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
   isProgrammaticEdit = true;
   try {
     $("legacy_text").value = "";
@@ -5436,7 +5458,7 @@ function clearAllTextareas() {
   } finally {
     isProgrammaticEdit = false;
   }
-  commitBothEdit(beforeLegacy, beforeUnicode, "", "", activeId);
+  commitBothEdit(beforeLegacy, beforeUnicode, "", "", activeId, beforeLatinSpans, []);
   restoreMobileFocusIfNeeded();
   flash("Cleared — tap Undo to restore");
 }
@@ -5451,6 +5473,7 @@ function clearTextarea(textarea) {
 
   const beforeSnap = {
     value: textarea.value,
+    latinSpans: textarea.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, textarea.value.length) : null,
     selStart: textarea.selectionStart ?? textarea.value.length,
     selEnd: textarea.selectionEnd ?? textarea.value.length
   };
@@ -5488,7 +5511,7 @@ function clearTextarea(textarea) {
   if (textarea.id === "fullEditor") {
     commitEditorSnapshot();
   } else {
-    commitFieldEdit(textarea.id, beforeSnap, { value: "", selStart: 0, selEnd: 0 });
+    commitFieldEdit(textarea.id, beforeSnap, { value: "", latinSpans: textarea.id === "legacy_text" ? [] : null, selStart: 0, selEnd: 0 });
     restoreMobileFocusIfNeeded(textarea.id);
   }
   flash("Cleared — tap Undo to restore");
@@ -5506,6 +5529,7 @@ function enableTabAsSpaces(textarea) {
     }
     const beforeSnap = {
       value: this.value,
+      latinSpans: this.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, this.value.length) : null,
       selStart: this.selectionStart ?? this.value.length,
       selEnd: this.selectionEnd ?? this.value.length
     };
@@ -5548,6 +5572,7 @@ function enableTabAsSpaces(textarea) {
     } else {
       commitFieldEdit(this.id, beforeSnap, {
         value: this.value,
+        latinSpans: this.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, this.value.length) : null,
         selStart: this.selectionStart ?? this.value.length,
         selEnd: this.selectionEnd ?? this.value.length
       });
