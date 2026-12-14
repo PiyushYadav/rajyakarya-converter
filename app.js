@@ -3058,6 +3058,8 @@ function createMainDeltaHistory() {
         field: p.field,
         before: p.before,
         after: p.after,
+        beforeLatinSpans: p.beforeLatinSpans,
+        afterLatinSpans: p.afterLatinSpans,
         beforeSelStart: p.beforeSelStart,
         beforeSelEnd: p.beforeSelEnd,
         afterSelStart: p.afterSelStart,
@@ -3103,6 +3105,8 @@ function createMainDeltaHistory() {
           editKind,
           before: prevSnap.value,
           after: nextSnap.value,
+          beforeLatinSpans: prevSnap.latinSpans || null,
+          afterLatinSpans: nextSnap.latinSpans || null,
           beforeSelStart: prevSnap.selStart,
           beforeSelEnd: prevSnap.selEnd,
           afterSelStart: nextSnap.selStart,
@@ -3110,6 +3114,7 @@ function createMainDeltaHistory() {
         };
       } else {
         this.pending.after = nextSnap.value;
+        this.pending.afterLatinSpans = nextSnap.latinSpans || null;
         this.pending.afterSelStart = nextSnap.selStart;
         this.pending.afterSelEnd = nextSnap.selEnd;
       }
@@ -3159,6 +3164,8 @@ function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
     field: fieldId,
     before: beforeSnap.value,
     after: afterSnap.value,
+    beforeLatinSpans: beforeSnap.latinSpans || null,
+    afterLatinSpans: afterSnap.latinSpans || null,
     beforeSelStart: beforeSnap.selStart,
     beforeSelEnd: beforeSnap.selEnd,
     afterSelStart: afterSnap.selStart,
@@ -3237,7 +3244,10 @@ function applyMainDelta(entry, direction, message) {
         const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
         el.value = nextVal;
         if (fieldId === "legacy_text") {
-          legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, prevVal, nextVal, null, null);
+          const savedSpans = isUndo ? entry.beforeLatinSpans : entry.afterLatinSpans;
+          legacyLatinSpans = Array.isArray(savedSpans)
+            ? normalizeLatinSpans(savedSpans, nextVal.length)
+            : shiftLatinSpansForEdit(legacyLatinSpans, prevVal, nextVal, null, null);
         }
         el.focus();
         if (typeof s === "number" && typeof e === "number") {
@@ -3472,8 +3482,27 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
     const nextKind = origField === "unicode_text" ? "editor" : "detected";
 
     if (hasExistingText && typeof devlysToUnicode === "function") {
-      const convPrefix = convertDevlysSegmentsToUnicode(diff.prefix);
-      const convSuffix = convertDevlysSegmentsToUnicode(diff.suffix);
+      const prefixSpans = [];
+      const suffixSpans = [];
+      if (editorLatinSpans.length) {
+        const prefixLen = diff.prefix.length;
+        const suffixStart = prefixLen + inserted.length;
+        for (let i = 0; i < editorLatinSpans.length; i++) {
+          const s = editorLatinSpans[i][0];
+          const e = editorLatinSpans[i][1];
+          if (e <= prefixLen) {
+            prefixSpans.push([s, e]);
+          } else if (s >= suffixStart) {
+            suffixSpans.push([s - suffixStart, e - suffixStart]);
+          }
+        }
+      }
+      const convPrefix = prefixSpans.length
+        ? convertDevlysToUnicodeWithSpans(diff.prefix, prefixSpans)
+        : convertDevlysSegmentsToUnicode(diff.prefix);
+      const convSuffix = suffixSpans.length
+        ? convertDevlysToUnicodeWithSpans(diff.suffix, suffixSpans)
+        : convertDevlysSegmentsToUnicode(diff.suffix);
       const nextVal = convPrefix + inserted + convSuffix;
       const nextCaret = convPrefix.length + inserted.length;
       const savedScroll = fullEditor.scrollTop;
@@ -5631,18 +5660,18 @@ document.addEventListener("DOMContentLoaded", () => {
     draftNeedsFreshStart = false;
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
-    const prevSnap = { ...lastKnownFieldState.legacy_text };
+    const prevSnap = { ...lastKnownFieldState.legacy_text, latinSpans: normalizeLatinSpans(legacyLatinSpans, lastKnownFieldState.legacy_text.value.length) };
     syncKnownFieldState("legacy_text");
-    const nextSnap = { ...lastKnownFieldState.legacy_text };
     if (!isProgrammaticEdit) {
       legacyLatinSpans = shiftLatinSpansForEdit(
         legacyLatinSpans,
         prevSnap.value,
-        nextSnap.value,
+        lastKnownFieldState.legacy_text.value,
         prevSnap.selStart,
         prevSnap.selEnd
       );
     }
+    const nextSnap = { ...lastKnownFieldState.legacy_text, latinSpans: normalizeLatinSpans(legacyLatinSpans, lastKnownFieldState.legacy_text.value.length) };
     updateCount({ syncQuickView: false });
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
