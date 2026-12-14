@@ -3198,10 +3198,14 @@ function applyMainDelta(entry, direction, message) {
       const el = $(fieldId);
       focusId = fieldId;
       if (el) {
+        const prevVal = el.value;
         const nextVal = isUndo ? entry.before : entry.after;
         const s = isUndo ? entry.beforeSelStart : entry.afterSelStart;
         const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
         el.value = nextVal;
+        if (fieldId === "legacy_text") {
+          legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, prevVal, nextVal, null, null);
+        }
         el.focus();
         if (typeof s === "number" && typeof e === "number") {
           const maxLen = nextVal.length;
@@ -4823,6 +4827,9 @@ function saveAndCloseEditor() {
 
     isProgrammaticEdit = true;
     try {
+      if (targetField === "legacy_text") {
+        legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, prevValue, nextValue, null, null);
+      }
       $(targetField).value = nextValue;
       lastMismatchToast = { field: null, value: "" };
       if (autoConvertEnabled) {
@@ -5178,6 +5185,7 @@ function applyPastedTextToField(textarea, text) {
     try {
       $("legacy_text").value = "";
       $("unicode_text").value = "";
+      legacyLatinSpans = [];
       targetEl.value = text;
       try { targetEl.setSelectionRange(text.length, text.length); } catch (e) {}
       lastMasterPane = targetId;
@@ -5209,11 +5217,15 @@ function applyPastedTextToField(textarea, text) {
     try {
       if (shouldReplaceRouted) {
         if (targetEl.value.trim()) saveRecentDraft();
+        if (targetId === "legacy_text") legacyLatinSpans = [];
         targetEl.value = text;
         try { targetEl.setSelectionRange(text.length, text.length); } catch (e) {}
       } else {
         const prefix = (routed && targetEl.value && !/\s$/.test(targetEl.value)) ? "\n" : "";
         targetEl.setRangeText(prefix + text, start, end, "end");
+        if (targetId === "legacy_text") {
+          legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, beforeSnap.value, targetEl.value, start, end);
+        }
       }
       lastMasterPane = targetId;
       if (autoConvertEnabled) {
@@ -5400,6 +5412,15 @@ function enableTabAsSpaces(textarea) {
     isProgrammaticEdit = true;
     try {
       this.setRangeText("    ", this.selectionStart, this.selectionEnd, "end");
+      if (this.id === "legacy_text") {
+        legacyLatinSpans = shiftLatinSpansForEdit(
+          legacyLatinSpans,
+          beforeSnap.value,
+          this.value,
+          beforeSnap.selStart,
+          beforeSnap.selEnd
+        );
+      }
       if (this.id === "fullEditor") {
         syncKnownEditorState();
         editorCount();
