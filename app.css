@@ -2448,7 +2448,11 @@ html[data-theme="dark"] .pwd-toggle:hover {
 /* Recent drafts modal sheet */
 .recent-overlay {
   position: fixed;
-  inset: 0;
+  top: var(--app-offset-top, 0px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: var(--app-height, 100dvh);
   z-index: 9500;
   background: rgba(10, 17, 26, 0.54);
   backdrop-filter: blur(4px);

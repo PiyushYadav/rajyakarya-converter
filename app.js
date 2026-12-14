@@ -187,6 +187,10 @@ function syncInertState() {
   const editorOpen = $("editorOverlay").classList.contains("open");
   const recentOpen = $("recentOverlay").classList.contains("open");
   setBackgroundInert(locked || editorOpen || recentOpen);
+  const editorOverlay = $("editorOverlay");
+  if (editorOverlay) {
+    editorOverlay.inert = locked || (editorOpen && recentOpen);
+  }
 }
 
 function setCapsLockActive(active) {
@@ -204,14 +208,17 @@ function syncCapsLockState(e) {
     return;
   }
   const pwdEl = $("pwd");
-  if (!pwdEl || document.activeElement !== pwdEl || !pwdEl.value) return;
+  if (!pwdEl || document.activeElement !== pwdEl || !pwdEl.value) {
+    setCapsLockActive(false);
+    return;
+  }
   // Fallback heuristic when an input/synthetic event lacks getModifierState:
   // if the latest character is an ASCII uppercase letter without Shift held, CapsLock is likely on
   const shiftOn = Boolean(e && e.shiftKey);
   const lastCh = pwdEl.value.slice(-1);
   if (!shiftOn && /^[A-Z]$/.test(lastCh)) {
     setCapsLockActive(true);
-  } else if (shiftOn && /^[A-Z]$/.test(lastCh)) {
+  } else if (/^[a-z]$/.test(lastCh) || (shiftOn && /^[A-Z]$/.test(lastCh))) {
     setCapsLockActive(false);
   }
 }
