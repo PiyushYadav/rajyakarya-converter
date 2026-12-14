@@ -3686,24 +3686,25 @@ function saveEditorDraftSnapshot() {
     actionLabel: "Open",
     onAction: () => {
       hideToast();
-      closeRecentModal(false);
-      if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").focus();
+      openRecentModal();
     },
     duration: 3600
   });
   const btn = $("editorSaveDraftBtn");
   if (btn) {
-    markButtonCopied(btn);
+    btn.classList.add("copied");
     const lbl = btn.querySelector(".editor-btn-label");
     if (lbl) {
-      btn.dataset.origLabel = lbl.textContent.trim() || "Save Draft";
+      if (!btn.dataset.origLabel) {
+        btn.dataset.origLabel = lbl.textContent.trim() || "Save Draft";
+      }
       lbl.textContent = "Saved ✓";
-      clearTimeout(btn._draftSavedTimer);
-      btn._draftSavedTimer = setTimeout(() => {
-        lbl.textContent = btn.dataset.origLabel || "Save Draft";
-        btn.classList.remove("copied");
-      }, 1500);
     }
+    clearTimeout(btn._draftSavedTimer);
+    btn._draftSavedTimer = setTimeout(() => {
+      if (lbl) lbl.textContent = btn.dataset.origLabel || "Save Draft";
+      btn.classList.remove("copied");
+    }, 1500);
   }
 }
 
@@ -3829,7 +3830,11 @@ function renderRecentList() {
         isProgrammaticEdit = false;
       }
       commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, lastMasterPane);
-      closeRecentModal();
+      const wasEditorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
+      if (wasEditorOpen) {
+        hideEditorOverlay(false);
+      }
+      closeRecentModal(!wasEditorOpen);
       refreshMainPaneMirror(lastMasterPane, true);
       flash("Draft restored");
     });

@@ -1384,7 +1384,7 @@ html[data-theme="dark"] .pwd-toggle:hover {
   stroke: none;
 }
 
-.pwd-toggle:hover:not([aria-pressed="true"]) .eye-dot {
+.pwd-toggle[aria-pressed="true"]:hover .eye-dot {
   transform: scale(1.22);
 }
 
@@ -2762,7 +2762,9 @@ html[data-theme="dark"] .pwd-toggle:hover {
   body.kb-focus-legacy.quick-view-open .segmented .cmd-btn,
   body.kb-focus-unicode.quick-view-open .segmented .cmd-btn,
   body.kb-focus-legacy.quick-view-open #recentBtn,
-  body.kb-focus-unicode.quick-view-open #recentBtn {
+  body.kb-focus-unicode.quick-view-open #recentBtn,
+  body.kb-focus-legacy.quick-view-open #saveDraftBtn,
+  body.kb-focus-unicode.quick-view-open #saveDraftBtn {
     min-height: 28px;
   }
 
