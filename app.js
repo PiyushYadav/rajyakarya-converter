@@ -4682,9 +4682,13 @@ function replaceCurrentEditorMatch() {
   const replacement = getEffectiveReplaceText(repInput.value, activeField);
   editorHistory.flush(() => captureEditorState());
 
+  const prevVal = fullEditor.value;
   isProgrammaticEdit = true;
   try {
     fullEditor.setRangeText(replacement, m.start, m.end, "end");
+    if (activeField === "legacy_text" && editorLatinSpans.length) {
+      editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevVal, fullEditor.value, m.start, m.end);
+    }
     syncKnownEditorState();
     editorCount();
   } finally {
@@ -4717,6 +4721,30 @@ function replaceAllEditorMatches() {
   const savedScroll = fullEditor.scrollTop;
   isProgrammaticEdit = true;
   try {
+    if (activeField === "legacy_text" && editorLatinSpans.length) {
+      const nextSpans = [];
+      for (let i = 0; i < editorLatinSpans.length; i++) {
+        const s = editorLatinSpans[i][0];
+        const e = editorLatinSpans[i][1];
+        let delta = 0;
+        let overlapped = false;
+        for (let j = 0; j < count; j++) {
+          const m = editorFindMatches[j];
+          if (m.end <= s) {
+            delta += replacement.length - (m.end - m.start);
+          } else if (m.start < e) {
+            overlapped = true;
+            break;
+          } else {
+            break;
+          }
+        }
+        if (!overlapped) {
+          nextSpans.push([s + delta, e + delta]);
+        }
+      }
+      editorLatinSpans = normalizeLatinSpans(nextSpans, out.length);
+    }
     fullEditor.value = out;
     fullEditor.scrollTop = savedScroll;
     syncKnownEditorState();
@@ -4865,9 +4893,7 @@ function saveAndCloseEditor() {
     isProgrammaticEdit = true;
     try {
       if (targetField === "legacy_text") {
-        legacyLatinSpans = editorLatinSpans.length
-          ? normalizeLatinSpans(editorLatinSpans, nextValue.length)
-          : shiftLatinSpansForEdit(legacyLatinSpans, prevValue, nextValue, null, null);
+        legacyLatinSpans = normalizeLatinSpans(editorLatinSpans, nextValue.length);
       }
       $(targetField).value = nextValue;
       lastMismatchToast = { field: null, value: "" };
@@ -5696,7 +5722,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isProgrammaticEdit) return;
     const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
     preComposeEditorState = null;
+    if (activeField === "legacy_text" && editorLatinSpans.length) {
+      editorLatinSpans = shiftLatinSpansForEdit(
+        editorLatinSpans,
+        baseSnap.value,
+        $("fullEditor").value,
+        baseSnap.selStart,
+        baseSnap.selEnd
+      );
+    }
     const upgraded = handleEditorScriptSync(baseSnap, false);
+    if (activeField !== "legacy_text") editorLatinSpans = [];
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
