@@ -71,6 +71,7 @@ let lastAppliedVw = 0;
 let lastAppliedOffsetTop = -1;
 let lastCalibratedPaneKey = "";
 let lastMasterPane = "legacy_text";
+let legacyLatinSpans = [];
 let qvMeasureSpan = null;
 let qvFontCalibrationCache = {};
 function createLineRenderState() {
@@ -101,6 +102,7 @@ const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Ho
 const DEVANAGARI_RE = /[\u0900-\u097F]/g;
 const HAS_DEVANAGARI_RE = /[\u0900-\u097F]/;
 const DEVA_MIXED_RUN_RE = /([\u0900-\u097F\u200C\u200D]+(?:[\s.,!?:;।॥0-9\-]+[\u0900-\u097F\u200C\u200D]+)*(?:[.,!?:;।॥]+(?=\s|$))?)/;
+const LATIN_RUN_RE = /[A-Za-z0-9]*[A-Za-z][A-Za-z0-9._@/:+\-&']*(?:[ \t]+(?:[&+][ \t]+)?[A-Za-z0-9]*[A-Za-z][A-Za-z0-9._@/:+\-&']*)*/g;
 const DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/g;
 const HAS_DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/;
 const DEVLYS_COMMON_WORDS = new Set([
@@ -233,6 +235,160 @@ function setPasswordVisible(visible) {
   btn.title = visible ? "Hide password" : "Show password";
 }
 
+function normalizeLatinSpans(spans, maxLen) {
+  if (!Array.isArray(spans) || !spans.length || maxLen <= 0) return [];
+  const valid = [];
+  for (let i = 0; i < spans.length; i++) {
+    const pair = spans[i];
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const s = Math.max(0, Math.min(maxLen, Math.floor(Number(pair[0]))));
+    const e = Math.max(0, Math.min(maxLen, Math.floor(Number(pair[1]))));
+    if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+      valid.push([s, e]);
+    }
+  }
+  if (valid.length <= 1) return valid;
+  valid.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [valid[0]];
+  for (let i = 1; i < valid.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (valid[i][0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], valid[i][1]);
+    } else {
+      merged.push(valid[i]);
+    }
+  }
+  return merged;
+}
+
+function serializeLatinSpansKey(spans) {
+  if (!spans || !spans.length) return "";
+  let out = "";
+  for (let i = 0; i < spans.length; i++) {
+    if (i > 0) out += ",";
+    out += spans[i][0] + ":" + spans[i][1];
+  }
+  return out;
+}
+
+function convertUnicodeToDevlysWithSpans(unicodeText) {
+  if (!unicodeText) return { text: "", spans: [] };
+  if (typeof unicodeToDevlys !== "function") return { text: unicodeText, spans: [] };
+  LATIN_RUN_RE.lastIndex = 0;
+  const parts = [];
+  const spans = [];
+  let cursor = 0;
+  let outLen = 0;
+  let match;
+  while ((match = LATIN_RUN_RE.exec(unicodeText)) !== null) {
+    const rawStart = match.index;
+    const trimmed = match[0].replace(/[,;:\-/]+$/, "");
+    if (!trimmed) continue;
+    const end = rawStart + trimmed.length;
+    if (rawStart > cursor) {
+      const conv = unicodeToDevlys(unicodeText.slice(cursor, rawStart));
+      parts.push(conv);
+      outLen += conv.length;
+    }
+    const spanStart = outLen;
+    parts.push(trimmed);
+    outLen += trimmed.length;
+    spans.push([spanStart, outLen]);
+    cursor = end;
+  }
+  if (cursor < unicodeText.length) {
+    const conv = unicodeToDevlys(unicodeText.slice(cursor));
+    parts.push(conv);
+    outLen += conv.length;
+  }
+  return { text: parts.join(""), spans };
+}
+
+function convertDevlysToUnicodeWithSpans(legacyText, spans) {
+  if (!legacyText) return "";
+  if (typeof devlysToUnicode !== "function") return legacyText;
+  const cleanSpans = normalizeLatinSpans(spans, legacyText.length);
+  if (!cleanSpans.length) return devlysToUnicode(legacyText);
+  const parts = [];
+  let cursor = 0;
+  for (let i = 0; i < cleanSpans.length; i++) {
+    const s = cleanSpans[i][0];
+    const e = cleanSpans[i][1];
+    if (s > cursor) {
+      parts.push(devlysToUnicode(legacyText.slice(cursor, s)));
+    }
+    parts.push(legacyText.slice(s, e));
+    cursor = e;
+  }
+  if (cursor < legacyText.length) {
+    parts.push(devlysToUnicode(legacyText.slice(cursor)));
+  }
+  return parts.join("");
+}
+
+function shiftLatinSpansForEdit(spans, prevVal, nextVal, prevSelStart, prevSelEnd) {
+  if (!spans || !spans.length || !nextVal) return [];
+  if (prevVal === nextVal) return normalizeLatinSpans(spans, nextVal.length);
+  const diff = extractEditDiff(prevVal, nextVal, prevSelStart, prevSelEnd);
+  const editStart = diff.prefix.length;
+  const editOldEnd = prevVal.length - diff.suffix.length;
+  const delta = nextVal.length - prevVal.length;
+  const next = [];
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i][0];
+    const e = spans[i][1];
+    if (e <= editStart) {
+      next.push([s, e]);
+    } else if (s >= editOldEnd) {
+      next.push([s + delta, e + delta]);
+    }
+    // Spans directly overlapped by an edit in #legacy_text are dropped cleanly
+  }
+  return normalizeLatinSpans(next, nextVal.length);
+}
+
+function runUnicodeToDevlysPane() {
+  const unicodeVal = $("unicode_text").value;
+  const res = convertUnicodeToDevlysWithSpans(unicodeVal);
+  $("legacy_text").value = res.text;
+  legacyLatinSpans = res.spans;
+}
+
+function runDevlysToUnicodePane() {
+  const legacyVal = $("legacy_text").value;
+  legacyLatinSpans = normalizeLatinSpans(legacyLatinSpans, legacyVal.length);
+  $("unicode_text").value = convertDevlysToUnicodeWithSpans(legacyVal, legacyLatinSpans);
+}
+
+function escapeHtmlText(str) {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildRichHtmlForDevlys(legacyText, spans) {
+  const cleanSpans = normalizeLatinSpans(spans, legacyText.length);
+  if (!cleanSpans.length) return null;
+  const toHtml = s => escapeHtmlText(s).replace(/\r?\n/g, "<br>");
+  const parts = [];
+  let cursor = 0;
+  for (let i = 0; i < cleanSpans.length; i++) {
+    const s = cleanSpans[i][0];
+    const e = cleanSpans[i][1];
+    if (s > cursor) {
+      parts.push('<span style="font-family:\'DevLys 010\',sans-serif;">' + toHtml(legacyText.slice(cursor, s)) + "</span>");
+    }
+    parts.push('<span style="font-family:Calibri,sans-serif;">' + toHtml(legacyText.slice(s, e)) + "</span>");
+    cursor = e;
+  }
+  if (cursor < legacyText.length) {
+    parts.push('<span style="font-family:\'DevLys 010\',sans-serif;">' + toHtml(legacyText.slice(cursor)) + "</span>");
+  }
+  return '<div style="white-space:pre-wrap;">' + parts.join("") + "</div>";
+}
+
 function isUnlocked() {
   return $("passwordOverlay").style.display === "none";
 }
@@ -251,6 +407,7 @@ function lockApp() {
 
   draftNeedsFreshStart = false;
   panesInSync = true;
+  legacyLatinSpans = [];
   unsyncedSourceField = null;
   cancelPendingConversions();
   lastMismatchToast = { field: null, value: "" };
@@ -441,8 +598,8 @@ function inferPanesInSync() {
   if (!legacy || !unicode) return false;
   if (legacy.length + unicode.length > 20000) return true;
   try {
-    if (typeof devlysToUnicode === "function" && devlysToUnicode(legacy) === unicode) return true;
-    if (typeof unicodeToDevlys === "function" && unicodeToDevlys(unicode) === legacy) return true;
+    if (convertDevlysToUnicodeWithSpans(legacy, legacyLatinSpans) === unicode) return true;
+    if (convertUnicodeToDevlysWithSpans(unicode).text === legacy) return true;
   } catch (e) {}
   return false;
 }
@@ -526,7 +683,8 @@ function saveDraft() {
     if (!legacy && !unicode) {
       localStorage.removeItem(DRAFT_KEY);
     } else {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ legacy, unicode }));
+      const latinSpans = normalizeLatinSpans(legacyLatinSpans, legacy.length);
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ legacy, unicode, latinSpans }));
     }
   } catch (e) {}
 }
@@ -546,6 +704,7 @@ function restoreDraft() {
       try {
         if (typeof data.legacy === "string") $("legacy_text").value = data.legacy;
         if (typeof data.unicode === "string") $("unicode_text").value = data.unicode;
+        legacyLatinSpans = normalizeLatinSpans(data.latinSpans, $("legacy_text").value.length);
       } finally {
         isProgrammaticEdit = false;
       }
@@ -991,6 +1150,7 @@ function calibrateMainPanesTypography(force = false) {
   const sharedLineHeightPx = Math.round(Math.max(unicodePx * 1.65, legacyPx * 1.46));
 
   document.documentElement.style.setProperty("--legacy-font-size", `${legacyPx}px`);
+  document.documentElement.style.setProperty("--latin-size-ratio", (unicodePx / legacyPx).toFixed(4));
   document.documentElement.style.setProperty("--pane-line-height", `${sharedLineHeightPx}px`);
   invalidatePaneMirrors();
 }
@@ -1368,15 +1528,80 @@ function computeLineFit(measuredW, boxW, spaceCount, isWrapped, basePx) {
 }
 
 // Shared in-place DOM diffing 1:1 line renderer (powers BOTH QuickView and side-by-side textbox mirrors)
+function populateSyncedLineText(textSpan, seg, outStart, outEnd, latinSpans) {
+  if (!latinSpans || !latinSpans.length || !seg || outEnd <= outStart) {
+    textSpan.textContent = formatQuickViewLineDisplay(seg).display;
+    return "";
+  }
+  // Find any latin spans overlapping [outStart, outEnd)
+  const overlaps = [];
+  for (let i = 0; i < latinSpans.length; i++) {
+    const s = latinSpans[i][0];
+    const e = latinSpans[i][1];
+    if (e <= outStart) continue;
+    if (s >= outEnd) break;
+    overlaps.push([Math.max(s, outStart) - outStart, Math.min(e, outEnd) - outStart]);
+  }
+  if (!overlaps.length) {
+    textSpan.textContent = formatQuickViewLineDisplay(seg).display;
+    return "";
+  }
+
+  let lead = "";
+  let trimLead = 0;
+  while (trimLead < seg.length && (seg[trimLead] === " " || seg[trimLead] === "\t")) {
+    lead += seg[trimLead] === "\t" ? "\u00A0\u00A0\u00A0\u00A0" : "\u00A0";
+    trimLead++;
+  }
+  const rest = seg.slice(trimLead).trimEnd();
+  if (!rest) {
+    textSpan.textContent = "\u00A0";
+    return "";
+  }
+  const restEnd = trimLead + rest.length;
+  const frag = document.createDocumentFragment();
+  if (lead) frag.appendChild(document.createTextNode(lead));
+
+  let cursor = trimLead;
+  let keyOut = "";
+  for (let i = 0; i < overlaps.length; i++) {
+    const s = Math.max(trimLead, overlaps[i][0]);
+    const e = Math.min(restEnd, overlaps[i][1]);
+    if (e <= s) continue;
+    if (s > cursor) {
+      const before = seg.slice(cursor, s).replace(/[ \t]+/g, " ");
+      if (before) frag.appendChild(document.createTextNode(before));
+    }
+    const latinText = seg.slice(s, e).replace(/[ \t]+/g, " ");
+    if (latinText) {
+      const span = document.createElement("span");
+      span.className = "latin-run";
+      span.textContent = latinText;
+      frag.appendChild(span);
+      keyOut += s + ":" + e + ",";
+    }
+    cursor = e;
+  }
+  if (cursor < restEnd) {
+    const after = seg.slice(cursor, restEnd).replace(/[ \t]+/g, " ");
+    if (after) frag.appendChild(document.createTextNode(after));
+  }
+  textSpan.textContent = "";
+  textSpan.appendChild(frag);
+  return keyOut;
+}
+
 function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode, basePx, rowPx, stateObj, targetId) {
   const srcIsLegacy = !showingUnicode;
   const srcVLines = extractSourceVisualLines(sourceEl, srcIsLegacy);
   if (!srcVLines || !srcVLines.length) return null;
 
+  const activeLatinSpans = showingUnicode ? [] : normalizeLatinSpans(legacyLatinSpans, outputVal.length);
+  const latinSpansKey = serializeLatinSpansKey(activeLatinSpans);
   const lineHeightRatio = showingUnicode ? 1.5 : 1.45;
   const renderKey = [
     sourceEl.id, targetId || "", sourceEl.clientWidth, containerEl.clientWidth, basePx, rowPx,
-    sourceEl.value, outputVal
+    latinSpansKey, sourceEl.value, outputVal
   ].join("\u0001");
 
   if (stateObj.mode === "lines" && stateObj.key === renderKey) {
@@ -1414,6 +1639,7 @@ function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode,
     const vl = srcVLines[i];
     const mapped = mappedLines[i] || { seg: "", outStart: 0, outEnd: 0 };
     const fmt = formatQuickViewLineDisplay(mapped.seg);
+    const lineLatinSig = activeLatinSpans.length ? (latinSpansKey + "|" + mapped.outStart + ":" + mapped.outEnd) : "";
     let item = items[i];
     let isNew = false;
 
@@ -1427,7 +1653,7 @@ function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode,
 
       const textSpan = document.createElement("span");
       textSpan.className = "qv-line-text";
-      textSpan.textContent = fmt.display;
+      populateSyncedLineText(textSpan, mapped.seg, mapped.outStart, mapped.outEnd, activeLatinSpans);
       rowEl.appendChild(textSpan);
 
       if (!appendFrag) appendFrag = document.createDocumentFragment();
@@ -1437,6 +1663,7 @@ function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode,
         rowEl,
         textSpan,
         display: fmt.display,
+        latinKey: lineLatinSig,
         spaceCount: fmt.spaceCount,
         isBlank: fmt.isBlank,
         isWrapped: vl.isWrapped,
@@ -1449,13 +1676,13 @@ function renderSyncedLinesInto(sourceEl, containerEl, outputVal, showingUnicode,
       item.outStart = mapped.outStart;
       item.outEnd = mapped.outEnd;
     }
-
-    const contentChanged = isNew || item.display !== fmt.display || item.isWrapped !== vl.isWrapped || item.isBlank !== fmt.isBlank;
+    const contentChanged = isNew || item.display !== fmt.display || item.latinKey !== lineLatinSig || item.isWrapped !== vl.isWrapped || item.isBlank !== fmt.isBlank;
     if (contentChanged || preLayoutChanged) {
       if (!isNew) {
-        if (item.display !== fmt.display) {
-          item.textSpan.textContent = fmt.display;
+        if (item.display !== fmt.display || item.latinKey !== lineLatinSig) {
+          populateSyncedLineText(item.textSpan, mapped.seg, mapped.outStart, mapped.outEnd, activeLatinSpans);
           item.display = fmt.display;
+          item.latinKey = lineLatinSig;
         }
         item.spaceCount = fmt.spaceCount;
         item.isBlank = fmt.isBlank;
@@ -2938,8 +3165,18 @@ function applyMainDelta(entry, direction, message) {
   let focusId = null;
   try {
     if (entry.kind === "both") {
-      $("legacy_text").value = isUndo ? entry.beforeLegacy : entry.afterLegacy;
-      $("unicode_text").value = isUndo ? entry.beforeUnicode : entry.afterUnicode;
+      const nextLegacy = isUndo ? entry.beforeLegacy : entry.afterLegacy;
+      const nextUnicode = isUndo ? entry.beforeUnicode : entry.afterUnicode;
+      $("legacy_text").value = nextLegacy;
+      $("unicode_text").value = nextUnicode;
+      if (!nextLegacy) {
+        legacyLatinSpans = [];
+      } else if (nextUnicode) {
+        const rebuilt = convertUnicodeToDevlysWithSpans(nextUnicode);
+        legacyLatinSpans = rebuilt.text === nextLegacy ? rebuilt.spans : [];
+      } else {
+        legacyLatinSpans = [];
+      }
       focusId = entry.activeId;
       if (focusId && $(focusId)) {
         const el = $(focusId);
@@ -2974,9 +3211,9 @@ function applyMainDelta(entry, direction, message) {
       // Keep opposite pane / QuickView synced when Auto: On; leave converted text untouched when Auto: Off
       if (autoConvertEnabled) {
         if (fieldId === "legacy_text") {
-          convert_to_unicode();
+          runDevlysToUnicodePane();
         } else {
-          Convert_to_Kritidev_010();
+          runUnicodeToDevlysPane();
         }
         panesInSync = true;
         unsyncedSourceField = null;
@@ -3394,9 +3631,9 @@ function fixAndConvertMainBox(wrongId, rightId) {
   try {
     rightEl.value = cleanSourceVal;
     if (rightId === "unicode_text") {
-      Convert_to_Kritidev_010();
+      runUnicodeToDevlysPane();
     } else {
-      convert_to_unicode();
+      runDevlysToUnicodePane();
     }
     panesInSync = true;
     unsyncedSourceField = null;
@@ -3434,7 +3671,9 @@ function fixAndConvertMainBox(wrongId, rightId) {
     actionLabel: "Copy",
     onAction: () => {
       const outBtn = document.querySelector(`[data-copy="${wrongId}"]`);
-      copyValue($(wrongId).value, outBtn, { label: `Copied ${outLabel}`, clearTarget: "main" });
+      const val = $(wrongId).value;
+      const richHtml = wrongId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+      copyValue(val, outBtn, { label: `Copied ${outLabel}`, richHtml, clearTarget: "main" });
     },
     duration: 4200
   });
@@ -3500,9 +3739,9 @@ function runAutoConvertNow(sourceId, checkMismatch = false) {
   isAutoConverting = true;
   try {
     if (sourceId === "legacy_text") {
-      convert_to_unicode();
+      runDevlysToUnicodePane();
     } else {
-      Convert_to_Kritidev_010();
+      runUnicodeToDevlysPane();
     }
     panesInSync = true;
     unsyncedSourceField = null;
@@ -3566,9 +3805,9 @@ function runManualConvert(sourceId) {
   cancelPendingConversions();
   mainHistory.flush();
   if (sourceId === "legacy_text") {
-    convert_to_unicode();
+    runDevlysToUnicodePane();
   } else {
-    Convert_to_Kritidev_010();
+    runUnicodeToDevlysPane();
   }
   panesInSync = true;
   unsyncedSourceField = null;
@@ -3626,15 +3865,19 @@ function loadRecentDrafts() {
   }
 }
 
-function saveRecentDraft(legacyVal, unicodeVal) {
+function saveRecentDraft(legacyVal, unicodeVal, latinSpansVal) {
   const legacy = (legacyVal !== undefined ? legacyVal : $("legacy_text").value) || "";
   const unicode = (unicodeVal !== undefined ? unicodeVal : $("unicode_text").value) || "";
   if (!legacy.trim() && !unicode.trim()) return;
+  const rawSpans = latinSpansVal !== undefined
+    ? latinSpansVal
+    : (legacyVal === undefined ? legacyLatinSpans : []);
+  const latinSpans = normalizeLatinSpans(rawSpans, legacy.length);
   try {
     let list = loadRecentDrafts().filter(
       item => !(item.legacy === legacy && item.unicode === unicode)
     );
-    list.unshift({ legacy, unicode, ts: Date.now() });
+    list.unshift({ legacy, unicode, latinSpans, ts: Date.now() });
     if (list.length > MAX_RECENT) list = list.slice(0, MAX_RECENT);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   } catch (e) {}
@@ -3649,7 +3892,7 @@ function saveMainDraftSnapshot() {
     return;
   }
   saveDraft();
-  saveRecentDraft(legacy, unicode);
+  saveRecentDraft(legacy, unicode, legacyLatinSpans);
   triggerRecentPulse();
   flash("Saved to Recent drafts", {
     actionLabel: "Open",
@@ -3683,10 +3926,10 @@ function saveEditorDraftSnapshot() {
 
   if (resolvedField === "legacy_text") {
     const pairedUnicode = (typeof devlysToUnicode === "function") ? devlysToUnicode(val) : "";
-    saveRecentDraft(val, pairedUnicode);
+    saveRecentDraft(val, pairedUnicode, []);
   } else {
-    const pairedLegacy = (typeof unicodeToDevlys === "function") ? unicodeToDevlys(val) : "";
-    saveRecentDraft(pairedLegacy, val);
+    const res = convertUnicodeToDevlysWithSpans(val);
+    saveRecentDraft(res.text, val, res.spans);
   }
 
   flash("Saved to Recent drafts", {
@@ -3828,6 +4071,7 @@ function renderRecentList() {
       try {
         $("legacy_text").value = afterLegacy;
         $("unicode_text").value = afterUnicode;
+        legacyLatinSpans = normalizeLatinSpans(item.latinSpans, afterLegacy.length);
         panesInSync = inferPanesInSync();
         unsyncedSourceField = null;
         syncAllKnownFieldStates();
@@ -3858,7 +4102,8 @@ function renderRecentList() {
     copyBtn.title = copyLabel;
     copyBtn.innerHTML = '<svg class="ic ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="ic ic-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
     copyBtn.addEventListener("click", () => {
-      copyValue(copyText, copyBtn, { label: hasUnicode ? "Copied Unicode" : "Copied DevLys 010" });
+      const richHtml = !hasUnicode ? buildRichHtmlForDevlys(copyText, item.latinSpans) : null;
+      copyValue(copyText, copyBtn, { label: hasUnicode ? "Copied Unicode" : "Copied DevLys 010", richHtml });
     });
 
     const delBtn = document.createElement("button");
@@ -4641,12 +4886,12 @@ function discardAndCloseEditor() {
       const pairedUnicode = (autoConvertEnabled && typeof devlysToUnicode === "function")
         ? devlysToUnicode(currentValue)
         : "";
-      saveRecentDraft(currentValue, pairedUnicode);
+      saveRecentDraft(currentValue, pairedUnicode, []);
     } else {
-      const pairedLegacy = (autoConvertEnabled && typeof unicodeToDevlys === "function")
-        ? unicodeToDevlys(currentValue)
-        : "";
-      saveRecentDraft(pairedLegacy, currentValue);
+      const res = autoConvertEnabled
+        ? convertUnicodeToDevlysWithSpans(currentValue)
+        : { text: "", spans: [] };
+      saveRecentDraft(res.text, currentValue, res.spans);
     }
   }
 
@@ -4710,9 +4955,7 @@ function convertFromEditor() {
     }
     flash(wasAutoDetected ? "Detected DevLys — converted to Unicode" : "Converted to Unicode");
   } else {
-    const converted = typeof unicodeToDevlys === "function"
-      ? unicodeToDevlys(currentVal)
-      : currentVal;
+    const converted = convertUnicodeToDevlysWithSpans(currentVal).text;
     fullEditor.value = converted;
     applyEditorFieldUI("legacy_text", "result");
     syncKnownEditorState();
@@ -4760,9 +5003,25 @@ async function copyValue(value, triggerBtn, options) {
   }
   let ok = false;
   try {
-    await navigator.clipboard.writeText(value);
-    ok = true;
+    if (options && options.richHtml && navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem === "function") {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([options.richHtml], { type: "text/html" }),
+          "text/plain": new Blob([value], { type: "text/plain" })
+        })
+      ]);
+      ok = true;
+    } else {
+      await navigator.clipboard.writeText(value);
+      ok = true;
+    }
   } catch {
+    try {
+      await navigator.clipboard.writeText(value);
+      ok = true;
+    } catch {}
+  }
+  if (!ok) {
     const temp = document.createElement("textarea");
     temp.value = value;
     temp.setAttribute("readonly", "");
@@ -5002,7 +5261,9 @@ function applyPastedTextToField(textarea, text) {
       onAction: () => {
         flushAutoConvert();
         const outBtn = document.querySelector(`[data-copy="${otherId}"]`);
-        copyValue($(otherId).value, outBtn, { label: `Copied ${otherLabel}`, clearTarget: "main" });
+        const val = $(otherId).value;
+        const richHtml = otherId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+        copyValue(val, outBtn, { label: `Copied ${otherLabel}`, richHtml, clearTarget: "main" });
       },
       duration: 4200
     });
@@ -5054,6 +5315,7 @@ function clearAllTextareas() {
   try {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
+    legacyLatinSpans = [];
     panesInSync = true;
     unsyncedSourceField = null;
     syncAllKnownFieldStates();
@@ -5100,6 +5362,7 @@ function clearTextarea(textarea) {
       editorCount();
       if (isEditorFindOpen()) updateEditorFindMatches(false);
     } else {
+      if (textarea.id === "legacy_text") legacyLatinSpans = [];
       panesInSync = inferPanesInSync();
       unsyncedSourceField = panesInSync ? null : textarea.id;
       syncKnownFieldState(textarea.id);
@@ -5276,6 +5539,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const prevSnap = { ...lastKnownFieldState.legacy_text };
     syncKnownFieldState("legacy_text");
     const nextSnap = { ...lastKnownFieldState.legacy_text };
+    if (!isProgrammaticEdit) {
+      legacyLatinSpans = shiftLatinSpansForEdit(
+        legacyLatinSpans,
+        prevSnap.value,
+        nextSnap.value,
+        prevSnap.selStart,
+        prevSnap.selEnd
+      );
+    }
     updateCount({ syncQuickView: false });
     scheduleSaveDraft();
     if (!isProgrammaticEdit) {
@@ -5421,8 +5693,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const targetId = b.dataset.copy;
       if (targetId !== "fullEditor") flushAutoConvert();
       const label = targetId === "unicode_text" ? "Copied Unicode" : (targetId === "legacy_text" ? "Copied DevLys 010" : "Copied");
-      copyValue($(targetId).value, b, {
+      const val = $(targetId).value;
+      const richHtml = targetId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+      copyValue(val, b, {
         label,
+        richHtml,
         clearTarget: targetId === "fullEditor" ? "fullEditor" : "main"
       });
     });
@@ -5456,7 +5731,9 @@ document.addEventListener("DOMContentLoaded", () => {
     flushAutoConvert();
     const targetId = activeMobileField === "legacy_text" ? "unicode_text" : "legacy_text";
     const label = targetId === "unicode_text" ? "Copied Unicode" : "Copied DevLys 010";
-    copyValue($(targetId).value, $("quickViewCopy"), { label, clearTarget: "main" });
+    const val = $(targetId).value;
+    const richHtml = targetId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+    copyValue(val, $("quickViewCopy"), { label, richHtml, clearTarget: "main" });
   });
   // Cancel any in-flight scroll glide if user manually touches/scrolls inside QuickView
   $("quickViewContent").addEventListener("touchstart", cancelQuickViewScrollAnim, { passive: true });
@@ -5629,7 +5906,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const outputId = otherPaneId(activeId || "legacy_text");
         const outLabel = outputId === "unicode_text" ? "Unicode" : "DevLys 010";
         const outBtn = document.querySelector(`[data-copy="${outputId}"]`);
-        copyValue($(outputId).value, outBtn, { label: `Copied ${outLabel}`, clearTarget: "main" });
+        const val = $(outputId).value;
+        const richHtml = outputId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+        copyValue(val, outBtn, { label: `Copied ${outLabel}`, richHtml, clearTarget: "main" });
       }
     } else if (key === "e" && !e.shiftKey) {
       e.preventDefault();
