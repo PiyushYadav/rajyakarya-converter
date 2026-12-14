@@ -472,6 +472,7 @@ function lockApp() {
   legacyLatinSpans = [];
   unsyncedSourceField = null;
   cancelPendingConversions();
+  mainHistory.reset();
   lastMismatchToast = { field: null, value: "" };
   hideToast();
   setQuickViewOpen(false, false);
@@ -488,6 +489,7 @@ function lockApp() {
     if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
     syncAllKnownFieldStates();
     updateCount();
+    updateUndoButtons();
   } finally {
     isProgrammaticEdit = false;
   }
@@ -3658,10 +3660,13 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
 // Initial script check when opening the fullscreen editor on existing content
 function flushPendingEditorCompositionUpgrade() {
   const fullEditor = $("fullEditor");
-  if (!fullEditor || activeField !== "legacy_text" || !HAS_DEVANAGARI_RE.test(fullEditor.value)) return;
+  if (!fullEditor || activeField !== "legacy_text") return false;
+  const hasDeva = HAS_DEVANAGARI_RE.test(fullEditor.value);
+  if (!preComposeEditorState && !hasDeva) return false;
   const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
   preComposeEditorState = null;
-  if (editorLatinSpans.length) {
+  let changed = false;
+  if (editorLatinSpans.length && baseSnap.value !== fullEditor.value) {
     editorLatinSpans = shiftLatinSpansForEdit(
       editorLatinSpans,
       baseSnap.value,
@@ -3669,9 +3674,14 @@ function flushPendingEditorCompositionUpgrade() {
       baseSnap.selStart,
       baseSnap.selEnd
     );
+    changed = true;
   }
-  handleEditorScriptSync(baseSnap, false);
+  if (hasDeva && handleEditorScriptSync(baseSnap, false)) {
+    changed = true;
+  }
   if (activeField !== "legacy_text") editorLatinSpans = [];
+  syncKnownEditorState();
+  return changed || baseSnap.value !== fullEditor.value;
 }
 
 function syncEditorScriptOnOpen() {
@@ -3736,6 +3746,9 @@ function applyEditorSnapshot(snap, message) {
 }
 
 function performEditorUndo() {
+  if (flushPendingEditorCompositionUpgrade()) {
+    editorHistory.commit(captureEditorState());
+  }
   const snap = editorHistory.undo(() => captureEditorState());
   if (!snap) return;
   applyEditorSnapshot(snap, editorHistory.index > 0 ? `Undone (${editorHistory.index} left)` : "Undone (start)");
@@ -3771,8 +3784,26 @@ function applyAutoConvert(enabled, save = true) {
     if (wasPendingSource) {
       markPanesUnsynced(wasPendingSource);
     }
-  } else if (!panesInSync && unsyncedSourceField && $(unsyncedSourceField) && $(unsyncedSourceField).value) {
-    runAutoConvertNow(unsyncedSourceField, false);
+  } else if (!panesInSync) {
+    let syncSource = (unsyncedSourceField && $(unsyncedSourceField) && $(unsyncedSourceField).value)
+      ? unsyncedSourceField
+      : null;
+    if (!syncSource) {
+      const otherId = unsyncedSourceField ? otherPaneId(unsyncedSourceField) : lastMasterPane;
+      if (otherId && $(otherId) && $(otherId).value) {
+        syncSource = otherId;
+      } else if ($("unicode_text") && $("unicode_text").value) {
+        syncSource = "unicode_text";
+      } else if ($("legacy_text") && $("legacy_text").value) {
+        syncSource = "legacy_text";
+      }
+    }
+    if (syncSource) {
+      runAutoConvertNow(syncSource, false);
+    } else {
+      panesInSync = true;
+      unsyncedSourceField = null;
+    }
   }
   syncIndividualClearButtons();
   updateQuickView();
@@ -5118,9 +5149,18 @@ function discardAndCloseEditor() {
   const snap = editorSnapshotBeforeOpen;
   const currentField = activeField;
   let currentValue = $("fullEditor").value;
+  const effectiveSpans = (currentField === "legacy_text" && preComposeEditorState && editorLatinSpans.length)
+    ? shiftLatinSpansForEdit(
+      editorLatinSpans,
+      preComposeEditorState.value,
+      currentValue,
+      preComposeEditorState.selStart,
+      preComposeEditorState.selEnd
+    )
+    : editorLatinSpans;
   let mixedUpgraded = false;
   if (currentField === "legacy_text" && HAS_DEVANAGARI_RE.test(currentValue) && detectPastedScript(currentValue) !== "unicode") {
-    currentValue = convertDevlysSegmentsToUnicode(currentValue, editorLatinSpans);
+    currentValue = convertDevlysSegmentsToUnicode(currentValue, effectiveSpans);
     mixedUpgraded = true;
   }
   const detected = mixedUpgraded ? "unicode" : detectPastedScript(currentValue);
@@ -5132,7 +5172,7 @@ function discardAndCloseEditor() {
 
   if (changed && hasContent) {
     if (resolvedField === "legacy_text") {
-      const spans = normalizeLatinSpans(editorLatinSpans, currentValue.length);
+      const spans = normalizeLatinSpans(effectiveSpans, currentValue.length);
       const pairedUnicode = autoConvertEnabled
         ? convertDevlysToUnicodeWithSpans(currentValue, spans)
         : "";
@@ -5497,7 +5537,7 @@ function applyPastedTextToField(textarea, text) {
   } else {
     const start = routed ? targetEl.value.length : origStart;
     const end = routed ? targetEl.value.length : origEnd;
-    const shouldReplaceRouted = routed && !textarea.value.trim() && autoConvertEnabled;
+    const shouldReplaceRouted = routed && (!textarea.value.trim() || origSelectedAll) && autoConvertEnabled;
     const beforeSnap = {
       value: targetEl.value,
       latinSpans: targetId === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, targetEl.value.length) : null,
@@ -6030,7 +6070,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     b.addEventListener("click", () => {
       const targetId = b.dataset.copy;
-      if (targetId !== "fullEditor") flushAutoConvert();
+      if (targetId === "fullEditor") flushPendingEditorCompositionUpgrade();
+      else flushAutoConvert();
       const label = targetId === "unicode_text" ? "Copied Unicode" : (targetId === "legacy_text" ? "Copied DevLys 010" : "Copied");
       const val = $(targetId).value;
       const richHtml = targetId === "legacy_text"
@@ -6237,6 +6278,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (key === "c" && e.shiftKey) {
       e.preventDefault();
       if (editorOpen) {
+        flushPendingEditorCompositionUpgrade();
         const edBtn = document.querySelector('[data-copy="fullEditor"]');
         const val = $("fullEditor").value;
         const richHtml = activeField === "legacy_text" ? buildRichHtmlForDevlys(val, editorLatinSpans) : null;
