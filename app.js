@@ -105,7 +105,7 @@ const HAS_DEVANAGARI_RE = /[\u0900-\u097F]/;
 const DEVA_MIXED_RUN_RE = /([\u0900-\u097F\u200C\u200D]+(?:[\s.,!?:;।॥0-9\-]+[\u0900-\u097F\u200C\u200D]+)*(?:[.,!?:;।॥]+(?=\s|$))?)/;
 const LATIN_URL_START_RE = /^(?:https?:\/\/|www\.|mailto:)/i;
 const LATIN_EMAIL_RE = /^[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z][A-Za-z0-9.\-]*$/;
-const LATIN_RUN_RE = /(?:https?:\/\/[^\s\u0900-\u097F।॥"<>]+|www\.[A-Za-z0-9][^\s\u0900-\u097F।॥"<>]*|mailto:[A-Za-z0-9._%+\-]+@[^\s\u0900-\u097F।॥"<>]+)|(?:[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z][A-Za-z0-9.\-]*)|(?:[A-Za-z0-9]*[A-Za-z](?:[A-Za-z0-9._@/+\-&']|:(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z])))*(?:[ \t]+(?:[&+][ \t]+)?(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z]))[A-Za-z0-9]*[A-Za-z](?:[A-Za-z0-9._@/+\-&']|:(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z])))*)*)/gi;
+const LATIN_RUN_RE = /(?:https?:\/\/[^\s\u0900-\u097F।॥"<>\u201C\u201D\u2018\u2019]+|www\.[A-Za-z0-9][^\s\u0900-\u097F।॥"<>\u201C\u201D\u2018\u2019]*|mailto:[A-Za-z0-9._%+\-]+@[^\s\u0900-\u097F।॥"<>\u201C\u201D\u2018\u2019]+)|(?:[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z][A-Za-z0-9.\-]*)|(?:[A-Za-z0-9]*[A-Za-z](?:[A-Za-z0-9._@/+\-&']|:(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z])))*(?:[ \t]+(?:[&+][ \t]+)?(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z]))[A-Za-z0-9]*[A-Za-z](?:[A-Za-z0-9._@/+\-&']|:(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z])))*)*)/gi;
 const DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/g;
 const HAS_DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/;
 const DEVLYS_COMMON_WORDS = new Set([
@@ -280,7 +280,7 @@ function trimLatinMatch(raw) {
     let s = raw;
     while (s.length) {
       const last = s[s.length - 1];
-      if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?" || last === '"' || last === "'") {
+      if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?" || last === '"' || last === "'" || last === "\u201C" || last === "\u201D" || last === "\u2018" || last === "\u2019") {
         s = s.slice(0, -1);
       } else if (last === ")" && (s.split(")").length > s.split("(").length)) {
         s = s.slice(0, -1);
@@ -3198,7 +3198,10 @@ function createMainDeltaHistory() {
 
 const mainHistory = createMainDeltaHistory();
 const editorHistory = createHistoryManager(
-  (a, b) => a.field === b.field && a.value === b.value && a.headerKind === b.headerKind
+  (a, b) => a.field === b.field &&
+    a.value === b.value &&
+    a.headerKind === b.headerKind &&
+    serializeLatinSpansKey(a.latinSpans) === serializeLatinSpansKey(b.latinSpans)
 );
 
 function captureEditorState() {
@@ -3803,6 +3806,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
     if (rightId === "unicode_text") {
       runUnicodeToDevlysPane();
     } else {
+      legacyLatinSpans = [];
       runDevlysToUnicodePane();
     }
     panesInSync = true;
@@ -4415,12 +4419,12 @@ function detectFindScript(text) {
   if (base) return base;
   const clean = text.trim();
   if (HAS_DEVANAGARI_RE.test(clean)) return "unicode";
-  const cleanLeadStripped = clean.replace(/^[\s"'(\[{<]+/, "");
+  const cleanLeadStripped = clean.replace(/^[\s"'(\[{<\u201C\u201D\u2018\u2019]+/, "");
   if (!clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(cleanLeadStripped)) return null;
   const tokens = clean.split(/\s+/);
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    const tokClean = tok.replace(/^[\s"'(\[{<]+|[\s"')\]}>.,;:!?]+$/g, "");
+    const tokClean = tok.replace(/^[\s"'(\[{<\u201C\u201D\u2018\u2019]+|[\s"')\]}>.,;:!?\u201C\u201D\u2018\u2019]+$/g, "");
     if (/(https?:\/\/|^www\.|^mailto:|@)/i.test(tokClean) || /^[A-Za-z]:\\/.test(tokClean)) continue;
     const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
     const inCommon = DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped);
@@ -5003,7 +5007,7 @@ function hideEditorOverlay(restoreFocus = true) {
   lastKnownEditorState = { value: "", selStart: 0, selEnd: 0 };
   const badgeEl = $("editorDetectBadge");
   if (badgeEl) badgeEl.hidden = true;
-  editorHistory.init({ field: null, headerKind: "editor", value: "", selStart: 0, selEnd: 0 });
+  editorHistory.init({ field: null, headerKind: "editor", value: "", latinSpans: [], selStart: 0, selEnd: 0 });
   editorHistory.stack = [];
   editorHistory.index = -1;
   updateUndoButtons();
@@ -5094,7 +5098,14 @@ function saveAndCloseEditor() {
     } else if (changed) {
       saveRecentDraft();
     }
-    lastMasterPane = targetField;
+    if (panesInSync && legacyLatinSpans.length && $("unicode_text").value.trim()) {
+      lastMasterPane = "unicode_text";
+      if (lastFocusedBeforeEditor === $("legacy_text")) {
+        lastFocusedBeforeEditor = $("unicode_text");
+      }
+    } else {
+      lastMasterPane = targetField;
+    }
   }
   hideEditorOverlay();
   refreshMainPaneMirror(lastMasterPane, true);
@@ -5357,14 +5368,14 @@ function detectPastedScript(text) {
   let strongHits = 0;
   let nonAsciiHits = 0;
   let tokLen = 0;
-  const cleanLeadStripped = clean.replace(/^[\s"'(\[{<]+/, "");
+  const cleanLeadStripped = clean.replace(/^[\s"'(\[{<\u201C\u201D\u2018\u2019]+/, "");
   const skipDevlys = !clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(cleanLeadStripped);
   if (!skipDevlys) {
     const tokens = clean.split(/\s+/);
     tokLen = tokens.length;
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
-      const tokClean = tok.replace(/^[\s"'(\[{<]+|[\s"')\]}>.,;:!?]+$/g, "");
+      const tokClean = tok.replace(/^[\s"'(\[{<\u201C\u201D\u2018\u2019]+|[\s"')\]}>.,;:!?\u201C\u201D\u2018\u2019]+$/g, "");
       if (/(https?:\/\/|^www\.|^mailto:|@)/i.test(tokClean) || /^[A-Za-z]:\\/.test(tokClean)) continue;
       const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
       if (DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped)) {
@@ -5914,8 +5925,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (e.isComposing) {
       editorCount();
-      // Hold off recording mixed DevLys+Unicode mid-composition until compositionend upgrades it cleanly
-      if (!(activeField === "legacy_text" && HAS_DEVANAGARI_RE.test($("fullEditor").value))) {
+      // Hold off recording mixed DevLys+Unicode or tracked-span edits mid-composition until compositionend shifts/upgrades cleanly
+      const holdForCompositionEnd = activeField === "legacy_text" &&
+        (HAS_DEVANAGARI_RE.test($("fullEditor").value) || editorLatinSpans.length > 0);
+      if (!holdForCompositionEnd) {
         editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
         updateUndoButtons();
       }
@@ -5937,6 +5950,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isProgrammaticEdit) return;
     const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
     preComposeEditorState = null;
+    let spansShifted = false;
     if (activeField === "legacy_text" && editorLatinSpans.length) {
       editorLatinSpans = shiftLatinSpansForEdit(
         editorLatinSpans,
@@ -5945,13 +5959,14 @@ document.addEventListener("DOMContentLoaded", () => {
         baseSnap.selStart,
         baseSnap.selEnd
       );
+      spansShifted = true;
     }
     const upgraded = handleEditorScriptSync(baseSnap, false);
     if (activeField !== "legacy_text") editorLatinSpans = [];
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
-    if (upgraded) {
+    if (upgraded || spansShifted) {
       editorHistory.commit(captureEditorState());
       updateUndoButtons();
     } else if (!editorHistory.pending) {
