@@ -103,7 +103,9 @@ const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Ho
 const DEVANAGARI_RE = /[\u0900-\u097F]/g;
 const HAS_DEVANAGARI_RE = /[\u0900-\u097F]/;
 const DEVA_MIXED_RUN_RE = /([\u0900-\u097F\u200C\u200D]+(?:[\s.,!?:;।॥0-9\-]+[\u0900-\u097F\u200C\u200D]+)*(?:[.,!?:;।॥]+(?=\s|$))?)/;
-const LATIN_RUN_RE = /[A-Za-z0-9]*[A-Za-z][A-Za-z0-9._@/:+\-&']*(?:[ \t]+(?:[&+][ \t]+)?[A-Za-z0-9]*[A-Za-z][A-Za-z0-9._@/:+\-&']*)*/g;
+const LATIN_URL_START_RE = /^(?:https?:\/\/|www\.|mailto:)/i;
+const LATIN_EMAIL_RE = /^[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z][A-Za-z0-9.\-]*$/;
+const LATIN_RUN_RE = /(?:https?:\/\/[^\s\u0900-\u097F।॥"<>]+|www\.[A-Za-z0-9][^\s\u0900-\u097F।॥"<>]*|mailto:[A-Za-z0-9._%+\-]+@[^\s\u0900-\u097F।॥"<>]+)|(?:[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z][A-Za-z0-9.\-]*)|(?:[A-Za-z0-9]*[A-Za-z](?:[A-Za-z0-9._@/+\-&']|:(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z])))*(?:[ \t]+(?:[&+][ \t]+)?(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z]))[A-Za-z0-9]*[A-Za-z](?:[A-Za-z0-9._@/+\-&']|:(?!(?:https?:\/\/|www\.[A-Za-z0-9]|mailto:[A-Za-z0-9._%+\-]+@|[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]*[A-Za-z])))*)*)/gi;
 const DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/g;
 const HAS_DEVLYS_NON_ASCII_RE = /[¡‚äïêëéèçæåàáâãƒ„…†‡ˆ‰Š‹ŒŽ]/;
 const DEVLYS_COMMON_WORDS = new Set([
@@ -272,6 +274,32 @@ function serializeLatinSpansKey(spans) {
   return out;
 }
 
+function trimLatinMatch(raw) {
+  if (!raw) return "";
+  if (LATIN_URL_START_RE.test(raw)) {
+    let s = raw;
+    while (s.length) {
+      const last = s[s.length - 1];
+      if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?" || last === '"' || last === "'") {
+        s = s.slice(0, -1);
+      } else if (last === ")" && (s.split(")").length > s.split("(").length)) {
+        s = s.slice(0, -1);
+      } else if (last === "]" && (s.split("]").length > s.split("[").length)) {
+        s = s.slice(0, -1);
+      } else if (last === "}" && (s.split("}").length > s.split("{").length)) {
+        s = s.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    return s;
+  }
+  if (LATIN_EMAIL_RE.test(raw)) {
+    return raw.replace(/[.,;:\-/]+$/, "");
+  }
+  return raw.replace(/[,;:\-/]+$/, "");
+}
+
 function convertUnicodeToDevlysWithSpans(unicodeText) {
   if (!unicodeText) return { text: "", spans: [] };
   if (typeof unicodeToDevlys !== "function") return { text: unicodeText, spans: [] };
@@ -283,9 +311,12 @@ function convertUnicodeToDevlysWithSpans(unicodeText) {
   let match;
   while ((match = LATIN_RUN_RE.exec(unicodeText)) !== null) {
     const rawStart = match.index;
-    const trimmed = match[0].replace(/[,;:\-/]+$/, "");
+    const trimmed = trimLatinMatch(match[0]);
     if (!trimmed) continue;
     const end = rawStart + trimmed.length;
+    if (trimmed.length < match[0].length) {
+      LATIN_RUN_RE.lastIndex = end;
+    }
     if (rawStart > cursor) {
       const conv = unicodeToDevlys(unicodeText.slice(cursor, rawStart));
       parts.push(conv);
@@ -369,25 +400,55 @@ function escapeHtmlText(str) {
     .replace(/"/g, "&quot;");
 }
 
-function buildRichHtmlForDevlys(legacyText, spans) {
-  const cleanSpans = normalizeLatinSpans(spans, legacyText.length);
-  if (!cleanSpans.length) return null;
-  const toHtml = s => escapeHtmlText(s).replace(/\r?\n/g, "<br>");
+function formatRichHtmlChunk(str, isLineStart) {
+  let s = escapeHtmlText(str).replace(/\t/g, "&nbsp;&nbsp;&nbsp;&nbsp;");
+  if (isLineStart) {
+    s = s.replace(/^ +/, m => "&nbsp;".repeat(m.length));
+  }
+  return s.replace(/ {2,}/g, m => " " + "&nbsp;".repeat(m.length - 1));
+}
+
+function buildRichHtmlLineContent(legacyText, lineStart, lineEnd, cleanSpans) {
+  if (lineEnd <= lineStart) return "";
   const parts = [];
-  let cursor = 0;
+  let cursor = lineStart;
   for (let i = 0; i < cleanSpans.length; i++) {
     const s = cleanSpans[i][0];
     const e = cleanSpans[i][1];
-    if (s > cursor) {
-      parts.push('<span style="font-family:\'DevLys 010\',sans-serif;">' + toHtml(legacyText.slice(cursor, s)) + "</span>");
+    if (e <= lineStart) continue;
+    if (s >= lineEnd) break;
+    const cs = Math.max(s, lineStart);
+    const ce = Math.min(e, lineEnd);
+    if (cs > cursor) {
+      parts.push('<span style="font-family:\'DevLys 010\',sans-serif;">' + formatRichHtmlChunk(legacyText.slice(cursor, cs), cursor === lineStart) + "</span>");
     }
-    parts.push('<span style="font-family:Calibri,sans-serif;">' + toHtml(legacyText.slice(s, e)) + "</span>");
-    cursor = e;
+    parts.push('<span style="font-family:Calibri,sans-serif;">' + formatRichHtmlChunk(legacyText.slice(cs, ce), cs === lineStart) + "</span>");
+    cursor = ce;
   }
-  if (cursor < legacyText.length) {
-    parts.push('<span style="font-family:\'DevLys 010\',sans-serif;">' + toHtml(legacyText.slice(cursor)) + "</span>");
+  if (cursor < lineEnd) {
+    parts.push('<span style="font-family:\'DevLys 010\',sans-serif;">' + formatRichHtmlChunk(legacyText.slice(cursor, lineEnd), cursor === lineStart) + "</span>");
   }
-  return '<div style="white-space:pre-wrap;">' + parts.join("") + "</div>";
+  return parts.join("");
+}
+
+function buildRichHtmlForDevlys(legacyText, spans) {
+  const cleanSpans = normalizeLatinSpans(spans, legacyText.length);
+  if (!cleanSpans.length) return null;
+  if (!/\r?\n/.test(legacyText)) {
+    return "<span>" + buildRichHtmlLineContent(legacyText, 0, legacyText.length, cleanSpans) + "</span>";
+  }
+  const paragraphs = [];
+  const nlRe = /\r?\n/g;
+  let lineStart = 0;
+  let m;
+  while ((m = nlRe.exec(legacyText)) !== null) {
+    const inner = buildRichHtmlLineContent(legacyText, lineStart, m.index, cleanSpans);
+    paragraphs.push('<p style="margin:0;">' + (inner || "&nbsp;") + "</p>");
+    lineStart = m.index + m[0].length;
+  }
+  const lastInner = buildRichHtmlLineContent(legacyText, lineStart, legacyText.length, cleanSpans);
+  paragraphs.push('<p style="margin:0;">' + (lastInner || "&nbsp;") + "</p>");
+  return paragraphs.join("");
 }
 
 function isUnlocked() {
@@ -452,6 +513,9 @@ function unlockAndResume(showToastMsg) {
   draftNeedsFreshStart = restored;
   panesInSync = inferPanesInSync();
   unsyncedSourceField = null;
+  if (panesInSync && legacyLatinSpans.length && $("unicode_text").value.trim()) {
+    lastMasterPane = "unicode_text";
+  }
   syncAllKnownFieldStates();
   updateCount();
   updateUndoButtons();
@@ -2617,6 +2681,8 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
     const canUseSyncedLines = Boolean(panesInSync && sourceEl.value.trim());
     const basePx = getCalibratedQuickViewFontSize(sourceEl, showingUnicode);
     const rowPx = Math.round(basePx * (showingUnicode ? 1.5 : 1.45));
+    const qvLatinSpans = showingUnicode ? [] : normalizeLatinSpans(legacyLatinSpans, outputVal.length);
+    const qvPlainKey = outputVal + "\u0001" + serializeLatinSpansKey(qvLatinSpans);
 
     if (canUseSyncedLines) {
       content.classList.remove("empty");
@@ -2633,14 +2699,12 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
         "quickViewContent"
       );
       if (nextState) {
-        nextState.plainValue = outputVal;
+        nextState.plainValue = qvPlainKey;
         qvLineRenderState = nextState;
       } else {
         content.classList.remove("qv-line-mode");
         content.style.fontSize = basePx + "px";
         content.style.lineHeight = showingUnicode ? "1.5" : "1.45";
-        const qvLatinSpans = showingUnicode ? [] : normalizeLatinSpans(legacyLatinSpans, outputVal.length);
-        const qvPlainKey = outputVal + "\u0001" + serializeLatinSpansKey(qvLatinSpans);
         if (qvLineRenderState.mode !== "plain" || qvLineRenderState.plainValue !== qvPlainKey) {
           populatePlainWithLatinSpans(content, outputVal, qvLatinSpans);
         }
@@ -2661,10 +2725,8 @@ function updateQuickView(shouldSyncScroll = true, instantScroll = false) {
       const qvPadR = parseFloat(qvCS.paddingRight) || 12;
       const curInnerW = Math.max(40, content.clientWidth - qvPadL - qvPadR - 2);
       const widthOk = qvLineRenderState.mode !== "lines" || Math.abs(qvLineRenderState.innerW - curInnerW) <= 2;
-      const qvLatinSpans = showingUnicode ? [] : normalizeLatinSpans(legacyLatinSpans, outputVal.length);
-      const qvPlainKey = outputVal + "\u0001" + serializeLatinSpansKey(qvLatinSpans);
       const alreadyShowingSameOutput = qvLineRenderState.field === sourceEl.id &&
-        (qvLineRenderState.plainValue === outputVal || qvLineRenderState.plainValue === qvPlainKey) &&
+        qvLineRenderState.plainValue === qvPlainKey &&
         widthOk &&
         (qvLineRenderState.mode === "lines" || qvLineRenderState.mode === "plain");
       if (!alreadyShowingSameOutput) {
@@ -3346,6 +3408,7 @@ function setEditorConvertLabel(isLegacy) {
 
 function applyEditorFieldUI(fieldId, kind = "editor") {
   activeField = fieldId;
+  if (activeField !== "legacy_text") editorLatinSpans = [];
   editorHeaderKind = kind;
   editorAutoSwitched = kind === "detected";
   const isLegacy = activeField === "legacy_text";
@@ -3435,8 +3498,26 @@ function extractEditDiff(prevVal, nextVal, prevSelStart, prevSelEnd) {
 }
 
 // Convert only non-Devanagari DevLys chunks to Unicode while keeping Devanagari Unicode runs verbatim
-function convertDevlysSegmentsToUnicode(text) {
+function convertDevlysSegmentsToUnicode(text, spans) {
   if (!text || typeof devlysToUnicode !== "function") return text || "";
+  const cleanSpans = normalizeLatinSpans(spans, text.length);
+  if (cleanSpans.length) {
+    const outParts = [];
+    let cursor = 0;
+    for (let i = 0; i < cleanSpans.length; i++) {
+      const s = cleanSpans[i][0];
+      const e = cleanSpans[i][1];
+      if (s > cursor) {
+        outParts.push(convertDevlysSegmentsToUnicode(text.slice(cursor, s)));
+      }
+      outParts.push(text.slice(s, e));
+      cursor = e;
+    }
+    if (cursor < text.length) {
+      outParts.push(convertDevlysSegmentsToUnicode(text.slice(cursor)));
+    }
+    return outParts.join("");
+  }
   if (!HAS_DEVANAGARI_RE.test(text)) {
     return devlysToUnicode(text);
   }
@@ -3502,12 +3583,8 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
           }
         }
       }
-      const convPrefix = prefixSpans.length
-        ? convertDevlysToUnicodeWithSpans(diff.prefix, prefixSpans)
-        : convertDevlysSegmentsToUnicode(diff.prefix);
-      const convSuffix = suffixSpans.length
-        ? convertDevlysToUnicodeWithSpans(diff.suffix, suffixSpans)
-        : convertDevlysSegmentsToUnicode(diff.suffix);
+      const convPrefix = convertDevlysSegmentsToUnicode(diff.prefix, prefixSpans);
+      const convSuffix = convertDevlysSegmentsToUnicode(diff.suffix, suffixSpans);
       const nextVal = convPrefix + inserted + convSuffix;
       const nextCaret = convPrefix.length + inserted.length;
       const savedScroll = fullEditor.scrollTop;
@@ -3576,6 +3653,24 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
 }
 
 // Initial script check when opening the fullscreen editor on existing content
+function flushPendingEditorCompositionUpgrade() {
+  const fullEditor = $("fullEditor");
+  if (!fullEditor || activeField !== "legacy_text" || !HAS_DEVANAGARI_RE.test(fullEditor.value)) return;
+  const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
+  preComposeEditorState = null;
+  if (editorLatinSpans.length) {
+    editorLatinSpans = shiftLatinSpansForEdit(
+      editorLatinSpans,
+      baseSnap.value,
+      fullEditor.value,
+      baseSnap.selStart,
+      baseSnap.selEnd
+    );
+  }
+  handleEditorScriptSync(baseSnap, false);
+  if (activeField !== "legacy_text") editorLatinSpans = [];
+}
+
 function syncEditorScriptOnOpen() {
   if (!activeField || !$("editorOverlay").classList.contains("open")) return false;
   const fullEditor = $("fullEditor");
@@ -3586,11 +3681,12 @@ function syncEditorScriptOnOpen() {
     if (detectPastedScript(val) !== "unicode" && typeof devlysToUnicode === "function") {
       isProgrammaticEdit = true;
       try {
-        fullEditor.value = convertDevlysSegmentsToUnicode(val);
+        fullEditor.value = convertDevlysSegmentsToUnicode(val, editorLatinSpans);
       } finally {
         isProgrammaticEdit = false;
       }
     }
+    editorLatinSpans = [];
     applyEditorFieldUI("unicode_text", "detected");
     editorCount();
     return true;
@@ -3602,6 +3698,7 @@ function syncEditorScriptOnOpen() {
     : (detected === "legacy" ? "legacy_text" : null);
 
   if (expectedField && expectedField !== activeField) {
+    if (expectedField !== "legacy_text") editorLatinSpans = [];
     applyEditorFieldUI(expectedField, "detected");
     editorCount();
     return true;
@@ -3697,7 +3794,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
 
   let cleanSourceVal = sourceVal;
   if (wrongId === "legacy_text" && HAS_DEVANAGARI_RE.test(sourceVal) && detectPastedScript(sourceVal) !== "unicode") {
-    cleanSourceVal = convertDevlysSegmentsToUnicode(sourceVal);
+    cleanSourceVal = convertDevlysSegmentsToUnicode(sourceVal, legacyLatinSpans);
   }
 
   isProgrammaticEdit = true;
@@ -3983,13 +4080,11 @@ function saveEditorDraftSnapshot() {
     flash("Nothing to save");
     return;
   }
-  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(fullEditor.value)) {
-    handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
-  }
+  flushPendingEditorCompositionUpgrade();
   let val = fullEditor.value;
   let mixedUpgraded = false;
   if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(val) && detectPastedScript(val) !== "unicode") {
-    val = convertDevlysSegmentsToUnicode(val);
+    val = convertDevlysSegmentsToUnicode(val, editorLatinSpans);
     mixedUpgraded = true;
   }
   const detected = mixedUpgraded ? "unicode" : detectPastedScript(val);
@@ -4149,6 +4244,9 @@ function renderRecentList() {
         legacyLatinSpans = normalizeLatinSpans(item.latinSpans, afterLegacy.length);
         panesInSync = inferPanesInSync();
         unsyncedSourceField = null;
+        if (panesInSync && legacyLatinSpans.length && afterUnicode.trim()) {
+          lastMasterPane = "unicode_text";
+        }
         syncAllKnownFieldStates();
         updateCount();
         saveDraft();
@@ -4317,11 +4415,13 @@ function detectFindScript(text) {
   if (base) return base;
   const clean = text.trim();
   if (HAS_DEVANAGARI_RE.test(clean)) return "unicode";
-  if (/^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(clean)) return null;
+  const cleanLeadStripped = clean.replace(/^[\s"'(\[{<]+/, "");
+  if (!clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(cleanLeadStripped)) return null;
   const tokens = clean.split(/\s+/);
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    if (/(https?:\/\/|@.*\.)/i.test(tok)) continue;
+    const tokClean = tok.replace(/^[\s"'(\[{<]+|[\s"')\]}>.,;:!?]+$/g, "");
+    if (/(https?:\/\/|^www\.|^mailto:|@)/i.test(tokClean) || /^[A-Za-z]:\\/.test(tokClean)) continue;
     const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
     const inCommon = DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped);
     if (inCommon && (stripped.length >= 3 || /[a-z][A-Z]/.test(stripped))) {
@@ -4413,7 +4513,7 @@ function getEffectiveFindQuery(rawFind, editorField) {
   if (editorField === "legacy_text") {
     if (HAS_DEVANAGARI_RE.test(rawFind) && typeof unicodeToDevlys === "function") {
       const cleanUni = (st && st.script === "legacy") ? convertDevlysSegmentsToUnicode(rawFind) : rawFind;
-      return unicodeToDevlys(cleanUni);
+      return convertUnicodeToDevlysWithSpans(cleanUni).text;
     }
     return rawFind;
   }
@@ -4423,20 +4523,24 @@ function getEffectiveFindQuery(rawFind, editorField) {
   return rawFind;
 }
 
-function getEffectiveReplaceText(rawReplace, editorField) {
-  if (!rawReplace) return "";
+function getEffectiveReplaceData(rawReplace, editorField) {
+  if (!rawReplace) return { text: "", spans: [] };
   const st = findInputStates.editorReplaceInput;
   if (editorField === "legacy_text") {
     if (HAS_DEVANAGARI_RE.test(rawReplace) && typeof unicodeToDevlys === "function") {
       const cleanUni = (st && st.script === "legacy") ? convertDevlysSegmentsToUnicode(rawReplace) : rawReplace;
-      return unicodeToDevlys(cleanUni);
+      return convertUnicodeToDevlysWithSpans(cleanUni);
     }
-    return rawReplace;
+    const trimmedRep = rawReplace.trim();
+    if (trimmedRep && !/\s/.test(trimmedRep) && (LATIN_URL_START_RE.test(trimmedRep) || LATIN_EMAIL_RE.test(trimmedRep))) {
+      return convertUnicodeToDevlysWithSpans(rawReplace);
+    }
+    return { text: rawReplace, spans: [] };
   }
   if (!HAS_DEVANAGARI_RE.test(rawReplace) && ((st && st.script === "legacy") || detectFindScript(rawReplace) === "legacy") && typeof devlysToUnicode === "function") {
-    return devlysToUnicode(rawReplace);
+    return { text: devlysToUnicode(rawReplace), spans: [] };
   }
-  return rawReplace;
+  return { text: rawReplace, spans: [] };
 }
 
 function ensureEditorFindMirror(fullEditor) {
@@ -4715,15 +4819,20 @@ function replaceCurrentEditorMatch() {
   flushFindInputComposition("editorReplaceInput");
 
   const m = editorFindMatches[editorFindIndex];
-  const replacement = getEffectiveReplaceText(repInput.value, activeField);
+  const repData = getEffectiveReplaceData(repInput.value, activeField);
+  const replacement = repData.text;
   editorHistory.flush(() => captureEditorState());
 
   const prevVal = fullEditor.value;
   isProgrammaticEdit = true;
   try {
     fullEditor.setRangeText(replacement, m.start, m.end, "end");
-    if (activeField === "legacy_text" && editorLatinSpans.length) {
-      editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevVal, fullEditor.value, m.start, m.end);
+    if (activeField === "legacy_text" && (editorLatinSpans.length || repData.spans.length)) {
+      const shifted = shiftLatinSpansForEdit(editorLatinSpans, prevVal, fullEditor.value, m.start, m.end);
+      for (let i = 0; i < repData.spans.length; i++) {
+        shifted.push([m.start + repData.spans[i][0], m.start + repData.spans[i][1]]);
+      }
+      editorLatinSpans = normalizeLatinSpans(shifted, fullEditor.value.length);
     }
     syncKnownEditorState();
     editorCount();
@@ -4742,13 +4851,17 @@ function replaceAllEditorMatches() {
   flushFindInputComposition("editorReplaceInput");
 
   const count = editorFindMatches.length;
-  const replacement = getEffectiveReplaceText(repInput.value, activeField);
+  const repData = getEffectiveReplaceData(repInput.value, activeField);
+  const replacement = repData.text;
   const src = fullEditor.value;
   let out = "";
   let cursor = 0;
+  const newMatchStarts = [];
   for (let i = 0; i < count; i++) {
     const m = editorFindMatches[i];
-    out += src.slice(cursor, m.start) + replacement;
+    out += src.slice(cursor, m.start);
+    newMatchStarts.push(out.length);
+    out += replacement;
     cursor = m.end;
   }
   out += src.slice(cursor);
@@ -4757,7 +4870,7 @@ function replaceAllEditorMatches() {
   const savedScroll = fullEditor.scrollTop;
   isProgrammaticEdit = true;
   try {
-    if (activeField === "legacy_text" && editorLatinSpans.length) {
+    if (activeField === "legacy_text" && (editorLatinSpans.length || repData.spans.length)) {
       const nextSpans = [];
       for (let i = 0; i < editorLatinSpans.length; i++) {
         const s = editorLatinSpans[i][0];
@@ -4777,6 +4890,14 @@ function replaceAllEditorMatches() {
         }
         if (!overlapped) {
           nextSpans.push([s + delta, e + delta]);
+        }
+      }
+      if (repData.spans.length) {
+        for (let j = 0; j < newMatchStarts.length; j++) {
+          const base = newMatchStarts[j];
+          for (let k = 0; k < repData.spans.length; k++) {
+            nextSpans.push([base + repData.spans[k][0], base + repData.spans[k][1]]);
+          }
         }
       }
       editorLatinSpans = normalizeLatinSpans(nextSpans, out.length);
@@ -4898,15 +5019,13 @@ function saveAndCloseEditor() {
   let routedToastMsg = null;
   if (activeField) {
     // Final safety check in case user tapped Done mid-IME composition before compositionend fired
-    if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test($("fullEditor").value)) {
-      handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
-    }
+    flushPendingEditorCompositionUpgrade();
     const snap = editorSnapshotBeforeOpen;
     const origField = snap ? snap.field : activeField;
     let nextValue = $("fullEditor").value;
     let mixedUpgraded = false;
     if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(nextValue)) {
-      nextValue = convertDevlysSegmentsToUnicode(nextValue);
+      nextValue = convertDevlysSegmentsToUnicode(nextValue, editorLatinSpans);
       mixedUpgraded = true;
     }
     const detected = mixedUpgraded ? "unicode" : detectPastedScript(nextValue);
@@ -4990,7 +5109,7 @@ function discardAndCloseEditor() {
   let currentValue = $("fullEditor").value;
   let mixedUpgraded = false;
   if (currentField === "legacy_text" && HAS_DEVANAGARI_RE.test(currentValue) && detectPastedScript(currentValue) !== "unicode") {
-    currentValue = convertDevlysSegmentsToUnicode(currentValue);
+    currentValue = convertDevlysSegmentsToUnicode(currentValue, editorLatinSpans);
     mixedUpgraded = true;
   }
   const detected = mixedUpgraded ? "unicode" : detectPastedScript(currentValue);
@@ -5040,13 +5159,11 @@ function convertFromEditor() {
     flash("Nothing to convert");
     return;
   }
-  if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(fullEditor.value)) {
-    handleEditorScriptSync(preComposeEditorState || lastKnownEditorState, false);
-  }
+  flushPendingEditorCompositionUpgrade();
   let currentVal = fullEditor.value;
   let mixedUpgraded = false;
   if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(currentVal) && detectPastedScript(currentVal) !== "unicode") {
-    currentVal = convertDevlysSegmentsToUnicode(currentVal);
+    currentVal = convertDevlysSegmentsToUnicode(currentVal, editorLatinSpans);
     mixedUpgraded = true;
   }
   const detected = mixedUpgraded ? "unicode" : detectPastedScript(currentVal);
@@ -5121,27 +5238,12 @@ async function copyValue(value, triggerBtn, options) {
     flash("Nothing to copy");
     return false;
   }
-  let ok = false;
-  try {
-    if (options && options.richHtml && navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem === "function") {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([options.richHtml], { type: "text/html" }),
-          "text/plain": new Blob([value], { type: "text/plain" })
-        })
-      ]);
-      ok = true;
-    } else {
-      await navigator.clipboard.writeText(value);
-      ok = true;
-    }
-  } catch {
-    try {
-      await navigator.clipboard.writeText(value);
-      ok = true;
-    } catch {}
-  }
-  if (!ok) {
+  const richHtml = options && options.richHtml ? options.richHtml : null;
+  const execFallbackCopy = () => {
+    const prevActive = document.activeElement;
+    const isTextInput = Boolean(prevActive && (prevActive.tagName === "TEXTAREA" || prevActive.tagName === "INPUT"));
+    const prevSelStart = isTextInput ? prevActive.selectionStart : null;
+    const prevSelEnd = isTextInput ? prevActive.selectionEnd : null;
     const temp = document.createElement("textarea");
     temp.value = value;
     temp.setAttribute("readonly", "");
@@ -5151,8 +5253,65 @@ async function copyValue(value, triggerBtn, options) {
     document.body.appendChild(temp);
     temp.select();
     temp.setSelectionRange(0, temp.value.length);
-    try { ok = document.execCommand("copy"); } catch (e) {}
-    document.body.removeChild(temp);
+    let copied = false;
+    const onCopy = e => {
+      if (!richHtml || !e.clipboardData) return;
+      e.preventDefault();
+      e.clipboardData.setData("text/html", richHtml);
+      e.clipboardData.setData("text/plain", value);
+    };
+    if (richHtml) document.addEventListener("copy", onCopy, true);
+    try {
+      copied = document.execCommand("copy");
+    } catch (e) {
+      copied = false;
+    } finally {
+      if (richHtml) document.removeEventListener("copy", onCopy, true);
+      document.body.removeChild(temp);
+      if (prevActive && prevActive !== document.body && typeof prevActive.focus === "function") {
+        try {
+          prevActive.focus({ preventScroll: true });
+        } catch (e) {
+          try { prevActive.focus(); } catch (e2) {}
+        }
+        if (isTextInput && typeof prevSelStart === "number" && typeof prevSelEnd === "number") {
+          try { prevActive.setSelectionRange(prevSelStart, prevSelEnd); } catch (e) {}
+        }
+      }
+    }
+    return copied;
+  };
+
+  let ok = false;
+  if (richHtml) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem === "function") {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": new Blob([richHtml], { type: "text/html" }),
+            "text/plain": new Blob([value], { type: "text/plain" })
+          })
+        ]);
+        ok = true;
+      }
+    } catch {}
+    if (!ok) {
+      ok = execFallbackCopy();
+    }
+    if (!ok) {
+      try {
+        await navigator.clipboard.writeText(value);
+        ok = true;
+      } catch {}
+    }
+  } else {
+    try {
+      await navigator.clipboard.writeText(value);
+      ok = true;
+    } catch {}
+    if (!ok) {
+      ok = execFallbackCopy();
+    }
   }
   if (ok) {
     markButtonCopied(triggerBtn);
@@ -5198,13 +5357,15 @@ function detectPastedScript(text) {
   let strongHits = 0;
   let nonAsciiHits = 0;
   let tokLen = 0;
-  const skipDevlys = !clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(clean);
+  const cleanLeadStripped = clean.replace(/^[\s"'(\[{<]+/, "");
+  const skipDevlys = !clean.includes(" ") && /^(https?:\/\/|www\.|mailto:|[A-Za-z]:\\)/i.test(cleanLeadStripped);
   if (!skipDevlys) {
     const tokens = clean.split(/\s+/);
     tokLen = tokens.length;
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
-      if (/(https?:\/\/|@.*\.)/i.test(tok) || /^[A-Za-z]:\\/.test(tok)) continue;
+      const tokClean = tok.replace(/^[\s"'(\[{<]+|[\s"')\]}>.,;:!?]+$/g, "");
+      if (/(https?:\/\/|^www\.|^mailto:|@)/i.test(tokClean) || /^[A-Za-z]:\\/.test(tokClean)) continue;
       const stripped = tok.replace(/^[.,!?:;()-]+|[.,!?:;()-]+$/g, "");
       if (DEVLYS_COMMON_WORDS.has(tok) || DEVLYS_COMMON_WORDS.has(stripped)) {
         wordHits++;
