@@ -39,7 +39,7 @@ let autoConvertEnabled = true;
 let isAutoConverting = false;
 let isProgrammaticEdit = false;
 let quickViewOpen = false;
-let quickViewPreferred = false;
+let quickViewPreferred = true;
 let draftNeedsFreshStart = false;
 let panesInSync = true;
 let unsyncedSourceField = null;
@@ -5823,9 +5823,10 @@ document.addEventListener("DOMContentLoaded", () => {
   applyEditorFontSize(currentEditorSize, false);
 
   try {
-    quickViewPreferred = localStorage.getItem(QUICKVIEW_PREF_KEY) === "1";
+    const savedQuickView = localStorage.getItem(QUICKVIEW_PREF_KEY);
+    quickViewPreferred = savedQuickView === null ? true : savedQuickView === "1";
   } catch (e) {
-    quickViewPreferred = false;
+    quickViewPreferred = true;
   }
 
   try {
