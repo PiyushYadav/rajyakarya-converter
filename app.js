@@ -5801,7 +5801,7 @@ function applyTheme(theme, save = true) {
   $("themeLabel").textContent = dark ? "Light" : "Dark";
   $("themeIcon").textContent = dark ? "☀" : "☾";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = dark ? "#091b2e" : "#faf9f7";
+  if (meta) meta.content = dark ? "#091b2e" : "#f6faff";
   if (save) {
     try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (error) {}
   }
