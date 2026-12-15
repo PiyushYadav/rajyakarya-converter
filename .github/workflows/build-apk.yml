@@ -10,7 +10,7 @@ on:
       - 'app.js'
       - 'converter.js'
       - 'DevLys010.*'
-      - 'android-wrapper.zip'
+      - 'android-wrapper*.zip'
       - 'android/**'
       - '.github/workflows/build-apk.yml'
 
@@ -45,14 +45,19 @@ jobs:
           rm -rf _android_build
           mkdir -p _android_build
 
-          if [ -f "android-wrapper.zip" ]; then
-            unzip -q android-wrapper.zip -d _android_build
+          WRAPPER_ZIP=$(ls -1 android-wrapper*.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$WRAPPER_ZIP" ]; then
+            echo "Using wrapper zip: $WRAPPER_ZIP"
+            unzip -q "$WRAPPER_ZIP" -d _android_build
           elif [ -d "android" ]; then
             cp -R android _android_build/android
           else
-            echo "::error::android-wrapper.zip was not found in repository root. Upload android-wrapper.zip to the root of your repo."
+            echo "::error::android-wrapper.zip was not found in repository root."
             exit 1
           fi
+
+          # Auto-patch Groovy DSL if older android-wrapper.zip is used
+          python3 -c 'import re; p="_android_build/android/app/build.gradle"; s=open(p,encoding="utf-8").read(); s=re.sub(r"\s*androidResources\s*\{[^}]*noCompress\s*\+=[^}]*\}\s*","\n",s); open(p,"w",encoding="utf-8").write(s)'
 
           WWW_DIR="_android_build/android/app/src/main/assets/www"
           mkdir -p "$WWW_DIR"
@@ -71,7 +76,13 @@ jobs:
             fi
           done
 
-          python3 -c 'p="_android_build/android/app/src/main/assets/www/index.html"; s=open(p,encoding="utf-8").read(); t="  <script src=\x27android-bridge.js\x27></script>"+chr(10); open(p,"w",encoding="utf-8").write(s if "android-bridge.js" in s else (s.replace("</head>",t+"</head>",1) if "</head>" in s else t+s))'
+          python3 -c 'p="_android_build/android/app/src/main/assets/www/index.html"; q=chr(34); s=open(p,encoding="utf-8").read(); t="  <script src="+q+"android-bridge.js"+q+"></script>"+chr(10); open(p,"w",encoding="utf-8").write(s if "android-bridge.js" in s else (s.replace("</head>",t+"</head>",1) if "</head>" in s else t+s))'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Configure optional release keystore
         env:
@@ -91,7 +102,7 @@ jobs:
           gradle -p _android_build/android assembleRelease \
             -PversionCode="${{ github.run_number }}" \
             -PversionName="1.0.${{ github.run_number }}" \
-            --no-daemon
+            --no-daemon --stacktrace
           cp _android_build/android/app/build/outputs/apk/release/app-release.apk RajyaKaryaHindi.apk
           ls -lh RajyaKaryaHindi.apk
 
