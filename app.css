@@ -43,10 +43,8 @@
   --seg-btn-shadow: 0 1px 2px rgba(15, 39, 68, 0.08);
   --danger-text: #c43030;
   --danger-hover: rgba(196, 48, 48, 0.08);
-  --error-text: #c43030;
   --focus-ring: #1d6bb0;
   --focus-glow: rgba(29, 107, 176, 0.16);
-  --overlay-bg: rgba(12, 27, 45, 0.48);
   --modal-backdrop: rgba(12, 27, 45, 0.36);
   --card-shadow: 0 1px 2px rgba(15, 39, 68, 0.04), 0 8px 24px -4px rgba(15, 39, 68, 0.06);
   --placeholder: #7d91a6;
@@ -107,10 +105,8 @@ html[data-theme="dark"] {
   --seg-btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   --danger-text: #fca5a5;
   --danger-hover: rgba(248, 113, 113, 0.14);
-  --error-text: #fca5a5;
   --focus-ring: #60a5fa;
   --focus-glow: rgba(96, 165, 250, 0.2);
-  --overlay-bg: rgba(5, 11, 19, 0.93);
   --modal-backdrop: rgba(10, 17, 26, 0.58);
   --card-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
   --placeholder: #7d93a9;
@@ -137,18 +133,6 @@ html[data-theme="dark"] {
 
 * {
   box-sizing: border-box;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 html {
@@ -1282,265 +1266,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   background: rgba(255, 255, 255, 0.24);
 }
 
-/* Password overlay */
-.password-overlay {
-  position: fixed;
-  top: var(--app-offset-top, 0px);
-  left: 0;
-  right: 0;
-  width: 100%;
-  height: var(--app-height, 100dvh);
-  background: var(--overlay-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 10000;
-  padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
-.password-card {
-  background: var(--surface);
-  color: var(--text);
-  padding: 28px 24px 22px;
-  border-radius: 18px;
-  width: 356px;
-  max-width: 100%;
-  margin: auto;
-  text-align: center;
-  border: 1px solid var(--border);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.34);
-}
-
-.password-badge {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-
-.password-card h2 {
-  margin: 0 0 18px;
-  font-size: 22px;
-}
-
-.pwd-field {
-  position: relative;
-  margin-bottom: 12px;
-}
-
-.password-card input {
-  width: 100%;
-  height: 44px;
-  padding: 0 44px 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 16px;
-  background: var(--surface-alt);
-  color: var(--text);
-  transition: padding-right 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.pwd-field.has-caps input {
-  padding-right: 98px;
-}
-
-.caps-lock-badge {
-  position: absolute;
-  top: 50%;
-  right: 44px;
-  transform: translateY(-50%);
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-  border: 1px solid var(--primary-soft-border);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  line-height: 1.25;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.caps-lock-badge[hidden] {
-  display: none;
-}
-
-.password-card input::placeholder {
-  color: var(--placeholder);
-  opacity: 1;
-}
-
-.password-card input::-ms-reveal,
-.password-card input::-ms-clear {
-  display: none;
-}
-
-.pwd-toggle {
-  --pwd-toggle-bg: var(--surface-alt);
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: 9px;
-  background: var(--pwd-toggle-bg);
-  color: var(--muted);
-}
-
-.pwd-toggle:hover {
-  --pwd-toggle-bg: var(--surface-subtle);
-  color: var(--text);
-}
-
-html[data-theme="dark"] .pwd-toggle:hover {
-  --pwd-toggle-bg: #1b2a3c;
-  color: var(--text);
-}
-
-.pwd-toggle[aria-pressed="true"] {
-  --pwd-toggle-bg: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-}
-
-.pwd-toggle[aria-pressed="true"]:hover {
-  --pwd-toggle-bg: var(--primary-soft-hover);
-  color: var(--primary-soft-text);
-}
-
-.pwd-toggle:active:not(:disabled) {
-  transform: translateY(-50%) scale(0.94);
-}
-
-.pwd-eye-ic {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  overflow: visible;
-  flex-shrink: 0;
-}
-
-.pwd-eye-ic .eye-outline,
-.pwd-eye-ic .eye-pupil,
-.pwd-eye-ic .eye-dot {
-  transform-origin: 12px 12px;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
-}
-
-.pwd-eye-ic .eye-dot {
-  fill: currentColor;
-  stroke: none;
-}
-
-.pwd-toggle[aria-pressed="true"]:hover .eye-dot {
-  transform: scale(1.22);
-}
-
-.pwd-eye-ic .eye-slash-gap {
-  stroke: var(--pwd-toggle-bg);
-  stroke-width: 4.5;
-  stroke-dasharray: 24;
-  stroke-dashoffset: 0;
-  opacity: 1;
-  transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, stroke 0.15s ease;
-}
-
-.pwd-eye-ic .eye-slash {
-  stroke: currentColor;
-  stroke-width: 1.95;
-  stroke-dasharray: 24;
-  stroke-dashoffset: 0;
-  opacity: 1;
-  transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
-}
-
-.pwd-toggle:not([aria-pressed="true"]) .eye-outline {
-  transform: scaleY(0.92);
-}
-
-.pwd-toggle:not([aria-pressed="true"]) .eye-pupil {
-  transform: scale(0.84);
-  opacity: 0.78;
-}
-
-.pwd-toggle:not([aria-pressed="true"]) .eye-dot {
-  transform: scale(0);
-  opacity: 0;
-}
-
-.pwd-toggle[aria-pressed="true"] .eye-slash-gap,
-.pwd-toggle[aria-pressed="true"] .eye-slash {
-  stroke-dashoffset: 24;
-  opacity: 0;
-}
-
-.password-card .btn-primary {
-  width: 100%;
-  min-height: 44px;
-  font-size: 15px;
-}
-
-.error {
-  color: var(--error-text);
-  min-height: 18px;
-  margin: 10px 0 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.error:empty {
-  min-height: 0;
-  margin-top: 0;
-}
-
-@media (max-height: 520px) {
-  .password-overlay {
-    align-items: flex-end;
-    padding: 8px 16px 10px;
-  }
-
-  .password-card {
-    margin: auto auto 0;
-    padding: 16px 18px 14px;
-    border-radius: 16px;
-  }
-
-  .password-badge {
-    margin-bottom: 4px;
-  }
-
-  .password-card h2 {
-    margin: 0 0 12px;
-    font-size: 19px;
-  }
-
-  .pwd-field {
-    margin-bottom: 10px;
-  }
-
-  .password-card input,
-  .password-card .btn-primary {
-    height: 42px;
-    min-height: 42px;
-  }
-
-  .error:not(:empty) {
-    margin-top: 8px;
-  }
-}
-
 /* Fullscreen editor (flex column avoids implicit grid column blowout; centered sheet on desktop) */
 .editor-overlay {
   position: fixed;
@@ -2182,8 +1907,8 @@ html[data-theme="dark"] .pwd-toggle:hover {
   }
 }
 
-/* Hide brand pill early enough that Lock + Theme buttons always stay on one clean row */
-@media (max-width: 640px) {
+/* Hide brand pill on narrower screens so title + Theme button stay on one clean row */
+@media (max-width: 500px) {
   .brand-pill {
     display: none;
   }
@@ -2934,6 +2659,69 @@ html[data-theme="dark"] .pwd-toggle:hover {
     padding: 0 8px;
     font-size: 12.5px;
   }
+}
+
+/* Phone-only portrait orientation guard (shown only when JS confirms physical phone landscape) */
+.landscape-guard {
+  position: fixed;
+  top: var(--app-offset-top, 0px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: var(--app-height, 100dvh);
+  z-index: 10000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+body.phone-landscape-locked {
+  overflow: hidden;
+}
+
+body.phone-landscape-locked .landscape-guard {
+  display: flex;
+}
+
+.landscape-guard-card {
+  max-width: 320px;
+  width: 100%;
+  padding: 24px 20px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.landscape-guard-ic {
+  width: 36px;
+  height: 36px;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  margin-bottom: 4px;
+}
+
+.landscape-guard-card strong {
+  font-size: 16.5px;
+  font-weight: 700;
+}
+
+.landscape-guard-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 
 /* Respect reduced motion preferences */

@@ -28,29 +28,6 @@
   </script>
 </head>
 <body>
-<div id="passwordOverlay" class="password-overlay" role="dialog" aria-modal="true" aria-labelledby="passwordHeading">
-  <div class="password-card">
-    <div class="password-badge">OFFLINE CONVERTER</div>
-    <h2 id="passwordHeading">RajyaKaryaHindi</h2>
-    <label for="pwd" class="sr-only">Password</label>
-    <div class="pwd-field">
-      <input id="pwd" type="password" placeholder="Enter Password" autocomplete="current-password" aria-describedby="msg">
-      <span id="capsLockBadge" class="caps-lock-badge" title="Caps Lock is on" aria-live="polite" hidden>CAPS</span>
-      <button type="button" id="togglePwd" class="pwd-toggle" aria-label="Show password" aria-pressed="false" title="Show password">
-        <svg class="pwd-eye-ic" viewBox="0 0 24 24" aria-hidden="true">
-          <path class="eye-outline" d="M2.2 12C4.6 7.5 8.1 5.6 12 5.6s7.4 1.9 9.8 6.4c-2.4 4.5-5.9 6.4-9.8 6.4S4.6 16.5 2.2 12Z"/>
-          <circle class="eye-pupil" cx="12" cy="12" r="3"/>
-          <circle class="eye-dot" cx="12" cy="12" r="1.15"/>
-          <line class="eye-slash-gap" x1="4" y1="4" x2="20" y2="20"/>
-          <line class="eye-slash" x1="4" y1="4" x2="20" y2="20"/>
-        </svg>
-      </button>
-    </div>
-    <button type="button" id="passwordOpen" class="btn-primary">Unlock</button>
-    <p id="msg" class="error" aria-live="polite"></p>
-  </div>
-</div>
-
 <header class="app-header" id="appHeader">
   <div class="header-inner">
     <div class="brand">
@@ -58,10 +35,6 @@
       <span class="brand-pill">DevLys 010 ↔ Unicode</span>
     </div>
     <div class="header-actions">
-      <button type="button" id="lockBtn" class="header-btn" aria-label="Lock app" title="Lock app">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-        <span class="header-btn-label">Lock</span>
-      </button>
       <button type="button" id="themeToggle" class="header-btn" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
         <span id="themeIcon" class="theme-glyph" aria-hidden="true">☾</span>
         <span id="themeLabel" class="header-btn-label">Dark</span>
@@ -340,6 +313,17 @@
       </div>
     </div>
     <div id="recentList" class="recent-list" role="list"></div>
+  </div>
+</div>
+
+<div id="landscapeGuard" class="landscape-guard" role="dialog" aria-modal="true" aria-labelledby="landscapeGuardTitle" aria-hidden="true">
+  <div class="landscape-guard-card">
+    <svg class="landscape-guard-ic" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="6" y="2.5" width="12" height="19" rx="2.5"/>
+      <line x1="10" y1="18" x2="14" y2="18"/>
+    </svg>
+    <strong id="landscapeGuardTitle">Rotate to Portrait</strong>
+    <p>RajyaKaryaHindi is designed for portrait mode on phones.</p>
   </div>
 </div>
 

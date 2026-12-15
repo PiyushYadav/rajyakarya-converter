@@ -1,6 +1,4 @@
 const $ = id => document.getElementById(id);
-const HASH = "9127529f972a9351ebc9d873c150c6644a9baf588f79ec99515b80f9d36be33a";
-const AUTH_KEY = "rajyakaryahindi_auth";
 const THEME_KEY = "rajyakaryahindi-theme";
 const AUTOCONVERT_KEY = "rajyakaryahindi-autoconvert";
 const EDITOR_SIZE_KEY = "rajyakaryahindi-editor-size";
@@ -53,7 +51,6 @@ let lastQuickViewInputTs = 0;
 let lastManualScrollTs = 0;
 let lastSyncedCaret = { field: null, start: -1, end: -1 };
 let autoConvertPendingSource = null;
-let pendingUpdateToast = false;
 let editorFindMatches = [];
 let editorFindIndex = -1;
 let editorFindMirror = null;
@@ -122,65 +119,6 @@ const DEVLYS_SINGLE_WORD_RE = /[a-z][";\[\]\{\}~Z][a-zA-Z]|[a-z]'(?!s$|t$|m$|d$|
 const QV_CAL_UNICODE = "कार्यालय आदेश दिनांक उपर्युक्त विषयान्तर्गत संबंधित अधिकारियों को सूचित किया जाता है";
 const QV_CAL_LEGACY = "dk;kZy; vkns'k fnukad mi;qZä fo\"k;kUrxZr lacaf/kr vf/kdkfj;ksa dks lwfpr fd;k tkrk gS";
 
-// Pure-JS SHA-256 fallback for non-HTTPS contexts (e.g. file:// or local LAN HTTP)
-function sha256Fallback(message) {
-  const bytes = new TextEncoder().encode(message);
-  const K = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-  ];
-  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-  const bitLen = bytes.length * 8;
-  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
-
-  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-  const w = new Uint32Array(64);
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-    let [a, b, c, d, e, f, g, h] = H;
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0;
-      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
-    }
-    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
-    H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
-    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
-    H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
-  }
-  return H.map(x => x.toString(16).padStart(8, "0")).join("");
-}
-
-async function hashPassword(pwd) {
-  if (window.crypto && window.crypto.subtle) {
-    const buffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pwd));
-    return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, "0")).join("");
-  }
-  return sha256Fallback(pwd);
-}
-
 function setBackgroundInert(inert) {
   const header = $("appHeader");
   const main = $("appMain");
@@ -188,55 +126,49 @@ function setBackgroundInert(inert) {
   if (main) main.inert = inert;
 }
 
+function isPhonePhysicalLandscape() {
+  const shortEdge = Math.min(window.screen.width || 0, window.screen.height || 0);
+  const isCoarsePointer = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  if (!isCoarsePointer || shortEdge <= 0 || shortEdge >= 600) return false;
+  if (window.screen && window.screen.orientation && typeof window.screen.orientation.type === "string") {
+    return window.screen.orientation.type.startsWith("landscape");
+  }
+  if (typeof window.orientation === "number") {
+    return Math.abs(window.orientation) === 90;
+  }
+  return window.innerWidth > window.innerHeight && (window.screen.width > window.screen.height);
+}
+
+function syncPhoneOrientationGuard() {
+  const locked = isPhonePhysicalLandscape();
+  const wasLocked = document.body.classList.contains("phone-landscape-locked");
+  document.body.classList.toggle("phone-landscape-locked", locked);
+  const guard = $("landscapeGuard");
+  if (guard) guard.setAttribute("aria-hidden", String(!locked));
+  if (locked) {
+    const active = document.activeElement;
+    if (active && typeof active.blur === "function" && active !== document.body) {
+      active.blur();
+    }
+  }
+  if (locked !== wasLocked) {
+    syncInertState();
+  }
+}
+
 function syncInertState() {
-  const locked = $("passwordOverlay").style.display !== "none";
+  const landscapeLocked = document.body.classList.contains("phone-landscape-locked");
   const editorOpen = $("editorOverlay").classList.contains("open");
   const recentOpen = $("recentOverlay").classList.contains("open");
-  setBackgroundInert(locked || editorOpen || recentOpen);
+  setBackgroundInert(landscapeLocked || editorOpen || recentOpen);
   const editorOverlay = $("editorOverlay");
   if (editorOverlay) {
-    editorOverlay.inert = locked || (editorOpen && recentOpen);
+    editorOverlay.inert = landscapeLocked || (editorOpen && recentOpen);
   }
-}
-
-function setCapsLockActive(active) {
-  const badge = $("capsLockBadge");
-  const input = $("pwd");
-  const field = input ? input.closest(".pwd-field") : null;
-  const on = Boolean(active);
-  if (badge) badge.hidden = !on;
-  if (field) field.classList.toggle("has-caps", on);
-}
-
-function syncCapsLockState(e) {
-  if (e && typeof e.getModifierState === "function") {
-    setCapsLockActive(e.getModifierState("CapsLock"));
-    return;
+  const recentOverlay = $("recentOverlay");
+  if (recentOverlay) {
+    recentOverlay.inert = landscapeLocked;
   }
-  const pwdEl = $("pwd");
-  if (!pwdEl || document.activeElement !== pwdEl || !pwdEl.value) {
-    setCapsLockActive(false);
-    return;
-  }
-  // Fallback heuristic when an input/synthetic event lacks getModifierState:
-  // if the latest character is an ASCII uppercase letter without Shift held, CapsLock is likely on
-  const shiftOn = Boolean(e && e.shiftKey);
-  const lastCh = pwdEl.value.slice(-1);
-  if (!shiftOn && /^[A-Z]$/.test(lastCh)) {
-    setCapsLockActive(true);
-  } else if (/^[a-z]$/.test(lastCh) || (shiftOn && /^[A-Z]$/.test(lastCh))) {
-    setCapsLockActive(false);
-  }
-}
-
-function setPasswordVisible(visible) {
-  const input = $("pwd");
-  const btn = $("togglePwd");
-  if (!input || !btn) return;
-  input.type = visible ? "text" : "password";
-  btn.setAttribute("aria-pressed", String(visible));
-  btn.setAttribute("aria-label", visible ? "Hide password" : "Show password");
-  btn.title = visible ? "Hide password" : "Show password";
 }
 
 function normalizeLatinSpans(spans, maxLen) {
@@ -452,66 +384,9 @@ function buildRichHtmlForDevlys(legacyText, spans) {
   return paragraphs.join("");
 }
 
-function isUnlocked() {
-  return $("passwordOverlay").style.display === "none";
-}
-
-function lockApp() {
-  flushAutoConvert();
-  saveDraft();
-  try { localStorage.removeItem(AUTH_KEY); } catch (e) {}
-
-  if ($("editorOverlay").classList.contains("open")) {
-    hideEditorOverlay(false);
-  }
-  if ($("recentOverlay").classList.contains("open")) {
-    closeRecentModal(false);
-  }
-
-  draftNeedsFreshStart = false;
-  panesInSync = true;
-  legacyLatinSpans = [];
-  unsyncedSourceField = null;
-  cancelPendingConversions();
-  mainHistory.reset();
-  lastMismatchToast = { field: null, value: "" };
-  hideToast();
-  setQuickViewOpen(false, false);
-  clearAllMirrors();
-  setMobileFocusMode(null);
-
-  // Clear visible DOM values while locked without deleting saved localStorage data
-  isProgrammaticEdit = true;
-  try {
-    $("legacy_text").value = "";
-    $("unicode_text").value = "";
-    $("fullEditor").value = "";
-    if ($("editorFindInput")) $("editorFindInput").value = "";
-    if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
-    syncAllKnownFieldStates();
-    updateCount();
-    updateUndoButtons();
-  } finally {
-    isProgrammaticEdit = false;
-  }
-
-  $("pwd").value = "";
-  $("msg").textContent = "";
-  setPasswordVisible(false);
-  setCapsLockActive(false);
-  $("passwordOverlay").style.display = "flex";
+function initializeWorkspace() {
+  try { localStorage.removeItem("rajyakaryahindi_auth"); } catch (e) {}
   syncInertState();
-  setTimeout(() => $("pwd").focus(), 30);
-}
-
-function unlockAndResume(showToastMsg) {
-  $("passwordOverlay").style.display = "none";
-  $("pwd").value = "";
-  $("msg").textContent = "";
-  setPasswordVisible(false);
-  setCapsLockActive(false);
-  syncInertState();
-
   const restored = restoreDraft();
   draftNeedsFreshStart = restored;
   panesInSync = inferPanesInSync();
@@ -524,34 +399,8 @@ function unlockAndResume(showToastMsg) {
   updateUndoButtons();
   updateQuickView();
   refreshMainPaneMirror(lastMasterPane, true);
-  if (pendingUpdateToast) {
-    pendingUpdateToast = false;
-    showAppUpdatedToast();
-  } else if (showToastMsg) {
-    flash(showToastMsg);
-  } else if (restored) {
+  if (restored) {
     flash("Draft restored");
-  }
-}
-
-async function checkPassword() {
-  const pwd = $("pwd").value;
-  const message = $("msg");
-  if (!pwd) {
-    message.textContent = "Please enter the password.";
-    return;
-  }
-  try {
-    const hash = await hashPassword(pwd);
-    if (hash === HASH) {
-      try { localStorage.setItem(AUTH_KEY, "yes"); } catch (e) {}
-      unlockAndResume("Unlocked");
-    } else {
-      message.textContent = "Incorrect password";
-      $("pwd").select();
-    }
-  } catch (e) {
-    message.textContent = "Unable to verify password.";
   }
 }
 
@@ -716,8 +565,7 @@ function bindKeepMobileFocus(btn) {
 function restoreMobileFocusIfNeeded(preferredFieldId) {
   if (
     ($("editorOverlay") && $("editorOverlay").classList.contains("open")) ||
-    ($("recentOverlay") && $("recentOverlay").classList.contains("open")) ||
-    !isUnlocked()
+    ($("recentOverlay") && $("recentOverlay").classList.contains("open"))
   ) {
     return;
   }
@@ -744,7 +592,6 @@ function restoreMobileFocusIfNeeded(preferredFieldId) {
 
 function saveDraft() {
   clearTimeout(draftSaveTimer);
-  if (!isUnlocked()) return;
   try {
     const legacy = $("legacy_text").value;
     const unicode = $("unicode_text").value;
@@ -2957,6 +2804,7 @@ function setAppHeight() {
     }
   }
   if (window.scrollY !== 0) window.scrollTo(0, 0);
+  syncPhoneOrientationGuard();
   syncWorkspaceScroll();
 }
 
@@ -4096,7 +3944,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
 }
 
 function checkMainBoxScriptMismatch(sourceId) {
-  if (!sourceId || !isUnlocked()) return;
+  if (!sourceId) return;
   if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) return;
   const el = $(sourceId);
   if (!el) return;
@@ -6023,7 +5871,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("themeToggle").addEventListener("click", () =>
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")
   );
-  $("lockBtn").addEventListener("click", lockApp);
 
   try {
     const savedSize = localStorage.getItem(EDITOR_SIZE_KEY);
@@ -6051,50 +5898,6 @@ document.addEventListener("DOMContentLoaded", () => {
     applyAutoConvert(!autoConvertEnabled);
     restoreMobileFocusIfNeeded();
     flash(autoConvertEnabled ? "Auto-convert On" : "Auto-convert Off");
-  });
-
-  $("togglePwd").addEventListener("click", () => {
-    const input = $("pwd");
-    const nextVisible = input.type === "password";
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-    setPasswordVisible(nextVisible);
-    input.focus();
-    if (typeof start === "number" && typeof end === "number") {
-      try { input.setSelectionRange(start, end); } catch (e) {}
-    }
-  });
-
-  $("passwordOpen").addEventListener("click", checkPassword);
-  $("pwd").addEventListener("keydown", e => {
-    syncCapsLockState(e);
-    if (e.key === "Enter") {
-      e.preventDefault();
-      checkPassword();
-    }
-  });
-  $("pwd").addEventListener("keyup", e => {
-    syncCapsLockState(e);
-  });
-  $("pwd").addEventListener("input", e => {
-    syncCapsLockState(e);
-  });
-  const syncPasswordOverlayPosition = () => {
-    setAppHeight();
-    const overlay = $("passwordOverlay");
-    if (overlay && overlay.style.display !== "none") {
-      overlay.scrollTop = overlay.scrollHeight;
-    }
-  };
-  $("pwd").addEventListener("focus", e => {
-    syncCapsLockState(e);
-    syncPasswordOverlayPosition();
-    setTimeout(syncPasswordOverlayPosition, 120);
-    setTimeout(syncPasswordOverlayPosition, 300);
-  });
-  $("pwd").addEventListener("blur", () => {
-    setCapsLockActive(false);
-    setTimeout(setAppHeight, 120);
   });
 
   bindKeepMobileFocus($("toastAction"));
@@ -6434,16 +6237,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  document.addEventListener("keyup", e => {
-    if (e.key === "CapsLock" && $("passwordOverlay") && $("passwordOverlay").style.display !== "none") {
-      syncCapsLockState(e);
-    }
-  });
-
   document.addEventListener("keydown", e => {
-    if (e.key === "CapsLock" && $("passwordOverlay") && $("passwordOverlay").style.display !== "none") {
-      syncCapsLockState(e);
-    }
     const recentOpen = $("recentOverlay").classList.contains("open");
     const editorOpen = $("editorOverlay").classList.contains("open");
     if (e.key === "Escape") {
@@ -6460,7 +6254,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
     }
-    if (!isUnlocked() || recentOpen) return;
+    if (recentOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -6741,23 +6535,17 @@ document.addEventListener("DOMContentLoaded", () => {
     visualViewport.addEventListener("scroll", setAppHeight);
   }
   window.addEventListener("resize", setAppHeight);
-
-  // Only restore drafts into DOM after authentication
-  let unlocked = false;
-  try { unlocked = localStorage.getItem(AUTH_KEY) === "yes"; } catch (e) {}
-  if (unlocked) {
-    unlockAndResume();
-  } else {
-    syncInertState();
-    $("pwd").focus();
+  window.addEventListener("orientationchange", setAppHeight);
+  if (window.screen && window.screen.orientation && typeof window.screen.orientation.addEventListener === "function") {
+    window.screen.orientation.addEventListener("change", setAppHeight);
   }
 
+  initializeWorkspace();
+
   window.addEventListener("pagehide", () => {
-    if (isUnlocked()) {
-      flushAutoConvert();
-      saveDraft();
-      saveRecentDraft();
-    }
+    flushAutoConvert();
+    saveDraft();
+    saveRecentDraft();
   });
 
   if (document.fonts && document.fonts.ready) {
@@ -6786,11 +6574,9 @@ function showAppUpdatedToast() {
   flash("App updated — reload for latest version", {
     actionLabel: "Reload",
     onAction: () => {
-      if (isUnlocked()) {
-        flushAutoConvert();
-        saveDraft();
-        saveRecentDraft();
-      }
+      flushAutoConvert();
+      saveDraft();
+      saveRecentDraft();
       window.location.reload();
     },
     duration: 8000
@@ -6804,13 +6590,9 @@ if ("serviceWorker" in navigator) {
     const handleServiceWorkerUpdate = () => {
       if (updateNotified) return;
       updateNotified = true;
-      if (isUnlocked()) {
-        flushAutoConvert();
-        saveDraft();
-        showAppUpdatedToast();
-      } else {
-        pendingUpdateToast = true;
-      }
+      flushAutoConvert();
+      saveDraft();
+      showAppUpdatedToast();
     };
 
     navigator.serviceWorker.addEventListener("controllerchange", () => {
