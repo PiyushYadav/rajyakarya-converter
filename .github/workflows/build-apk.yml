@@ -36,9 +36,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Prepare Android project & bundle latest web app
+      - name: Prepare Android project and bundle web app
         run: |
           set -euo pipefail
+          echo "=== Repository root contents ==="
+          ls -la
+
           rm -rf _android_build
           mkdir -p _android_build
 
@@ -47,7 +50,7 @@ jobs:
           elif [ -d "android" ]; then
             cp -R android _android_build/android
           else
-            echo "::error::Neither android-wrapper.zip nor android/ folder was found in repo root."
+            echo "::error::android-wrapper.zip was not found in repository root. Upload android-wrapper.zip to the root of your repo."
             exit 1
           fi
 
@@ -56,7 +59,7 @@ jobs:
 
           for req in index.html app.css app.js converter.js DevLys010.woff2; do
             if [ ! -f "$req" ]; then
-              echo "::error::Required web app file missing from repo root: $req"
+              echo "::error::Required file missing from repository root: $req"
               exit 1
             fi
             cp "$req" "$WWW_DIR/"
@@ -68,19 +71,7 @@ jobs:
             fi
           done
 
-          python3 - <<'PY'
-          path = "_android_build/android/app/src/main/assets/www/index.html"
-          with open(path, "r", encoding="utf-8") as f:
-              html = f.read()
-          tag = '  <script src="android-bridge.js"></script>' + chr(10)
-          if "android-bridge.js" not in html:
-              if "</head>" in html:
-                  html = html.replace("</head>", tag + "</head>", 1)
-              else:
-                  html = tag + html
-          with open(path, "w", encoding="utf-8") as f:
-              f.write(html)
-          PY
+          python3 -c 'p="_android_build/android/app/src/main/assets/www/index.html"; s=open(p,encoding="utf-8").read(); t="  <script src=\x27android-bridge.js\x27></script>"+chr(10); open(p,"w",encoding="utf-8").write(s if "android-bridge.js" in s else (s.replace("</head>",t+"</head>",1) if "</head>" in s else t+s))'
 
       - name: Configure optional release keystore
         env:
