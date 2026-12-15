@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-visual">
   <meta name="description" content="Offline DevLys 010 and Unicode/Mangal Hindi font converter">
-  <meta name="theme-color" content="#f7f4ec">
+  <meta name="theme-color" content="#faf9f7">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -21,7 +21,7 @@
       const isDark = t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches);
       document.documentElement.dataset.theme = isDark ? "dark" : "light";
       const m = document.querySelector('meta[name="theme-color"]');
-      if (m) m.content = isDark ? "#091b2e" : "#f7f4ec";
+      if (m) m.content = isDark ? "#091b2e" : "#faf9f7";
       const a = localStorage.getItem("rajyakaryahindi-autoconvert");
       document.documentElement.dataset.auto = (a === "0") ? "off" : "on";
     } catch (e) {}
