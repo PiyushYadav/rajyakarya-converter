@@ -1,0 +1,112 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'index.html'
+      - 'app.css'
+      - 'app.js'
+      - 'converter.js'
+      - 'DevLys010.*'
+      - 'android-wrapper.zip'
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare Android project & bundle latest web app
+        run: |
+          set -euo pipefail
+          rm -rf _android_build
+          mkdir -p _android_build
+
+          if [ -f "android-wrapper.zip" ]; then
+            unzip -q android-wrapper.zip -d _android_build
+          elif [ -d "android" ]; then
+            cp -R android _android_build/android
+          else
+            echo "::error::Neither android-wrapper.zip nor android/ folder was found in repo root."
+            exit 1
+          fi
+
+          WWW_DIR="_android_build/android/app/src/main/assets/www"
+          mkdir -p "$WWW_DIR"
+
+          for req in index.html app.css app.js converter.js DevLys010.woff2; do
+            if [ ! -f "$req" ]; then
+              echo "::error::Required web app file missing from repo root: $req"
+              exit 1
+            fi
+            cp "$req" "$WWW_DIR/"
+          done
+
+          for opt in DevLys010.ttf manifest.webmanifest icon-192.png icon-180.png icon-maskable-512.png; do
+            if [ -f "$opt" ]; then
+              cp "$opt" "$WWW_DIR/"
+            fi
+          done
+
+          python3 - <<'PY'
+          path = "_android_build/android/app/src/main/assets/www/index.html"
+          with open(path, "r", encoding="utf-8") as f:
+              html = f.read()
+          tag = '  <script src="android-bridge.js"></script>' + chr(10)
+          if "android-bridge.js" not in html:
+              if "</head>" in html:
+                  html = html.replace("</head>", tag + "</head>", 1)
+              else:
+                  html = tag + html
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(html)
+          PY
+
+      - name: Configure optional release keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/_android_build/release.keystore"
+            echo "SIGNING_KEYSTORE_PATH=$GITHUB_WORKSPACE/_android_build/release.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build installable APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          gradle -p _android_build/android assembleRelease \
+            -PversionCode="${{ github.run_number }}" \
+            -PversionName="1.0.${{ github.run_number }}" \
+            --no-daemon
+          cp _android_build/android/app/build/outputs/apk/release/app-release.apk RajyaKaryaHindi.apk
+          ls -lh RajyaKaryaHindi.apk
+
+      - name: Upload RajyaKaryaHindi.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: RajyaKaryaHindi-APK
+          path: RajyaKaryaHindi.apk
+          retention-days: 90
