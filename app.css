@@ -50,20 +50,15 @@
   --modal-backdrop: rgba(24, 24, 27, 0.36);
   --card-shadow: 0 1px 2px rgba(24, 24, 27, 0.04), 0 8px 24px -4px rgba(24, 24, 27, 0.05);
   --placeholder: #8e8e98;
-  --auto-on-bg: #103227;
-  --auto-on-hover: #154032;
-  --auto-on-text: #6ee7b7;
-  --auto-on-border: rgba(110, 231, 183, 0.28);
-  --auto-dot-on: #34d399;
-  --auto-off-bg: #19283a;
-  --auto-off-hover: #22354c;
-  --auto-off-text: #cbd8e6;
-  --auto-off-hover-text: #e6edf5;
-  --auto-off-border: rgba(226, 238, 250, 0.12);
-  --auto-dot-off: #94a9be;
-  --detect-bg: #e7f5ee;
-  --detect-text: #176042;
-  --detect-border: rgba(23, 96, 66, 0.18);
+  --auto-on-bg: #e7f5ee;
+  --auto-on-hover: #d7eee2;
+  --auto-on-text: #176042;
+  --auto-on-border: rgba(23, 96, 66, 0.18);
+  --auto-dot-on: #1f855a;
+  --auto-off-bg: #eae8e3;
+  --auto-off-hover: #dfddd7;
+  --auto-off-text: #3f3f46;
+  --auto-dot-off: #7b7b85;
   --copied-bg: #1a744d;
   --toast-bg: #1d1d22;
   --toast-text: #faf9f7;
@@ -127,12 +122,7 @@ html[data-theme="dark"] {
   --auto-off-bg: #19283a;
   --auto-off-hover: #22354c;
   --auto-off-text: #cbd8e6;
-  --auto-off-hover-text: #e6edf5;
-  --auto-off-border: rgba(226, 238, 250, 0.12);
   --auto-dot-off: #94a9be;
-  --detect-bg: #103227;
-  --detect-text: #6ee7b7;
-  --detect-border: rgba(110, 231, 183, 0.28);
   --copied-bg: #15803d;
   --toast-bg: #1b314a;
   --toast-text: #f1f5f9;
@@ -552,7 +542,7 @@ html[data-auto="off"] .workspace-grid .btn-copy:hover:not(:disabled) {
 .toggle-btn {
   background: var(--auto-off-bg);
   color: var(--auto-off-text);
-  border: 1px solid var(--auto-off-border);
+  border: 1px solid var(--border);
   padding: 0 12px;
   min-width: 98px;
   border-radius: 999px;
@@ -570,7 +560,7 @@ html[data-auto="off"] .workspace-grid .btn-copy:hover:not(:disabled) {
 
 .toggle-btn:hover:not(:disabled) {
   background: var(--auto-off-hover);
-  color: var(--auto-off-hover-text);
+  color: var(--text);
 }
 
 .toggle-btn[aria-pressed="true"] {
@@ -1653,9 +1643,9 @@ html[data-theme="dark"] .pwd-toggle:hover {
   letter-spacing: 0.02em;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--detect-bg);
-  color: var(--detect-text);
-  border: 1px solid var(--detect-border);
+  background: var(--auto-on-bg);
+  color: var(--auto-on-text);
+  border: 1px solid var(--auto-on-border);
   line-height: 1.25;
   white-space: nowrap;
 }
@@ -1869,9 +1859,9 @@ html[data-theme="dark"] .pwd-toggle:hover {
   letter-spacing: 0.02em;
   padding: 2px 6px;
   border-radius: 999px;
-  background: var(--detect-bg);
-  color: var(--detect-text);
-  border: 1px solid var(--detect-border);
+  background: var(--auto-on-bg);
+  color: var(--auto-on-text);
+  border: 1px solid var(--auto-on-border);
   line-height: 1.25;
   white-space: nowrap;
 }
