@@ -39,9 +39,6 @@ jobs:
       - name: Prepare Android project and bundle web app
         run: |
           set -euo pipefail
-          echo "=== Repository root contents ==="
-          ls -la
-
           rm -rf _android_build
           mkdir -p _android_build
 
@@ -56,8 +53,8 @@ jobs:
             exit 1
           fi
 
-          # Auto-patch Groovy DSL if older android-wrapper.zip is used
-          python3 -c 'import re; p="_android_build/android/app/build.gradle"; s=open(p,encoding="utf-8").read(); s=re.sub(r"\s*androidResources\s*\{[^}]*noCompress\s*\+=[^}]*\}\s*","\n",s); open(p,"w",encoding="utf-8").write(s)'
+          # Auto-patch app/build.gradle (Groovy DSL + Kotlin stdlib BOM alignment)
+          python3 -c 'import re; p="_android_build/android/app/build.gradle"; q=chr(34); s=open(p,encoding="utf-8").read(); s=re.sub(r"\s*androidResources\s*\{[^}]*noCompress\s*\+=[^}]*\}\s*","\n",s); bom="    implementation platform("+q+"org.jetbrains.kotlin:kotlin-bom:1.8.22"+q+")"+chr(10); s=s if "kotlin-bom" in s else s.replace("dependencies {"+chr(10), "dependencies {"+chr(10)+bom, 1); open(p,"w",encoding="utf-8").write(s)'
 
           WWW_DIR="_android_build/android/app/src/main/assets/www"
           mkdir -p "$WWW_DIR"
