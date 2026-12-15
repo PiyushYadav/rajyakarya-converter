@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Play Store AAB & APK
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 jobs:
-  build-apk:
+  build-play-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -31,18 +31,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.9
+      - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
 
-      - name: Prepare Android project and bundle web app
+      - name: Prepare Android project (AGP 8.9.1, API 36) & strip password screen
         run: |
           set -euo pipefail
           rm -rf _android_build
           mkdir -p _android_build
 
-          WRAPPER_ZIP=$(ls -1 android-wrapper*.zip 2>/dev/null | head -n 1 || true)
+          # Prefer android-wrapper-playstore.zip if present, else any android-wrapper*.zip
+          if [ -f "android-wrapper-playstore.zip" ]; then
+            WRAPPER_ZIP="android-wrapper-playstore.zip"
+          else
+            WRAPPER_ZIP=$(ls -1 android-wrapper*.zip 2>/dev/null | head -n 1 || true)
+          fi
+
           if [ -n "$WRAPPER_ZIP" ]; then
             echo "Using wrapper zip: $WRAPPER_ZIP"
             unzip -q "$WRAPPER_ZIP" -d _android_build
@@ -53,8 +59,30 @@ jobs:
             exit 1
           fi
 
-          # Auto-patch app/build.gradle (Groovy DSL + Kotlin stdlib BOM alignment)
-          python3 -c 'import re; p="_android_build/android/app/build.gradle"; q=chr(34); s=open(p,encoding="utf-8").read(); s=re.sub(r"\s*androidResources\s*\{[^}]*noCompress\s*\+=[^}]*\}\s*","\n",s); bom="    implementation platform("+q+"org.jetbrains.kotlin:kotlin-bom:1.8.22"+q+")"+chr(10); s=s if "kotlin-bom" in s else s.replace("dependencies {"+chr(10), "dependencies {"+chr(10)+bom, 1); open(p,"w",encoding="utf-8").write(s)'
+          # Ensure AGP 8.9.1, compileSdk 36, targetSdk 36, and Kotlin BOM 1.8.22 even if an older zip is in the repo
+          python3 - <<'PY'
+          import re
+          q = chr(34)
+
+          root_g = "_android_build/android/build.gradle"
+          rs = open(root_g, encoding="utf-8").read()
+          rs = re.sub(r'id\s+["\']com\.android\.application["\']\s+version\s+["\'][^"\']+["\']', 'id "com.android.application" version "8.9.1"', rs)
+          open(root_g, "w", encoding="utf-8").write(rs)
+
+          app_g = "_android_build/android/app/build.gradle"
+          s = open(app_g, encoding="utf-8").read()
+          s = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk 36", s)
+          s = re.sub(r"targetSdk\s*=?\s*\d+", "targetSdk 36", s)
+          s = re.sub(r"\s*androidResources\s*\{[^}]*noCompress\s*\+=[^}]*\}\s*", "\n", s)
+          bom = "    implementation platform(" + q + "org.jetbrains.kotlin:kotlin-bom:1.8.22" + q + ")\n"
+          if "kotlin-bom" not in s:
+              s = s.replace("dependencies {\n", "dependencies {\n" + bom, 1)
+          open(app_g, "w", encoding="utf-8").write(s)
+
+          java_f = "_android_build/android/app/src/main/java/com/piyushyadav/rajyakaryahindi/MainActivity.java"
+          jsrc = open(java_f, encoding="utf-8").read().replace("Build.VERSION_CODES.VANILLA_ICE_CREAM", "35")
+          open(java_f, "w", encoding="utf-8").write(jsrc)
+          PY
 
           WWW_DIR="_android_build/android/app/src/main/assets/www"
           mkdir -p "$WWW_DIR"
@@ -73,7 +101,64 @@ jobs:
             fi
           done
 
-          python3 -c 'p="_android_build/android/app/src/main/assets/www/index.html"; q=chr(34); s=open(p,encoding="utf-8").read(); t="  <script src="+q+"android-bridge.js"+q+"></script>"+chr(10); open(p,"w",encoding="utf-8").write(s if "android-bridge.js" in s else (s.replace("</head>",t+"</head>",1) if "</head>" in s else t+s))'
+          # Strip #passwordOverlay & #lockBtn safely with balanced HTML parser and inject android-bridge.js
+          if [ -f "_android_build/android/prepare_www.py" ]; then
+            python3 _android_build/android/prepare_www.py "$WWW_DIR/index.html"
+          else
+            python3 - <<'PY'
+          from html.parser import HTMLParser
+          p = "_android_build/android/app/src/main/assets/www/index.html"
+          src = open(p, encoding="utf-8").read()
+          voids = {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
+          targets = {"passwordOverlay", "lockBtn"}
+          class Stripper(HTMLParser):
+              def __init__(self, s):
+                  super().__init__(convert_charrefs=False)
+                  self.s = s
+                  self.ls = [0]
+                  a = 0
+                  for ln in s.splitlines(keepends=True):
+                      a += len(ln); self.ls.append(a)
+                  self.st = None; self.sd = 0; self.ss = None; self.r = []
+              def off(self):
+                  l, c = self.getpos(); return self.ls[l - 1] + c
+              def handle_starttag(self, tag, attrs):
+                  t = tag.lower()
+                  if self.st is not None:
+                      if t == self.st and t not in voids: self.sd += 1
+                      return
+                  if dict(attrs).get("id") in targets:
+                      st = self.off()
+                      if t in voids:
+                          e = self.s.find(">", st)
+                          if e != -1: self.r.append((st, e + 1))
+                      else:
+                          self.st = t; self.sd = 1; self.ss = st
+              def handle_startendtag(self, tag, attrs):
+                  if self.st is None and dict(attrs).get("id") in targets:
+                      st = self.off(); e = self.s.find(">", st)
+                      if e != -1: self.r.append((st, e + 1))
+              def handle_endtag(self, tag):
+                  if self.st is not None and tag.lower() == self.st:
+                      self.sd -= 1
+                      if self.sd == 0:
+                          e = self.s.find(">", self.off())
+                          if e != -1: self.r.append((self.ss, e + 1))
+                          self.st = None; self.ss = None
+          sp = Stripper(src); sp.feed(src); sp.close()
+          out, cur = [], 0
+          for a, b in sorted(sp.r):
+              if a >= cur: out.append(src[cur:a]); cur = b
+          out.append(src[cur:])
+          res = "".join(out)
+          bt = '  <script src="android-bridge.js"></script>\n'
+          if "android-bridge.js" not in res:
+              res = res.replace("</head>", bt + "</head>", 1) if "</head>" in res else bt + res
+          assert 'id="passwordOverlay"' not in res and 'id="lockBtn"' not in res
+          open(p, "w", encoding="utf-8").write(res)
+          print(f"Stripped {len(sp.r)} lock element(s) from index.html")
+          PY
+          fi
 
       - name: Accept Android SDK licenses
         run: |
@@ -81,31 +166,40 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Configure optional release keystore
+      - name: Configure Play Store release signing keystore
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
           if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ]; then
             echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/_android_build/release.keystore"
             echo "SIGNING_KEYSTORE_PATH=$GITHUB_WORKSPACE/_android_build/release.keystore" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=RELEASE_KEY" >> "$GITHUB_ENV"
+            echo "Play Store upload keystore configured."
+          else
+            echo "SIGNING_MODE=DEBUG_KEY" >> "$GITHUB_ENV"
+            echo "::warning::SIGNING_KEYSTORE_BASE64 is not set. Building with debug key (fine for phone testing; add the 4 signing secrets before uploading .aab to Google Play)."
           fi
 
-      - name: Build installable APK
+      - name: Build Play Store AAB and installable APK
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          gradle -p _android_build/android assembleRelease \
+          gradle -p _android_build/android assembleRelease bundleRelease \
             -PversionCode="${{ github.run_number }}" \
             -PversionName="1.0.${{ github.run_number }}" \
             --no-daemon --stacktrace
           cp _android_build/android/app/build/outputs/apk/release/app-release.apk RajyaKaryaHindi.apk
-          ls -lh RajyaKaryaHindi.apk
+          cp _android_build/android/app/build/outputs/bundle/release/app-release.aab RajyaKaryaHindi.aab
+          echo "=== Build Summary (Signing: $SIGNING_MODE) ==="
+          ls -lh RajyaKaryaHindi.apk RajyaKaryaHindi.aab
 
-      - name: Upload RajyaKaryaHindi.apk
+      - name: Upload RajyaKaryaHindi Play Store AAB & APK
         uses: actions/upload-artifact@v4
         with:
-          name: RajyaKaryaHindi-APK
-          path: RajyaKaryaHindi.apk
+          name: RajyaKaryaHindi-PlayStore-Release
+          path: |
+            RajyaKaryaHindi.aab
+            RajyaKaryaHindi.apk
           retention-days: 90
