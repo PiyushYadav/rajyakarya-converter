@@ -3265,9 +3265,25 @@ function commitEditorSnapshot() {
   updateUndoButtons();
 }
 
-function applyMainDelta(entry, direction, message) {
+function shouldRestoreFocusOnUndo(isEditor, fromKeyboard = false) {
+  if (fromKeyboard || window.innerWidth >= 900) return true;
+  const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
+  if (!isVirtualKeyboardOpen(vh)) return false;
+  if (isEditor) {
+    return document.activeElement === $("fullEditor") ||
+      ((Date.now() - keepFocusTap.ts) < 800 && keepFocusTap.field === "fullEditor");
+  }
+  const active = document.activeElement;
+  const mainFocused = Boolean(active && (active.id === "legacy_text" || active.id === "unicode_text"));
+  const recentMainTap = (Date.now() - keepFocusTap.ts) < 800 &&
+    (keepFocusTap.field === "legacy_text" || keepFocusTap.field === "unicode_text");
+  return mainFocused || Boolean(activeMobileField) || recentMainTap;
+}
+
+function applyMainDelta(entry, direction, message, fromKeyboard = false) {
   if (!entry) return;
   const isUndo = direction === "undo";
+  const shouldFocus = shouldRestoreFocusOnUndo(false, fromKeyboard);
   cancelPendingConversions();
   lastMismatchToast = { field: null, value: "" };
   isProgrammaticEdit = true;
@@ -3290,11 +3306,11 @@ function applyMainDelta(entry, direction, message) {
         legacyLatinSpans = [];
       }
       focusId = entry.activeId;
-      if (focusId && $(focusId)) {
+      if (shouldFocus && focusId && $(focusId)) {
         const el = $(focusId);
         const s = isUndo ? entry.beforeSelStart : entry.afterSelStart;
         const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
-        el.focus();
+        try { el.focus({ preventScroll: true }); } catch (err) { el.focus(); }
         if (typeof s === "number" && typeof e === "number") {
           const maxLen = el.value.length;
           el.setSelectionRange(Math.min(s, maxLen), Math.min(e, maxLen));
@@ -3321,10 +3337,12 @@ function applyMainDelta(entry, direction, message) {
             ? normalizeLatinSpans(savedSpans, nextVal.length)
             : shiftLatinSpansForEdit(legacyLatinSpans, prevVal, nextVal, null, null);
         }
-        el.focus();
-        if (typeof s === "number" && typeof e === "number") {
-          const maxLen = nextVal.length;
-          el.setSelectionRange(Math.min(s, maxLen), Math.min(e, maxLen));
+        if (shouldFocus) {
+          try { el.focus({ preventScroll: true }); } catch (err) { el.focus(); }
+          if (typeof s === "number" && typeof e === "number") {
+            const maxLen = nextVal.length;
+            el.setSelectionRange(Math.min(s, maxLen), Math.min(e, maxLen));
+          }
         }
       }
       // Keep opposite pane / QuickView synced when Auto: On; leave converted text untouched when Auto: Off
@@ -3358,21 +3376,21 @@ function applyMainDelta(entry, direction, message) {
   flash(message);
 }
 
-function performUndo() {
+function performUndo(fromKeyboard = false) {
   if (!mainHistory.canUndo()) return;
   draftNeedsFreshStart = false;
   const entry = mainHistory.undo();
   if (!entry) return;
   const remaining = mainHistory.index + 1;
-  applyMainDelta(entry, "undo", remaining > 0 ? `Undone (${remaining} left)` : "Undone (start)");
+  applyMainDelta(entry, "undo", remaining > 0 ? `Undone (${remaining} left)` : "Undone (start)", fromKeyboard);
 }
 
-function performRedo() {
+function performRedo(fromKeyboard = false) {
   if (!mainHistory.canRedo()) return;
   const entry = mainHistory.redo();
   if (!entry) return;
   const ahead = mainHistory.stack.length - 1 - mainHistory.index;
-  applyMainDelta(entry, "redo", ahead > 0 ? `Redone (${ahead} left)` : "Redone");
+  applyMainDelta(entry, "redo", ahead > 0 ? `Redone (${ahead} left)` : "Redone", fromKeyboard);
 }
 
 function applyEditorFontSize(sizeKey, save = true) {
@@ -3719,8 +3737,9 @@ function syncEditorScriptOnOpen() {
   return false;
 }
 
-function applyEditorSnapshot(snap, message) {
+function applyEditorSnapshot(snap, message, fromKeyboard = false) {
   if (!snap) return;
+  const shouldFocus = shouldRestoreFocusOnUndo(true, fromKeyboard);
   preComposeEditorState = null;
   isProgrammaticEdit = true;
   try {
@@ -3728,9 +3747,12 @@ function applyEditorSnapshot(snap, message) {
     fullEditor.value = snap.value;
     editorLatinSpans = snap.field === "legacy_text" ? normalizeLatinSpans(snap.latinSpans, snap.value.length) : [];
     applyEditorFieldUI(snap.field, snap.headerKind || "editor");
-    fullEditor.focus();
-    if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
-      fullEditor.setSelectionRange(snap.selStart, snap.selEnd);
+    if (shouldFocus) {
+      try { fullEditor.focus({ preventScroll: true }); } catch (err) { fullEditor.focus(); }
+      if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
+        const maxLen = fullEditor.value.length;
+        fullEditor.setSelectionRange(Math.min(snap.selStart, maxLen), Math.min(snap.selEnd, maxLen));
+      }
     }
     syncKnownEditorState();
     editorCount();
@@ -3745,20 +3767,20 @@ function applyEditorSnapshot(snap, message) {
   flash(message);
 }
 
-function performEditorUndo() {
+function performEditorUndo(fromKeyboard = false) {
   if (flushPendingEditorCompositionUpgrade()) {
     editorHistory.commit(captureEditorState());
   }
   const snap = editorHistory.undo(() => captureEditorState());
   if (!snap) return;
-  applyEditorSnapshot(snap, editorHistory.index > 0 ? `Undone (${editorHistory.index} left)` : "Undone (start)");
+  applyEditorSnapshot(snap, editorHistory.index > 0 ? `Undone (${editorHistory.index} left)` : "Undone (start)", fromKeyboard);
 }
 
-function performEditorRedo() {
+function performEditorRedo(fromKeyboard = false) {
   const snap = editorHistory.redo();
   if (!snap) return;
   const ahead = editorHistory.stack.length - 1 - editorHistory.index;
-  applyEditorSnapshot(snap, ahead > 0 ? `Redone (${ahead} left)` : "Redone");
+  applyEditorSnapshot(snap, ahead > 0 ? `Redone (${ahead} left)` : "Redone", fromKeyboard);
 }
 
 // Auto-convert helpers (card Clear buttons appear only when Auto: Off; Copy becomes Primary CTA when Auto: On)
@@ -6050,8 +6072,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   bindKeepMobileFocus($("undo"));
   bindKeepMobileFocus($("redo"));
-  $("undo").addEventListener("click", performUndo);
-  $("redo").addEventListener("click", performRedo);
+  $("undo").addEventListener("click", () => performUndo(false));
+  $("redo").addEventListener("click", () => performRedo(false));
 
   document.querySelectorAll("[data-clear]").forEach(b => {
     if (b.dataset.clear !== "fullEditor") {
@@ -6125,8 +6147,23 @@ document.addEventListener("DOMContentLoaded", () => {
   $("editorBack").addEventListener("click", discardAndCloseEditor);
   $("editorDone").addEventListener("click", saveAndCloseEditor);
   $("editorConvert").addEventListener("click", convertFromEditor);
-  $("editorUndo").addEventListener("click", performEditorUndo);
-  $("editorRedo").addEventListener("click", performEditorRedo);
+  [$("editorUndo"), $("editorRedo")].forEach(btn => {
+    if (!btn) return;
+    btn.addEventListener("mousedown", e => {
+      const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
+      if (window.innerWidth >= 900 || isVirtualKeyboardOpen(vh)) {
+        e.preventDefault();
+      }
+    });
+    btn.addEventListener("touchstart", () => {
+      const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
+      if (isVirtualKeyboardOpen(vh) && document.activeElement === $("fullEditor")) {
+        keepFocusTap = { field: "fullEditor", ts: Date.now() };
+      }
+    }, { passive: true });
+  });
+  $("editorUndo").addEventListener("click", () => performEditorUndo(false));
+  $("editorRedo").addEventListener("click", () => performEditorRedo(false));
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText($("fullEditor").value));
   $("editorFindBtn").addEventListener("click", () => {
@@ -6259,13 +6296,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (key === "z" && !e.shiftKey) {
       if (inFindInput) return;
       e.preventDefault();
-      if (editorOpen) performEditorUndo();
-      else performUndo();
+      if (editorOpen) performEditorUndo(true);
+      else performUndo(true);
     } else if (key === "y" || (key === "z" && e.shiftKey)) {
       if (inFindInput) return;
       e.preventDefault();
-      if (editorOpen) performEditorRedo();
-      else performRedo();
+      if (editorOpen) performEditorRedo(true);
+      else performRedo(true);
     } else if (key === "enter") {
       if (inFindInput) return;
       e.preventDefault();
