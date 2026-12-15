@@ -10,7 +10,8 @@ const RECENT_KEY = "rajyakaryahindi-recent";
 const MAX_RECENT = 10;
 const MAX_HISTORY = 100;
 const TYPING_PAUSE_MS = 600;
-const WORD_BREAK_RE = /[\s।.,?!;:\-()\[\]{}"'\/\\]/;
+const SPACE_ONLY_RE = /^[ \u00A0]+$/;
+const UNICODE_WORD_BREAK_RE = /[।॥.,?!;:\-()\[\]{}"'\/\\]/;
 // Optically matched S/M/L/XL sizes (DevLys 010 cap height is 516/1000 vs Unicode ~622/1000 => ~1.21x)
 const EDITOR_FONT_SIZES = {
   S:  { unicode: 18, legacy: 22 },
@@ -2959,6 +2960,28 @@ function setAppHeight() {
   syncWorkspaceScroll();
 }
 
+function classifyTypingInput(inputEvent, isLegacy) {
+  const inputType = (inputEvent && inputEvent.inputType) || "";
+  const data = inputEvent && typeof inputEvent.data === "string" ? inputEvent.data : "";
+  const isDelete = inputType.startsWith("delete");
+  const isPasteOrCut = inputType === "insertFromPaste" || inputType === "insertFromDrop" || inputType === "deleteByCut";
+  const isLineBreak = inputType === "insertLineBreak" || inputType === "insertParagraph" || /[\r\n]/.test(data);
+  const isSpaceOnly = !isDelete && !isPasteOrCut && !isLineBreak && !(inputEvent && inputEvent.isComposing) && Boolean(data) && SPACE_ONLY_RE.test(data);
+  const isBulk = isPasteOrCut || (!isSpaceOnly && data.length > 1);
+  // In DevLys 010, ASCII punctuation keys (;, ', ", /, [, ,, ., ?, :) are normal Hindi letters—do not split words on them
+  const isPunctBreak = !isDelete && !isLegacy && Boolean(data) && UNICODE_WORD_BREAK_RE.test(data);
+  const isWordBreak = isBulk || isLineBreak || isPunctBreak;
+  return {
+    data,
+    editKind: isDelete ? "delete" : "insert",
+    isDelete,
+    isPasteOrCut,
+    isLineBreak,
+    isSpaceOnly,
+    isWordBreak
+  };
+}
+
 // Bounded MS Word-style Undo / Redo history manager
 function createHistoryManager(equalsFn) {
   return {
@@ -2966,21 +2989,26 @@ function createHistoryManager(equalsFn) {
     index: -1,
     timer: null,
     pending: false,
+    pendingHasContent: false,
+    canAbsorbSpace: false,
     lastField: null,
     lastEditKind: null,
     init(state) {
       clearTimeout(this.timer);
       this.timer = null;
       this.pending = false;
+      this.pendingHasContent = false;
+      this.canAbsorbSpace = false;
       this.lastField = null;
       this.lastEditKind = null;
       this.stack = [state];
       this.index = 0;
     },
-    commit(state) {
+    commit(state, options) {
       clearTimeout(this.timer);
       this.timer = null;
       this.pending = false;
+      this.pendingHasContent = false;
       const cur = this.stack[this.index];
       if (cur && equalsFn(cur, state)) return false;
       this.stack.length = this.index + 1;
@@ -2989,6 +3017,7 @@ function createHistoryManager(equalsFn) {
         this.stack.shift();
       }
       this.index = this.stack.length - 1;
+      this.canAbsorbSpace = Boolean(options && options.canAbsorbSpace);
       return true;
     },
     replaceCurrent(state) {
@@ -2999,61 +3028,131 @@ function createHistoryManager(equalsFn) {
       }
     },
     canUndo() {
-      return this.index > 0 || this.pending;
+      return this.index > 0 || (this.pending && this.pendingHasContent);
     },
     canRedo() {
-      return this.index >= 0 && this.index < this.stack.length - 1;
+      return !(this.pending && this.pendingHasContent) && this.index >= 0 && this.index < this.stack.length - 1;
     },
     undo(getCurrentState) {
-      if (this.pending && getCurrentState) {
-        this.commit(getCurrentState());
+      if (this.pending) {
+        if (this.pendingHasContent && getCurrentState) {
+          this.commit(getCurrentState());
+        } else {
+          clearTimeout(this.timer);
+          this.timer = null;
+          this.pending = false;
+          this.pendingHasContent = false;
+        }
       }
       if (this.index <= 0) return null;
       this.index -= 1;
       this.lastEditKind = null;
+      this.canAbsorbSpace = false;
       return this.stack[this.index];
     },
     redo() {
-      if (this.index < 0 || this.index >= this.stack.length - 1) return null;
+      if ((this.pending && this.pendingHasContent) || this.index < 0 || this.index >= this.stack.length - 1) return null;
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.pending = false;
+      this.pendingHasContent = false;
       this.index += 1;
       this.lastEditKind = null;
+      this.canAbsorbSpace = false;
       return this.stack[this.index];
     },
-    recordTyping(getCurrentState, inputEvent, fieldId, onCommit) {
-      const inputType = (inputEvent && inputEvent.inputType) || "";
-      const data = inputEvent && typeof inputEvent.data === "string" ? inputEvent.data : "";
-      const isDelete = inputType.startsWith("delete");
-      const isBulk = inputType === "insertFromPaste" || inputType === "insertFromDrop" || inputType === "deleteByCut" || data.length > 1;
-      const editKind = isDelete ? "delete" : "insert";
+    recordTyping(getCurrentState, inputEvent, fieldId, onCommit, isLegacy = false, prevSnap = null) {
+      const info = classifyTypingInput(inputEvent, isLegacy);
+      const nextState = getCurrentState();
+      const replacedSelection = prevSnap
+        ? (prevSnap.selStart !== prevSnap.selEnd || nextState.value.length !== prevSnap.value.length + info.data.length)
+        : false;
+      const isPlainSpace = info.isSpaceOnly && !replacedSelection;
 
-      if (this.pending && (this.lastField !== fieldId || this.lastEditKind !== editKind)) {
-        this.commit(getCurrentState());
+      if (isPlainSpace) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        if (this.pending && this.pendingHasContent) {
+          this.lastField = fieldId;
+          this.commit(nextState, { canAbsorbSpace: this.lastEditKind === "insert" });
+          if (onCommit) onCommit();
+          return;
+        }
+        if (
+          !this.pending &&
+          this.canAbsorbSpace &&
+          this.lastField === fieldId &&
+          this.index > 0 &&
+          this.index === this.stack.length - 1
+        ) {
+          const cur = this.stack[this.index];
+          const expectedVal = cur.value.slice(0, cur.selStart) + info.data + cur.value.slice(cur.selEnd);
+          if (
+            cur.field === nextState.field &&
+            cur.headerKind === nextState.headerKind &&
+            nextState.value === expectedVal &&
+            nextState.selStart === cur.selStart + info.data.length
+          ) {
+            this.stack[this.index] = nextState;
+            return;
+          }
+        }
+        this.lastField = fieldId;
+        this.lastEditKind = "insert";
+        this.pending = true;
+        this.pendingHasContent = false;
+        return;
+      }
+
+      if (this.pending && !this.pendingHasContent) {
+        if (info.isDelete && this.lastField === fieldId) {
+          const cur = this.stack[this.index];
+          if (cur && equalsFn(cur, nextState)) {
+            clearTimeout(this.timer);
+            this.timer = null;
+            this.pending = false;
+            this.pendingHasContent = false;
+            this.lastEditKind = null;
+            return;
+          }
+          if (cur && nextState.value.length > cur.value.length && nextState.value.startsWith(cur.value) && SPACE_ONLY_RE.test(nextState.value.slice(cur.value.length))) {
+            return;
+          }
+        }
+        if (this.lastField !== fieldId) {
+          this.pending = false;
+          this.pendingHasContent = false;
+        }
+      } else if (this.pending && (this.lastField !== fieldId || this.lastEditKind !== info.editKind)) {
+        this.commit(nextState, { canAbsorbSpace: false });
         if (onCommit) onCommit();
       }
 
+      const allowAbsorb = !info.isDelete && !info.isPasteOrCut && !info.isLineBreak;
       this.lastField = fieldId;
-      this.lastEditKind = editKind;
+      this.lastEditKind = info.editKind;
       this.pending = true;
+      this.pendingHasContent = true;
       clearTimeout(this.timer);
 
-      const isWordBreak = isBulk || inputType === "insertLineBreak" || inputType === "insertParagraph" || (data && WORD_BREAK_RE.test(data));
-      if (isWordBreak) {
-        this.commit(getCurrentState());
+      if (info.isWordBreak) {
+        this.commit(nextState, { canAbsorbSpace: allowAbsorb });
         if (onCommit) onCommit();
       } else {
         this.timer = setTimeout(() => {
-          this.commit(getCurrentState());
+          this.commit(getCurrentState(), { canAbsorbSpace: allowAbsorb });
           if (onCommit) onCommit();
         }, TYPING_PAUSE_MS);
       }
     },
     flush(getCurrentState) {
-      if (this.pending && getCurrentState) {
-        this.commit(getCurrentState());
+      if (this.pending && this.pendingHasContent && getCurrentState) {
+        this.commit(getCurrentState(), { canAbsorbSpace: false });
       }
       clearTimeout(this.timer);
       this.timer = null;
       this.pending = false;
+      this.pendingHasContent = false;
       this.lastEditKind = null;
     }
   };
@@ -3117,11 +3216,13 @@ function createMainDeltaHistory() {
       if (!this.pending) return;
       const p = this.pending;
       this.pending = null;
+      if (!p.hasContent) return;
       this.commitEntry({
         kind: "field",
         field: p.field,
         before: p.before,
         after: p.after,
+        canAbsorbSpace: Boolean(p.canAbsorbSpace),
         beforeLatinSpans: p.beforeLatinSpans,
         afterLatinSpans: p.afterLatinSpans,
         beforeSelStart: p.beforeSelStart,
@@ -3131,10 +3232,10 @@ function createMainDeltaHistory() {
       });
     },
     canUndo() {
-      return this.index >= 0 || Boolean(this.pending && this.pending.before !== this.pending.after);
+      return this.index >= 0 || Boolean(this.pending && this.pending.hasContent && this.pending.before !== this.pending.after);
     },
     canRedo() {
-      return !this.pending && this.index < this.stack.length - 1;
+      return !(this.pending && this.pending.hasContent) && this.index < this.stack.length - 1;
     },
     undo() {
       if (this.pending) {
@@ -3146,27 +3247,114 @@ function createMainDeltaHistory() {
       return entry;
     },
     redo() {
-      if (this.pending || this.index >= this.stack.length - 1) return null;
+      if ((this.pending && this.pending.hasContent) || this.index >= this.stack.length - 1) return null;
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.pending = null;
       this.index += 1;
       return this.stack[this.index];
     },
     recordTyping(fieldId, prevSnap, nextSnap, inputEvent, onCommit) {
       if (!prevSnap || !nextSnap || prevSnap.value === nextSnap.value) return;
-      const inputType = (inputEvent && inputEvent.inputType) || "";
-      const data = inputEvent && typeof inputEvent.data === "string" ? inputEvent.data : "";
-      const isDelete = inputType.startsWith("delete");
-      const isBulk = inputType === "insertFromPaste" || inputType === "insertFromDrop" || inputType === "deleteByCut" || data.length > 1;
-      const editKind = isDelete ? "delete" : "insert";
+      const info = classifyTypingInput(inputEvent, fieldId === "legacy_text");
+      const replacedSelection = prevSnap.selStart !== prevSnap.selEnd ||
+        nextSnap.value.length !== prevSnap.value.length + info.data.length;
+      const isPlainSpace = info.isSpaceOnly && !replacedSelection;
 
-      if (this.pending && (this.pending.field !== fieldId || this.pending.editKind !== editKind)) {
+      if (isPlainSpace) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        if (this.pending && this.pending.field === fieldId && this.pending.hasContent) {
+          this.pending.after = nextSnap.value;
+          this.pending.afterLatinSpans = nextSnap.latinSpans || null;
+          this.pending.afterSelStart = nextSnap.selStart;
+          this.pending.afterSelEnd = nextSnap.selEnd;
+          this.pending.canAbsorbSpace = this.pending.editKind === "insert";
+          this.flush();
+          if (onCommit) onCommit();
+          return;
+        }
+        if (this.pending && this.pending.field === fieldId && !this.pending.hasContent) {
+          this.pending.after = nextSnap.value;
+          this.pending.afterLatinSpans = nextSnap.latinSpans || null;
+          this.pending.afterSelStart = nextSnap.selStart;
+          this.pending.afterSelEnd = nextSnap.selEnd;
+          return;
+        }
+        if (this.pending && this.pending.field !== fieldId) {
+          this.flush();
+          if (onCommit) onCommit();
+        }
+        const top = this.index >= 0 && this.index === this.stack.length - 1 ? this.stack[this.index] : null;
+        if (
+          top &&
+          top.kind === "field" &&
+          top.canAbsorbSpace &&
+          top.field === fieldId &&
+          top.after === prevSnap.value &&
+          top.afterSelStart === prevSnap.selStart &&
+          top.afterSelEnd === prevSnap.selEnd
+        ) {
+          top.after = nextSnap.value;
+          top.afterLatinSpans = nextSnap.latinSpans || null;
+          top.afterSelStart = nextSnap.selStart;
+          top.afterSelEnd = nextSnap.selEnd;
+          return;
+        }
+        this.pending = {
+          field: fieldId,
+          editKind: "insert",
+          hasContent: false,
+          canAbsorbSpace: false,
+          before: prevSnap.value,
+          after: nextSnap.value,
+          beforeLatinSpans: prevSnap.latinSpans || null,
+          afterLatinSpans: nextSnap.latinSpans || null,
+          beforeSelStart: prevSnap.selStart,
+          beforeSelEnd: prevSnap.selEnd,
+          afterSelStart: nextSnap.selStart,
+          afterSelEnd: nextSnap.selEnd
+        };
+        return;
+      }
+
+      if (this.pending && !this.pending.hasContent) {
+        if (this.pending.field === fieldId && info.isDelete) {
+          if (nextSnap.value === this.pending.before) {
+            clearTimeout(this.timer);
+            this.timer = null;
+            this.pending = null;
+            return;
+          }
+          if (nextSnap.value.length > this.pending.before.length && nextSnap.value.startsWith(this.pending.before) && SPACE_ONLY_RE.test(nextSnap.value.slice(this.pending.before.length))) {
+            this.pending.after = nextSnap.value;
+            this.pending.afterLatinSpans = nextSnap.latinSpans || null;
+            this.pending.afterSelStart = nextSnap.selStart;
+            this.pending.afterSelEnd = nextSnap.selEnd;
+            return;
+          }
+          this.pending.editKind = "delete";
+          this.pending.hasContent = true;
+          this.pending.canAbsorbSpace = false;
+          this.pending.after = nextSnap.value;
+          this.pending.afterLatinSpans = nextSnap.latinSpans || null;
+          this.pending.afterSelStart = nextSnap.selStart;
+          this.pending.afterSelEnd = nextSnap.selEnd;
+        } else if (this.pending.field !== fieldId) {
+          this.pending = null;
+        }
+      } else if (this.pending && (this.pending.field !== fieldId || this.pending.editKind !== info.editKind)) {
         this.flush();
         if (onCommit) onCommit();
       }
 
+      const allowAbsorb = !info.isDelete && !info.isPasteOrCut && !info.isLineBreak;
       if (!this.pending) {
         this.pending = {
           field: fieldId,
-          editKind,
+          editKind: info.editKind,
+          hasContent: true,
+          canAbsorbSpace: allowAbsorb,
           before: prevSnap.value,
           after: nextSnap.value,
           beforeLatinSpans: prevSnap.latinSpans || null,
@@ -3177,6 +3365,8 @@ function createMainDeltaHistory() {
           afterSelEnd: nextSnap.selEnd
         };
       } else {
+        this.pending.hasContent = true;
+        this.pending.canAbsorbSpace = allowAbsorb;
         this.pending.after = nextSnap.value;
         this.pending.afterLatinSpans = nextSnap.latinSpans || null;
         this.pending.afterSelStart = nextSnap.selStart;
@@ -3184,8 +3374,7 @@ function createMainDeltaHistory() {
       }
 
       clearTimeout(this.timer);
-      const isWordBreak = isBulk || inputType === "insertLineBreak" || inputType === "insertParagraph" || (data && WORD_BREAK_RE.test(data));
-      if (isWordBreak) {
+      if (info.isWordBreak) {
         this.flush();
         if (onCommit) onCommit();
       } else {
@@ -5992,7 +6181,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const holdForCompositionEnd = activeField === "legacy_text" &&
         (HAS_DEVANAGARI_RE.test($("fullEditor").value) || editorLatinSpans.length > 0);
       if (!holdForCompositionEnd) {
-        editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
+        editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons, activeField === "legacy_text");
         updateUndoButtons();
       }
       return;
@@ -6006,7 +6195,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
-    editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons);
+    editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons, activeField === "legacy_text", prevSnap);
     updateUndoButtons();
   });
   $("fullEditor").addEventListener("compositionend", () => {
