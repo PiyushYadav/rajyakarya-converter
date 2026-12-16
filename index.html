@@ -35,6 +35,14 @@
       <span class="brand-pill">DevLys 010 ↔ Unicode</span>
     </div>
     <div class="header-actions">
+      <button type="button" id="aboutBtn" class="header-btn" aria-label="About and legal information" aria-haspopup="dialog" title="About &amp; Legal">
+        <svg class="header-btn-ic" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/>
+          <line x1="12" y1="11" x2="12" y2="16.5"/>
+          <circle cx="12" cy="7.5" r="1" fill="currentColor" stroke="none"/>
+        </svg>
+        <span class="header-btn-label">About</span>
+      </button>
       <button type="button" id="themeToggle" class="header-btn" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
         <span id="themeIcon" class="theme-glyph" aria-hidden="true">☾</span>
         <span id="themeLabel" class="header-btn-label">Dark</span>
@@ -313,6 +321,133 @@
       </div>
     </div>
     <div id="recentList" class="recent-list" role="list"></div>
+  </div>
+</div>
+
+<div id="aboutOverlay" class="about-overlay" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" aria-hidden="true">
+  <div class="about-sheet">
+    <div class="about-header">
+      <strong id="aboutTitle">About &amp; Legal</strong>
+      <button type="button" id="aboutClose" class="icon-btn" aria-label="Close about and legal" title="Close (Esc)">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="about-tabs" role="tablist" aria-label="About and legal sections">
+      <button type="button" id="aboutTabOverview" class="about-tab active" role="tab" data-about-tab="overview" aria-controls="aboutPanelOverview" aria-selected="true">About</button>
+      <button type="button" id="aboutTabPrivacy" class="about-tab" role="tab" data-about-tab="privacy" aria-controls="aboutPanelPrivacy" aria-selected="false" tabindex="-1">Privacy Policy</button>
+      <button type="button" id="aboutTabLicense" class="about-tab" role="tab" data-about-tab="license" aria-controls="aboutPanelLicense" aria-selected="false" tabindex="-1">License</button>
+    </div>
+
+    <div id="aboutBody" class="about-body">
+      <section id="aboutPanelOverview" class="about-panel" role="tabpanel" aria-labelledby="aboutTabOverview">
+        <div class="about-hero">
+          <div class="about-hero-title">राज्यकार्य हिंदी<sup class="brand-tm">TM</sup></div>
+          <div class="about-hero-sub">राज्यकार्य: DevLys &amp; Unicode</div>
+          <div class="about-badges">
+            <span class="about-badge about-badge-ok">100% Offline</span>
+            <span class="about-badge">No Ads</span>
+            <span class="about-badge">No Data Collected</span>
+          </div>
+        </div>
+
+        <dl class="about-meta-list">
+          <div class="about-meta-row">
+            <dt>Developer</dt>
+            <dd>Priyanka Meena</dd>
+          </div>
+          <div class="about-meta-row">
+            <dt>Support Email</dt>
+            <dd class="about-email-cell">
+              <span class="about-email-text">priyanka.meena.200394@gmail.com</span>
+              <button type="button" id="aboutCopyEmail" class="about-copy-email" aria-label="Copy support email">
+                <span class="copy-label">Copy</span>
+              </button>
+            </dd>
+          </div>
+          <div class="about-meta-row">
+            <dt>Package ID</dt>
+            <dd><code>com.rajyakarya.converter</code></dd>
+          </div>
+          <div class="about-meta-row">
+            <dt>Conversion</dt>
+            <dd>Bidirectional DevLys 010 ↔ Unicode (Mangal)</dd>
+          </div>
+        </dl>
+
+        <div class="about-disclaimer">
+          <strong>Independent Utility Disclaimer:</strong> राज्यकार्य हिंदी (RajyaKaryaHindi) is an independent productivity utility for Hindi typing and font conversion and is not affiliated with, endorsed by, or associated with any government entity.
+        </div>
+
+        <div class="about-quick-links">
+          <button type="button" id="aboutJumpPrivacy" class="about-link-btn">Privacy Policy</button>
+          <button type="button" id="aboutJumpLicense" class="about-link-btn">Software License</button>
+        </div>
+
+        <p class="about-copyright">&copy; 2026 Priyanka Meena. All Rights Reserved.</p>
+      </section>
+
+      <section id="aboutPanelPrivacy" class="about-panel about-doc" role="tabpanel" aria-labelledby="aboutTabPrivacy" hidden>
+        <h2>Privacy Policy</h2>
+        <p class="about-doc-meta">Effective Date: December 16, 2026 &middot; Developer: Priyanka Meena &middot; Package: <code>com.rajyakarya.converter</code></p>
+        <p><strong>राज्यकार्य: DevLys &amp; Unicode</strong> (राज्यकार्य हिंदी / RajyaKaryaHindi) is developed by <strong>Priyanka Meena</strong> as an independent, offline Hindi font conversion utility for converting text between legacy <strong>DevLys 010</strong> and <strong>Unicode (Mangal)</strong>. This Privacy Policy explains how the app handles your information.</p>
+
+        <h3>1. Information We Do Not Collect or Share</h3>
+        <ul>
+          <li><strong>No personal or sensitive data collected:</strong> We do not collect, store on servers, sell, or share your name, email address, phone number, location, contacts, device identifiers, usage analytics, or crash telemetry.</li>
+          <li><strong>100% local text processing:</strong> All DevLys 010 and Unicode (Mangal) text conversions occur strictly on your device. No text you type, paste, edit, search, or convert is ever uploaded or transmitted to any external server.</li>
+          <li><strong>No network permission or third-party SDKs:</strong> The Android app does not request the <code>INTERNET</code> permission and contains no third-party advertising, tracking, or analytics SDKs.</li>
+        </ul>
+
+        <h3>2. Local On-Device Storage, Retention &amp; Deletion</h3>
+        <p>To support your editing workflow offline, राज्यकार्य हिंदी stores only your active working draft, up to 10 recent draft snapshots, and interface preferences (Light/Dark theme, Auto-convert toggle, Quick View preference, and editor text size) strictly within your device's private, sandboxed app storage (<code>localStorage</code>).</p>
+        <p><strong>Retention &amp; Deletion:</strong> Local drafts and preferences remain on your device only until you remove them. You can permanently delete them at any time via <strong>Clear All</strong>, <strong>Recent &rarr; Clear History</strong>, or by clearing app storage / uninstalling the app in Android settings. Because we do not maintain user accounts or remote servers, no remote data exists to delete.</p>
+
+        <h3>3. Data Security</h3>
+        <p>All app data remains isolated inside Android's private application sandbox and is never transmitted over any network, eliminating server-side exposure or network interception risks.</p>
+
+        <h3>4. Clipboard &amp; Share Interactions</h3>
+        <ul>
+          <li><strong>Clipboard:</strong> The app reads from or writes to the system clipboard only when you explicitly tap <strong>Paste</strong> or <strong>Copy</strong>.</li>
+          <li><strong>Share:</strong> When you tap <strong>Share</strong>, your chosen text is handed directly to the standard Android share sheet so you can send it to an app of your choice.</li>
+        </ul>
+
+        <h3>5. Children's Privacy</h3>
+        <p>राज्यकार्य हिंदी is a general productivity utility intended for users aged 13 and older and does not knowingly collect personal information from children. If a parent or guardian believes a child has shared personal information with us via email, please contact us so we can promptly delete that correspondence.</p>
+
+        <h3>6. Changes &amp; Contact</h3>
+        <p>If app practices change in a future update, this Privacy Policy will be updated with a new effective date before those changes take effect.</p>
+        <p><strong>Developer:</strong> Priyanka Meena &middot; <strong>Email:</strong> priyanka.meena.200394@gmail.com</p>
+      </section>
+
+      <section id="aboutPanelLicense" class="about-panel about-doc" role="tabpanel" aria-labelledby="aboutTabLicense" hidden>
+        <h2>Proprietary Software License &amp; EULA</h2>
+        <p class="about-doc-meta">Copyright &copy; 2026 Priyanka Meena. All Rights Reserved.</p>
+
+        <h3>1. Ownership &amp; All Rights Reserved</h3>
+        <p>This software—including all source code, compiled binaries (.apk, .aab), user interface designs, graphics, icons, layouts, documentation, and branding ("Software")—is the proprietary, confidential property of Priyanka Meena ("Developer"). This Software is <strong>NOT open source</strong>. All rights not expressly granted in this License are strictly reserved by the Developer.</p>
+
+        <h3>2. End-User License Grant</h3>
+        <p>Subject to your compliance with this License, the Developer grants you a limited, non-exclusive, non-transferable, revocable license to download, install, and use the official compiled version of the Software distributed via Google Play or authorized channels for personal, educational, or internal office Hindi font conversion.</p>
+
+        <h3>3. Restrictions</h3>
+        <ul>
+          <li>You may not copy, reproduce, publish, redistribute, sublicense, sell, rent, lease, or make the Software or its source code available to any third party.</li>
+          <li>You may not modify, adapt, translate, or create derivative works based on the Software or its source code.</li>
+          <li>You may not reverse engineer, decompile, disassemble, or attempt to extract the source code, conversion tables, or proprietary logic from the compiled application.</li>
+          <li>You may not remove, obscure, or alter any copyright, trademark (राज्यकार्य हिंदी TM), or proprietary notices, or re-upload/repackage the Software on any app store, website, or software archive.</li>
+        </ul>
+
+        <h3>4. Third-Party Components</h3>
+        <p>Third-party components (such as AndroidX libraries licensed under the Apache License 2.0 and legacy Devanagari font resources) remain the property of their respective copyright holders and are governed by their own applicable licenses.</p>
+
+        <h3>5. Disclaimer of Warranty &amp; Limitation of Liability</h3>
+        <p>The Software is provided "AS IS" and "AS AVAILABLE", without warranty of any kind. You are responsible for verifying all converted text before official, legal, or commercial use. To the maximum extent permitted by applicable law, the Developer shall not be liable for any indirect, incidental, special, consequential, or punitive damages, or any loss of data, documents, or profits arising out of your use of the Software.</p>
+
+        <h3>6. Termination, Governing Law &amp; Contact</h3>
+        <p>Your rights terminate automatically if you fail to comply with any term herein. Governed by the laws of India. Licensing inquiries: <strong>Priyanka Meena — priyanka.meena.200394@gmail.com</strong></p>
+      </section>
+    </div>
   </div>
 </div>
 

@@ -26,6 +26,7 @@ let preComposeEditorState = null;
 let currentEditorSize = "M";
 let lastFocusedBeforeEditor = null;
 let lastFocusedBeforeRecent = null;
+let lastFocusedBeforeAbout = null;
 let editorSnapshotBeforeOpen = null;
 let mismatchCheckTimer = null;
 let lastMismatchToast = { field: null, value: "" };
@@ -160,14 +161,19 @@ function syncInertState() {
   const landscapeLocked = document.body.classList.contains("phone-landscape-locked");
   const editorOpen = $("editorOverlay").classList.contains("open");
   const recentOpen = $("recentOverlay").classList.contains("open");
-  setBackgroundInert(landscapeLocked || editorOpen || recentOpen);
+  const aboutOverlay = $("aboutOverlay");
+  const aboutOpen = Boolean(aboutOverlay && aboutOverlay.classList.contains("open"));
+  setBackgroundInert(landscapeLocked || editorOpen || recentOpen || aboutOpen);
   const editorOverlay = $("editorOverlay");
   if (editorOverlay) {
-    editorOverlay.inert = landscapeLocked || (editorOpen && recentOpen);
+    editorOverlay.inert = landscapeLocked || (editorOpen && (recentOpen || aboutOpen));
   }
   const recentOverlay = $("recentOverlay");
   if (recentOverlay) {
-    recentOverlay.inert = landscapeLocked;
+    recentOverlay.inert = landscapeLocked || (recentOpen && aboutOpen);
+  }
+  if (aboutOverlay) {
+    aboutOverlay.inert = landscapeLocked;
   }
 }
 
@@ -565,7 +571,8 @@ function bindKeepMobileFocus(btn) {
 function restoreMobileFocusIfNeeded(preferredFieldId) {
   if (
     ($("editorOverlay") && $("editorOverlay").classList.contains("open")) ||
-    ($("recentOverlay") && $("recentOverlay").classList.contains("open"))
+    ($("recentOverlay") && $("recentOverlay").classList.contains("open")) ||
+    ($("aboutOverlay") && $("aboutOverlay").classList.contains("open"))
   ) {
     return;
   }
@@ -4408,6 +4415,49 @@ function closeRecentModal(restoreFocus = true) {
   lastFocusedBeforeRecent = null;
 }
 
+function setAboutTab(tabName) {
+  const tabs = document.querySelectorAll("#aboutOverlay .about-tab");
+  const panels = {
+    overview: $("aboutPanelOverview"),
+    privacy: $("aboutPanelPrivacy"),
+    license: $("aboutPanelLicense")
+  };
+  const activeKey = panels[tabName] ? tabName : "overview";
+  tabs.forEach(btn => {
+    const isActive = btn.dataset.aboutTab === activeKey;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", String(isActive));
+    btn.tabIndex = isActive ? 0 : -1;
+  });
+  Object.keys(panels).forEach(key => {
+    if (panels[key]) panels[key].hidden = key !== activeKey;
+  });
+  if ($("aboutBody")) $("aboutBody").scrollTop = 0;
+}
+
+function openAboutModal(initialTab = "overview") {
+  const overlay = $("aboutOverlay");
+  if (!overlay) return;
+  lastFocusedBeforeAbout = document.activeElement;
+  setAboutTab(initialTab);
+  overlay.classList.add("open");
+  overlay.setAttribute("aria-hidden", "false");
+  syncInertState();
+  if ($("aboutClose")) $("aboutClose").focus();
+}
+
+function closeAboutModal(restoreFocus = true) {
+  const overlay = $("aboutOverlay");
+  if (!overlay) return;
+  overlay.classList.remove("open");
+  overlay.setAttribute("aria-hidden", "true");
+  syncInertState();
+  if (restoreFocus && lastFocusedBeforeAbout && typeof lastFocusedBeforeAbout.focus === "function") {
+    lastFocusedBeforeAbout.focus();
+  }
+  lastFocusedBeforeAbout = null;
+}
+
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves & smart-routes)
 function openEditor(id) {
   draftNeedsFreshStart = false;
@@ -6048,6 +6098,39 @@ document.addEventListener("DOMContentLoaded", () => {
   $("recentOverlay").addEventListener("click", e => {
     if (e.target === $("recentOverlay")) closeRecentModal();
   });
+  if ($("aboutBtn")) {
+    $("aboutBtn").addEventListener("click", () => openAboutModal("overview"));
+  }
+  if ($("aboutClose")) {
+    $("aboutClose").addEventListener("click", () => closeAboutModal());
+  }
+  if ($("aboutOverlay")) {
+    $("aboutOverlay").addEventListener("click", e => {
+      if (e.target === $("aboutOverlay")) closeAboutModal();
+    });
+    const aboutTabs = Array.from(document.querySelectorAll("#aboutOverlay .about-tab"));
+    aboutTabs.forEach((btn, idx) => {
+      btn.addEventListener("click", () => setAboutTab(btn.dataset.aboutTab));
+      btn.addEventListener("keydown", e => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        e.preventDefault();
+        const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + aboutTabs.length) % aboutTabs.length;
+        setAboutTab(aboutTabs[nextIdx].dataset.aboutTab);
+        aboutTabs[nextIdx].focus();
+      });
+    });
+  }
+  if ($("aboutCopyEmail")) {
+    $("aboutCopyEmail").addEventListener("click", () => {
+      copyValue("priyanka.meena.200394@gmail.com", $("aboutCopyEmail"), { label: "Support email copied" });
+    });
+  }
+  if ($("aboutJumpPrivacy")) {
+    $("aboutJumpPrivacy").addEventListener("click", () => setAboutTab("privacy"));
+  }
+  if ($("aboutJumpLicense")) {
+    $("aboutJumpLicense").addEventListener("click", () => setAboutTab("license"));
+  }
   $("recentClearAll").addEventListener("click", () => {
     const backup = loadRecentDrafts();
     if (backup.length === 0) return;
@@ -6238,9 +6321,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", e => {
+    const aboutOpen = Boolean($("aboutOverlay") && $("aboutOverlay").classList.contains("open"));
     const recentOpen = $("recentOverlay").classList.contains("open");
     const editorOpen = $("editorOverlay").classList.contains("open");
     if (e.key === "Escape") {
+      if (aboutOpen) {
+        closeAboutModal();
+        return;
+      }
       if (recentOpen) {
         closeRecentModal();
         return;
@@ -6254,7 +6342,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
     }
-    if (recentOpen) return;
+    if (aboutOpen || recentOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
