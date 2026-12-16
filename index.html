@@ -2,7 +2,7 @@
 <html lang="en" data-auto="on">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-visual">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,interactive-widget=resizes-visual">
   <meta name="description" content="Offline DevLys 010 and Unicode/Mangal Hindi font converter">
   <meta name="theme-color" content="#f6faff">
   <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=81">
+  <link rel="stylesheet" href="app.css?v=82">
   <script>
     try {
       const t = localStorage.getItem("rajyakaryahindi-theme");
@@ -367,8 +367,8 @@
       </div>
     </div>
 
-    <div class="editor-stage">
-      <div class="editor-paper">
+    <div id="editorStage" class="editor-stage">
+      <div id="editorPaper" class="editor-paper">
         <div id="fullEditor" class="full-editor is-empty" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" aria-label="Fullscreen rich text editor" data-placeholder=""></div>
       </div>
     </div>
@@ -393,11 +393,11 @@
         </div>
         <div class="editor-meta">
           <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>
-          <div class="size-control segmented" role="group" aria-label="Editor zoom" title="Editor display zoom">
-            <button type="button" data-size="S">S</button>
-            <button type="button" data-size="M" class="active">M</button>
-            <button type="button" data-size="L">L</button>
-            <button type="button" data-size="XL">XL</button>
+          <div class="size-control segmented" role="group" aria-label="A4 page zoom" title="A4 page zoom">
+            <button type="button" data-size="Fit" class="active">Fit</button>
+            <button type="button" data-size="75">75%</button>
+            <button type="button" data-size="100">100%</button>
+            <button type="button" data-size="125">125%</button>
           </div>
         </div>
       </div>
@@ -617,7 +617,7 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=81"></script>
-<script src="app.js?v=81"></script>
+<script src="converter.js?v=82"></script>
+<script src="app.js?v=82"></script>
 </body>
 </html>

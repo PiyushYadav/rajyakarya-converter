@@ -66,6 +66,8 @@
   --find-hl-bg: rgba(250, 204, 21, 0.36);
   --find-hl-active-bg: rgba(249, 115, 22, 0.38);
   --find-hl-active-ring: rgba(217, 119, 6, 0.58);
+  --a4-page-break: rgba(29, 107, 176, 0.24);
+  --a4-paper-shadow: 0 2px 12px rgba(15, 39, 68, 0.08), 0 0 0 1px rgba(15, 39, 68, 0.08);
   color-scheme: light;
 }
 
@@ -128,6 +130,8 @@ html[data-theme="dark"] {
   --find-hl-bg: rgba(250, 204, 21, 0.34);
   --find-hl-active-bg: rgba(251, 146, 60, 0.55);
   --find-hl-active-ring: rgba(251, 146, 60, 0.85);
+  --a4-page-break: rgba(96, 165, 250, 0.28);
+  --a4-paper-shadow: 0 4px 18px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(226, 238, 250, 0.14);
   color-scheme: dark;
 }
 
@@ -210,24 +214,24 @@ body.editor-open .qv-measure-span {
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 10px 18px;
+  padding: 6px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   overflow: hidden;
 }
 
 .brand h1 {
-  font-size: 18px;
+  font-size: 16.5px;
   font-weight: 700;
   line-height: 1.25;
   margin: 0;
@@ -269,10 +273,10 @@ body.editor-open .qv-measure-span {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 9px;
+  gap: 5px;
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 8px;
   background: var(--header-btn-bg);
   border: 1px solid var(--header-btn-border);
   color: var(--header-btn-text);
@@ -1350,7 +1354,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   flex-shrink: 0;
   border-bottom: 1px solid var(--divider);
   background: var(--surface);
-  padding: 8px 16px;
+  padding: 5px 14px;
 }
 
 .editor-topbar-inner {
@@ -1361,7 +1365,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* flex: 1 1 0 ensures title wrapper strictly absorbs leftover space and NEVER pushes right-side buttons */
@@ -1370,14 +1374,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   overflow: hidden;
 }
 
 .editor-topbar strong {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -1405,17 +1409,17 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .editor-top-actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
 .editor-cancel-btn {
   background: transparent;
   color: var(--quiet-text);
-  min-height: 36px;
-  padding: 0 11px;
-  border-radius: 8px;
-  font-size: 13.5px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 13px;
 }
 
 .editor-cancel-btn:hover {
@@ -1426,18 +1430,20 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .editor-tool-btn {
   background: var(--surface);
   color: var(--quiet-text);
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13.5px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
 }
 
 .editor-history-seg {
-  padding: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  gap: 2px;
 }
 
 .editor-history-seg .editor-tool-btn {
-  min-height: 32px;
+  min-height: 26px;
   box-shadow: var(--seg-btn-shadow);
 }
 
@@ -1448,7 +1454,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .editor-tool-btn.ghost-tool {
   background: transparent;
-  min-height: 36px;
+  min-height: 30px;
   border: 1px solid var(--border);
 }
 
@@ -1473,15 +1479,15 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .editor-topbar .ic {
-  width: 17px;
-  height: 17px;
+  width: 15px;
+  height: 15px;
 }
 
 .icon-btn {
   background: transparent;
   color: var(--quiet-text);
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border-radius: 8px;
 }
@@ -1494,10 +1500,10 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .editor-done-btn {
   background: var(--primary);
   color: #ffffff;
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 9px;
-  font-size: 13.5px;
+  min-height: 30px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 13px;
   font-weight: 650;
   box-shadow: var(--primary-shadow);
 }
@@ -1517,14 +1523,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   color: var(--primary-soft-text);
 }
 
-/* Rich Formatting Toolbar inside Fullscreen Editor */
+/* Rich Formatting Toolbar inside Fullscreen Editor (compact single row on desktop/tablet, tight 2-row grid on phones) */
 .editor-format-bar {
   width: 100%;
   min-width: 0;
   flex-shrink: 0;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--divider);
-  padding: 5px 16px;
+  padding: 3px 14px;
 }
 
 .editor-format-inner {
@@ -1535,33 +1541,33 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 6px;
+  gap: 3px 5px;
 }
 
 .fmt-group {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .fmt-sep {
   width: 1px;
-  height: 20px;
+  height: 16px;
   background: var(--border);
   margin: 0 2px;
   flex-shrink: 0;
 }
 
 .fmt-btn {
-  min-width: 32px;
-  height: 32px;
-  padding: 0 7px;
-  border-radius: 7px;
+  min-width: 28px;
+  height: 27px;
+  padding: 0 6px;
+  border-radius: 6px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--quiet-text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -1586,7 +1592,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .fmt-glyph {
   display: inline-block;
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
 }
 
@@ -1605,35 +1611,35 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .fmt-ic {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 
 .fmt-size-group {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 7px;
   padding: 1px;
   gap: 1px;
 }
 
 .fmt-step-btn {
-  min-width: 28px;
-  height: 28px;
+  min-width: 24px;
+  height: 24px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 5px;
 }
 
 .fmt-size-select {
-  height: 28px;
-  min-width: 62px;
-  padding: 0 4px;
+  height: 24px;
+  min-width: 54px;
+  padding: 0 3px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 650;
   text-align: center;
   cursor: pointer;
@@ -1647,13 +1653,13 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .fmt-clear-label {
   display: none;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 
-@media (max-width: 580px) {
+@media (max-width: 540px) {
   .editor-format-bar {
-    padding: 5px 8px;
+    padding: 3px 8px;
   }
 
   .editor-format-inner {
@@ -1661,7 +1667,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     grid-template-columns: auto auto;
     align-items: center;
     justify-content: space-between;
-    row-gap: 5px;
+    row-gap: 3px;
     column-gap: 6px;
   }
 
@@ -1672,38 +1678,38 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   .fmt-group {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 2px;
-    gap: 2px;
+    border-radius: 7px;
+    padding: 1px;
+    gap: 1px;
   }
 
   .fmt-btn {
-    min-width: 30px;
-    height: 28px;
-    padding: 0 5px;
-    font-size: 13px;
+    min-width: 27px;
+    height: 25px;
+    padding: 0 4px;
+    font-size: 12.5px;
   }
 
   .fmt-step-btn {
-    min-width: 26px;
-    height: 28px;
+    min-width: 24px;
+    height: 24px;
     padding: 0;
   }
 
   .fmt-size-select {
-    height: 28px;
-    min-width: 56px;
-    font-size: 12px;
+    height: 24px;
+    min-width: 52px;
+    font-size: 11.5px;
   }
 
   .fmt-clear-btn {
     justify-self: end;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    height: 32px;
-    padding: 0 9px;
-    gap: 5px;
+    border-radius: 7px;
+    height: 27px;
+    padding: 0 8px;
+    gap: 4px;
   }
 
   .fmt-clear-label {
@@ -1713,7 +1719,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 @media (max-width: 430px) {
   .editor-topbar {
-    padding: 6px 6px;
+    padding: 4px 6px;
   }
 
   .editor-topbar-inner {
@@ -1727,38 +1733,18 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   .editor-history-seg .editor-tool-btn,
   .editor-tool-btn.ghost-tool,
   .editor-cancel-btn {
-    width: 30px;
-    min-height: 32px;
+    width: 28px;
+    min-height: 28px;
   }
 
   .editor-done-btn {
-    min-height: 32px;
+    min-height: 28px;
     padding: 0 9px;
-    font-size: 12.5px;
+    font-size: 12px;
   }
 
   .editor-detect-badge {
     display: none;
-  }
-
-  .fmt-btn {
-    min-width: 28px;
-    height: 27px;
-  }
-
-  .fmt-step-btn {
-    min-width: 24px;
-    height: 27px;
-  }
-
-  .fmt-size-select {
-    height: 27px;
-    min-width: 52px;
-  }
-
-  .fmt-clear-btn {
-    height: 31px;
-    padding: 0 8px;
   }
 }
 
@@ -1954,105 +1940,57 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
-  display: flex;
-  justify-content: center;
-  padding: 0;
+  display: block;
+  padding: 8px 6px 20px;
   background: var(--bg);
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .editor-paper {
   position: relative;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
+  margin: 0 auto;
+  width: var(--a4-paper-w, 793px);
+  min-height: var(--a4-paper-h, 1122px);
   background: var(--surface-alt);
-  overflow: hidden;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.editor-highlights {
-  display: none;
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  z-index: 0;
-  box-sizing: border-box;
-  margin: 0;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  word-break: normal;
-  text-align: justify;
-  text-justify: inter-word;
-  text-align-last: left;
-  color: transparent;
-  background: var(--surface-alt);
-}
-
-.editor-paper.find-highlights-active .editor-highlights {
-  display: block;
-}
-
-.editor-paper.find-highlights-active .full-editor {
-  position: relative;
-  z-index: 1;
-  background: transparent !important;
-}
-
-.editor-highlights mark.find-hl {
-  color: transparent;
-  background: var(--find-hl-bg);
-  border-radius: 3px;
-  padding: 0;
-}
-
-.editor-highlights mark.find-hl-active {
-  background: var(--find-hl-active-bg);
-  box-shadow: 0 0 0 1px var(--find-hl-active-ring);
+  border-radius: 6px;
+  box-shadow: var(--a4-paper-shadow);
+  overflow: visible;
+  transition: box-shadow 0.16s ease;
 }
 
 .editor-paper:focus-within {
-  box-shadow: inset 0 2px 0 0 var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring), var(--a4-paper-shadow);
 }
 
 @media (min-width: 900px) {
   .editor-topbar {
-    padding: 9px 24px;
+    padding: 6px 20px;
   }
 
   .editor-format-bar {
-    padding: 6px 24px;
+    padding: 4px 20px;
   }
 
   .editor-find-bar {
-    padding: 8px 24px;
+    padding: 6px 20px;
   }
 
   .editor-stage {
-    padding: 18px 24px;
+    padding: 16px 20px 32px;
   }
 
   .editor-controls {
-    padding: 10px 24px max(10px, env(safe-area-inset-bottom));
+    padding: 7px 20px max(7px, env(safe-area-inset-bottom));
   }
 
   .editor-paper {
-    max-width: 980px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: var(--card-shadow);
+    border-radius: 8px;
   }
 
   .editor-paper:focus-within {
-    border-color: var(--focus-ring);
-    box-shadow: 0 0 0 3px var(--focus-glow), var(--card-shadow);
+    box-shadow: 0 0 0 3px var(--focus-glow), var(--a4-paper-shadow);
   }
 }
 
@@ -2060,39 +1998,46 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   position: relative;
   display: block;
   width: 100%;
-  height: 100%;
-  min-height: 0;
+  min-height: var(--a4-paper-h, 1122px);
+  height: auto;
   border: 0;
-  border-radius: 0;
-  padding: 22px clamp(16px, 4vw, 44px);
-  font-size: calc(var(--ed-pt-scale, 1.75px) * var(--ed-font-optical, 1) * 12);
-  line-height: 1.65;
+  border-radius: inherit;
+  padding: var(--a4-pad-top, 69px) var(--a4-pad-x, 64px) var(--a4-pad-bottom, 67px);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
+  font-size: calc(var(--ed-pt-scale, 1.3333px) * var(--ed-font-optical, 1) * 12);
+  line-height: 1.56;
   color: var(--text);
-  background: var(--surface-alt);
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  background-color: var(--surface-alt);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(var(--a4-content-h, 987px) - 1.5px),
+    var(--a4-page-break) calc(var(--a4-content-h, 987px) - 1.5px),
+    var(--a4-page-break) var(--a4-content-h, 987px)
+  );
+  background-position: 0 var(--a4-pad-top, 69px);
+  background-repeat: repeat-y;
   outline: none;
   user-select: text;
   -webkit-user-select: text;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: normal;
+  font-kerning: normal;
   font-synthesis: weight style;
 }
 
 .full-editor.legacy-font {
-  line-height: 1.5;
+  line-height: 1.44;
   --ed-font-optical: 1.22;
 }
 
 .full-editor.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
-  top: 22px;
-  left: clamp(16px, 4vw, 44px);
-  right: clamp(16px, 4vw, 44px);
+  top: var(--a4-pad-top, 69px);
+  left: var(--a4-pad-x, 64px);
+  right: var(--a4-pad-x, 64px);
   color: var(--placeholder);
   pointer-events: none;
   user-select: none;
@@ -2175,7 +2120,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   flex-shrink: 0;
   background: var(--surface);
   border-top: 1px solid var(--divider);
-  padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+  padding: 6px 14px max(6px, env(safe-area-inset-bottom));
 }
 
 .editor-controls-inner {
@@ -2185,7 +2130,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 .editor-actions {
@@ -2197,20 +2142,31 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   gap: 8px;
 }
 
+.editor-actions .btn-copy,
+.editor-actions .btn-convert-secondary {
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.editor-actions button.quiet {
+  min-height: 32px;
+}
+
 .editor-meta {
   width: 100%;
   min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 32px;
+  gap: 8px;
+  min-height: 28px;
   padding: 0 2px;
 }
 
 .editor-count {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   min-width: 0;
   overflow: hidden;
@@ -2219,19 +2175,20 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .size-control {
-  padding: 3px;
-  border-radius: 9px;
+  padding: 2px;
+  border-radius: 8px;
+  gap: 2px;
 }
 
 .size-control button {
-  min-height: 30px;
-  min-width: 36px;
-  padding: 0 9px;
+  min-height: 26px;
+  min-width: 34px;
+  padding: 0 7px;
   background: transparent;
   color: var(--quiet-text);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .size-control button:hover:not(.active) {
@@ -2253,20 +2210,20 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
   .editor-history-seg .editor-tool-btn,
   .editor-tool-btn.ghost-tool {
-    width: 36px;
+    width: 30px;
     padding: 0;
   }
 
   .editor-top-actions {
-    gap: 6px;
+    gap: 5px;
   }
 
   .editor-topbar {
-    padding: 7px 10px;
+    padding: 4px 10px;
   }
 
   .editor-topbar-inner {
-    gap: 8px;
+    gap: 6px;
   }
 }
 
@@ -2280,11 +2237,11 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 /* Mobile refinements */
 @media (max-width: 560px) {
   .header-inner {
-    padding: 8px 12px;
+    padding: 5px 12px;
   }
 
   .brand h1 {
-    font-size: 16.5px;
+    font-size: 15.5px;
   }
 
   .cmd-label,
@@ -2293,9 +2250,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .header-btn {
-    height: 34px;
-    padding: 0 10px;
-    font-size: 12.5px;
+    height: 29px;
+    padding: 0 9px;
+    font-size: 12px;
   }
 
   main {
@@ -2403,29 +2360,30 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-cancel-btn {
-    width: 36px;
+    width: 28px;
+    min-height: 28px;
     padding: 0;
   }
 
   .editor-topbar {
-    padding: 7px 8px;
+    padding: 4px 8px;
   }
 
   .editor-topbar-inner {
-    gap: 6px;
+    gap: 5px;
   }
 
   .editor-topbar strong {
-    font-size: 14px;
+    font-size: 13.5px;
   }
 
   .editor-detect-badge {
-    font-size: 10px;
-    padding: 1px 6px;
+    font-size: 9.5px;
+    padding: 1px 5px;
   }
 
   .editor-top-actions {
-    gap: 5px;
+    gap: 4px;
   }
 
   .editor-history-seg {
@@ -2435,14 +2393,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
   .editor-history-seg .editor-tool-btn,
   .editor-tool-btn.ghost-tool {
-    width: 34px;
-    min-height: 34px;
+    width: 28px;
+    min-height: 28px;
   }
 
   .editor-done-btn {
-    min-height: 36px;
-    padding: 0 12px;
-    font-size: 13px;
+    min-height: 28px;
+    padding: 0 10px;
+    font-size: 12.5px;
   }
 
   .editor-find-bar {
@@ -2622,15 +2580,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     padding: 3px 8px;
   }
 
-  .full-editor {
-    padding: 12px 14px;
-    line-height: 1.5;
-  }
-
-  .full-editor.is-empty::before {
-    top: 12px;
-    left: 14px;
-    right: 14px;
+  .editor-stage {
+    padding: 5px 4px 12px;
   }
 }
 
@@ -3786,10 +3737,11 @@ html.printing-pdf body {
   top: auto !important;
   left: auto !important;
   right: auto !important;
-  width: 100% !important;
+  width: 176mm !important;
+  max-width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
-  margin: 0 !important;
+  margin: 0 auto !important;
   padding: 0 !important;
   overflow: visible !important;
   background: #ffffff !important;
@@ -3816,28 +3768,29 @@ html.printing-pdf #printSurface {
   display: block !important;
   visibility: visible !important;
   position: static !important;
-  width: 100% !important;
+  width: 176mm !important;
+  max-width: 100% !important;
   height: auto !important;
-  margin: 0 !important;
+  margin: 0 auto !important;
   padding: 0 !important;
   background: #ffffff !important;
   color: #000000 !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
   font-size: 12pt;
-  line-height: 1.6;
+  line-height: 1.56;
   font-kerning: normal;
   font-synthesis: weight style;
 }
 
 html.printing-pdf #printSurface.legacy-font {
   font-family: "DevLys 010", sans-serif !important;
-  font-size: 14.6pt;
-  line-height: 1.45;
+  font-size: 14.64pt;
+  line-height: 1.44;
 }
 
 @page {
   size: A4;
-  margin: 18mm;
+  margin: 18.3mm 17mm 17.6mm 17mm;
 }
 
 @media print {
@@ -3849,10 +3802,11 @@ html.printing-pdf #printSurface.legacy-font {
     top: auto !important;
     left: auto !important;
     right: auto !important;
-    width: 100% !important;
+    width: 176mm !important;
+    max-width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
     padding: 0 !important;
     overflow: visible !important;
     background: #ffffff !important;
@@ -3879,22 +3833,23 @@ html.printing-pdf #printSurface.legacy-font {
     display: block !important;
     visibility: visible !important;
     position: static !important;
-    width: 100% !important;
+    width: 176mm !important;
+    max-width: 100% !important;
     height: auto !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
     padding: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
     font-size: 12pt;
-    line-height: 1.6;
+    line-height: 1.56;
     font-kerning: normal;
     font-synthesis: weight style;
   }
 
   #printSurface.legacy-font {
     font-family: "DevLys 010", sans-serif !important;
-    font-size: 14.6pt;
-    line-height: 1.45;
+    font-size: 14.64pt;
+    line-height: 1.44;
   }
 }

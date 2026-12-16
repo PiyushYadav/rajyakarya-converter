@@ -11,24 +11,32 @@ const MAX_HISTORY = 100;
 const TYPING_PAUSE_MS = 600;
 const SPACE_ONLY_RE = /^[ \u00A0]+$/;
 const UNICODE_WORD_BREAK_RE = /[।॥.,?!;:\-()\[\]{}"'\/\\]/;
-// Display zoom scales for Rich Large Editor (pt -> screen px; DevLys 010 applies 1.22x optical factor)
+// Exact A4 PDF geometry (595pt x 842pt, 48pt L/R margins => 499pt printable width) shared by Editor, Web Print & Android PDF
 const DEFAULT_DOC_SIZE_PT = 12;
 const DEVLYS_OPTICAL_SCALE = 1.22;
+const A4_WIDTH_PT = 595;
+const A4_HEIGHT_PT = 842;
+const A4_MARGIN_X_PT = 48;
+const A4_MARGIN_TOP_PT = 52;
+const A4_MARGIN_BOTTOM_PT = 50;
+const A4_CONTENT_H_PT = A4_HEIGHT_PT - A4_MARGIN_TOP_PT - A4_MARGIN_BOTTOM_PT;
+const A4_WIDTH_96DPI_PX = Math.round(A4_WIDTH_PT * (96 / 72));
 const EDITOR_PT_SIZES = [10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36];
 const VALID_ALIGNS = new Set(["left", "center", "right", "justify"]);
 const EDITOR_FONT_SIZES = {
-  S:  { ptScale: 1.45 },
-  M:  { ptScale: 1.75 },
-  L:  { ptScale: 2.15 },
-  XL: { ptScale: 2.60 }
+  Fit: { factor: null },
+  "75": { factor: 0.75 },
+  "100": { factor: 1.0 },
+  "125": { factor: 1.25 }
 };
+const LEGACY_EDITOR_SIZE_MAP = { S: "Fit", M: "Fit", L: "100", XL: "125" };
 
 let activeField = null;
 let editorAutoSwitched = false;
 let editorHeaderKind = "editor";
 let lastKnownEditorState = { value: "", selStart: 0, selEnd: 0 };
 let preComposeEditorState = null;
-let currentEditorSize = "M";
+let currentEditorSize = "Fit";
 let lastFocusedBeforeEditor = null;
 let lastFocusedBeforeRecent = null;
 let lastFocusedBeforeAbout = null;
@@ -2854,6 +2862,9 @@ function setAppHeight() {
     } else {
       refreshMainPaneMirror(lastMasterPane, true);
     }
+    if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+      applyEditorFontSize(null, false);
+    }
     if (isEditorFindOpen() && editorFindMatches.length > 0) {
       renderEditorFindHighlights();
     }
@@ -3986,12 +3997,13 @@ function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = n
 function replaceEditorRange(start, end, replacement, selectMode = "end", explicitStyle = null) {
   const ed = $("fullEditor");
   if (!ed) return "";
-  const savedScroll = ed.scrollTop;
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
   const doc = extractEditorRichDoc();
   const nextDoc = replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle);
   const repLen = String(replacement == null ? "" : replacement).replace(/\r\n?/g, "\n").length;
   renderEditorRichDoc(nextDoc);
-  ed.scrollTop = savedScroll;
+  if (scroller) scroller.scrollTop = savedScroll;
   const caretEnd = Math.max(0, Math.min(nextDoc.text.length, start + repLen));
   if (selectMode === "select") {
     setEditorSelectionOffsets(start, caretEnd);
@@ -4207,12 +4219,13 @@ function applyEditorInlineFormat(prop, explicitValue) {
       [prop]: nextVal
     }));
 
-    const savedScroll = ed.scrollTop;
+    const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
     editorTypingFormat = null;
     isProgrammaticEdit = true;
     try {
       renderEditorRichDoc(nextDoc);
-      ed.scrollTop = savedScroll;
+      if (scroller) scroller.scrollTop = savedScroll;
       try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
       setEditorSelectionOffsets(sel.start, sel.end);
       syncKnownEditorState();
@@ -4293,11 +4306,12 @@ function applyEditorAlignment(align) {
   }
 
   editorHistory.flush(() => captureEditorState());
-  const savedScroll = ed.scrollTop;
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(doc);
-    ed.scrollTop = savedScroll;
+    if (scroller) scroller.scrollTop = savedScroll;
     try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
     setEditorSelectionOffsets(sel.start, sel.end);
     syncKnownEditorState();
@@ -4334,11 +4348,12 @@ function clearEditorSelectionFormat() {
     : doc;
 
   editorHistory.flush(() => captureEditorState());
-  const savedScroll = ed.scrollTop;
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(nextDoc);
-    ed.scrollTop = savedScroll;
+    if (scroller) scroller.scrollTop = savedScroll;
     try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
     setEditorSelectionOffsets(sel.start, sel.end);
     syncKnownEditorState();
@@ -4720,21 +4735,61 @@ function performRedo(fromKeyboard = false) {
   applyMainDelta(entry, "redo", ahead > 0 ? `Redone (${ahead} left)` : "Redone", fromKeyboard);
 }
 
+function getEditorScroller() {
+  return $("editorStage") || $("fullEditor");
+}
+
 function applyEditorFontSize(sizeKey, save = true) {
-  if (sizeKey && EDITOR_FONT_SIZES[sizeKey]) {
-    currentEditorSize = sizeKey;
+  let nextKey = sizeKey;
+  if (nextKey && LEGACY_EDITOR_SIZE_MAP[nextKey]) {
+    nextKey = LEGACY_EDITOR_SIZE_MAP[nextKey];
+  }
+  if (nextKey && EDITOR_FONT_SIZES[nextKey]) {
+    currentEditorSize = nextKey;
     if (save) {
       try { localStorage.setItem(EDITOR_SIZE_KEY, currentEditorSize); } catch (e) {}
     }
   }
-  const preset = EDITOR_FONT_SIZES[currentEditorSize] || EDITOR_FONT_SIZES.M;
+  const preset = EDITOR_FONT_SIZES[currentEditorSize] || EDITOR_FONT_SIZES.Fit;
   const isLegacy = activeField === "legacy_text";
+  const stage = $("editorStage");
+  const paper = $("editorPaper");
   const fullEditor = $("fullEditor");
-  if (fullEditor) {
-    fullEditor.style.setProperty("--ed-pt-scale", preset.ptScale + "px");
-    fullEditor.style.setProperty("--ed-font-optical", isLegacy ? String(DEVLYS_OPTICAL_SCALE) : "1");
-    fullEditor.style.lineHeight = isLegacy ? "1.5" : "1.65";
+
+  const stagePadX = window.innerWidth >= 900 ? 40 : 12;
+  const stageW = (stage && stage.clientWidth > 0) ? stage.clientWidth : window.innerWidth;
+  const availW = Math.max(260, stageW - stagePadX);
+
+  let paperW;
+  if (preset.factor == null) {
+    // Fit: show full A4 page width cleanly inside screen (capped at 920px on wide monitors)
+    paperW = window.innerWidth >= 900 ? Math.min(availW, 920) : availW;
+  } else {
+    paperW = Math.round(A4_WIDTH_96DPI_PX * preset.factor);
   }
+
+  const ptScale = paperW / A4_WIDTH_PT;
+  const paperH = Math.round(A4_HEIGHT_PT * ptScale);
+  const padX = (A4_MARGIN_X_PT * ptScale).toFixed(2) + "px";
+  const padTop = (A4_MARGIN_TOP_PT * ptScale).toFixed(2) + "px";
+  const padBottom = (A4_MARGIN_BOTTOM_PT * ptScale).toFixed(2) + "px";
+  const contentH = (A4_CONTENT_H_PT * ptScale).toFixed(2) + "px";
+
+  if (paper) {
+    paper.style.setProperty("--a4-paper-w", paperW + "px");
+    paper.style.setProperty("--a4-paper-h", paperH + "px");
+  }
+  if (fullEditor) {
+    fullEditor.style.setProperty("--a4-paper-h", paperH + "px");
+    fullEditor.style.setProperty("--a4-pad-x", padX);
+    fullEditor.style.setProperty("--a4-pad-top", padTop);
+    fullEditor.style.setProperty("--a4-pad-bottom", padBottom);
+    fullEditor.style.setProperty("--a4-content-h", contentH);
+    fullEditor.style.setProperty("--ed-pt-scale", ptScale.toFixed(5) + "px");
+    fullEditor.style.setProperty("--ed-font-optical", isLegacy ? String(DEVLYS_OPTICAL_SCALE) : "1");
+    fullEditor.style.lineHeight = isLegacy ? "1.44" : "1.56";
+  }
+
   document.querySelectorAll("[data-size]").forEach(btn =>
     btn.classList.toggle("active", btn.dataset.size === currentEditorSize)
   );
@@ -4942,14 +4997,15 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
       const convSuffix = convertDevlysSegmentsToUnicode(diff.suffix, suffixSpans);
       const nextVal = convPrefix + inserted + convSuffix;
       const nextCaret = convPrefix.length + inserted.length;
-      const savedScroll = fullEditor.scrollTop;
+      const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
 
       isProgrammaticEdit = true;
       try {
         editorLatinSpans = [];
         applyEditorFieldUI("unicode_text", nextKind);
         renderEditorRichDoc(normalizeRichDoc({ text: nextVal, blocks: curDoc.blocks, runs: [] }, nextVal), false, []);
-        fullEditor.scrollTop = savedScroll;
+        if (scroller) scroller.scrollTop = savedScroll;
         setEditorSelectionOffsets(nextCaret, nextCaret);
       } finally {
         isProgrammaticEdit = false;
@@ -4977,12 +5033,13 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
         const convInserted = devlysToUnicode(inserted);
         const start = diff.prefix.length;
         const end = start + inserted.length;
-        const savedScroll = fullEditor.scrollTop;
+        const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
 
         isProgrammaticEdit = true;
         try {
           replaceEditorRange(start, end, convInserted, "end");
-          fullEditor.scrollTop = savedScroll;
+          if (scroller) scroller.scrollTop = savedScroll;
         } finally {
           isProgrammaticEdit = false;
         }
@@ -5083,12 +5140,13 @@ function applyEditorSnapshot(snap, message, fromKeyboard = false) {
   isProgrammaticEdit = true;
   try {
     const fullEditor = $("fullEditor");
-    const savedScroll = fullEditor.scrollTop;
+    const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
     editorLatinSpans = snap.field === "legacy_text" ? normalizeLatinSpans(snap.latinSpans, snap.value.length) : [];
     applyEditorFieldUI(snap.field, snap.headerKind || "editor");
     const doc = snap.richDoc ? normalizeRichDoc(snap.richDoc, snap.value) : createPlainRichDoc(snap.value);
     renderEditorRichDoc(doc, snap.field === "legacy_text", editorLatinSpans);
-    fullEditor.scrollTop = savedScroll;
+    if (scroller) scroller.scrollTop = savedScroll;
     if (shouldFocus) {
       try { fullEditor.focus({ preventScroll: true }); } catch (err) { fullEditor.focus(); }
       if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
@@ -6236,6 +6294,12 @@ function openEditor(id) {
   updateUndoButtons();
   syncInertState();
   setAppHeight();
+  applyEditorFontSize(null, false);
+  const scroller = getEditorScroller();
+  if (scroller) {
+    scroller.scrollTop = 0;
+    scroller.scrollLeft = 0;
+  }
   editorCount();
   setTimeout(() => {
     try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
@@ -6489,20 +6553,22 @@ function scrollEditorToRange(start, end) {
     lastEditorSel = { start, end };
   }
 
-  const maxScroll = fullEditor.scrollHeight - fullEditor.clientHeight;
+  const scroller = getEditorScroller();
+  if (!scroller) return;
+  const maxScroll = scroller.scrollHeight - scroller.clientHeight;
   if (maxScroll <= 0) return;
 
   const rects = range.getClientRects();
   const rect = (rects && rects.length > 0) ? rects[0] : range.getBoundingClientRect();
   if (!rect || (rect.width === 0 && rect.height === 0)) return;
-  const edRect = fullEditor.getBoundingClientRect();
-  const matchTop = (rect.top - edRect.top) + fullEditor.scrollTop;
-  const matchHeight = rect.height || 26;
+  const scRect = scroller.getBoundingClientRect();
+  const matchTop = (rect.top - scRect.top) + scroller.scrollTop;
+  const matchHeight = rect.height || 24;
   const pad = 24;
 
-  if (matchTop < fullEditor.scrollTop + pad || (matchTop + matchHeight) > (fullEditor.scrollTop + fullEditor.clientHeight - pad)) {
-    const targetTop = Math.round(matchTop - Math.max(0, fullEditor.clientHeight - matchHeight) * 0.42);
-    animateElementScroll(fullEditor, targetTop, { follow: false });
+  if (matchTop < scroller.scrollTop + pad || (matchTop + matchHeight) > (scroller.scrollTop + scroller.clientHeight - pad)) {
+    const targetTop = Math.round(matchTop - Math.max(0, scroller.clientHeight - matchHeight) * 0.42);
+    animateElementScroll(scroller, targetTop, { follow: false });
   }
 }
 
@@ -6655,7 +6721,8 @@ function replaceAllEditorMatches() {
   const matchesDesc = editorFindMatches.slice();
 
   editorHistory.flush(() => captureEditorState());
-  const savedScroll = fullEditor.scrollTop;
+  const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
   isProgrammaticEdit = true;
   try {
     const newMatchStarts = new Array(count);
@@ -6701,7 +6768,7 @@ function replaceAllEditorMatches() {
       editorLatinSpans = normalizeLatinSpans(nextSpans, out.length);
     }
     renderEditorRichDoc(workingDoc, activeField === "legacy_text", editorLatinSpans);
-    fullEditor.scrollTop = savedScroll;
+    if (scroller) scroller.scrollTop = savedScroll;
     syncKnownEditorState();
     editorCount();
   } finally {
@@ -7616,9 +7683,10 @@ document.addEventListener("DOMContentLoaded", () => {
   );
 
   try {
-    const savedSize = localStorage.getItem(EDITOR_SIZE_KEY);
-    if (savedSize && EDITOR_FONT_SIZES[savedSize]) {
-      currentEditorSize = savedSize;
+    const rawSize = localStorage.getItem(EDITOR_SIZE_KEY);
+    const mappedSize = rawSize && LEGACY_EDITOR_SIZE_MAP[rawSize] ? LEGACY_EDITOR_SIZE_MAP[rawSize] : rawSize;
+    if (mappedSize && EDITOR_FONT_SIZES[mappedSize]) {
+      currentEditorSize = mappedSize;
     }
   } catch (e) {}
   applyEditorFontSize(currentEditorSize, false);
@@ -7768,11 +7836,12 @@ document.addEventListener("DOMContentLoaded", () => {
         editorTypingFormat = null;
         const curDoc = extractEditorRichDoc();
         const styledDoc = applyRunMutationToRange(curDoc, insStart, insEnd, () => stToApply);
-        const savedScroll = $("fullEditor").scrollTop;
+        const scroller = getEditorScroller();
+        const savedScroll = scroller ? scroller.scrollTop : 0;
         isProgrammaticEdit = true;
         try {
           renderEditorRichDoc(styledDoc, activeField === "legacy_text", editorLatinSpans);
-          $("fullEditor").scrollTop = savedScroll;
+          if (scroller) scroller.scrollTop = savedScroll;
           setEditorSelectionOffsets(insEnd, insEnd);
         } finally {
           isProgrammaticEdit = false;
@@ -7808,11 +7877,12 @@ document.addEventListener("DOMContentLoaded", () => {
         editorTypingFormat = null;
         const curDoc = extractEditorRichDoc();
         const styledDoc = applyRunMutationToRange(curDoc, insStart, insEnd, () => stToApply);
-        const savedScroll = $("fullEditor").scrollTop;
+        const scroller = getEditorScroller();
+        const savedScroll = scroller ? scroller.scrollTop : 0;
         isProgrammaticEdit = true;
         try {
           renderEditorRichDoc(styledDoc, activeField === "legacy_text", editorLatinSpans);
-          $("fullEditor").scrollTop = savedScroll;
+          if (scroller) scroller.scrollTop = savedScroll;
           setEditorSelectionOffsets(insEnd, insEnd);
           appliedTypingFmt = true;
         } finally {
