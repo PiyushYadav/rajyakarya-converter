@@ -68,9 +68,9 @@
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
         <span class="cmd-label">Recent</span>
       </button>
-      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save snapshot to Recent drafts (Ctrl+S)" aria-label="Save to draft" aria-keyshortcuts="Control+S" disabled>
+      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-        <span class="cmd-label">Save Draft</span>
+        <span class="cmd-label">Save</span>
       </button>
     </div>
 
@@ -221,9 +221,9 @@
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             <span class="editor-btn-label">Find</span>
           </button>
-          <button type="button" id="editorSaveDraftBtn" class="editor-tool-btn ghost-tool" title="Save snapshot to Recent drafts (Ctrl+S)" aria-label="Save to draft" aria-keyshortcuts="Control+S" disabled>
+          <button type="button" id="editorSaveDraftBtn" class="editor-tool-btn ghost-tool" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-            <span class="editor-btn-label">Save Draft</span>
+            <span class="editor-btn-label">Save</span>
           </button>
           <button type="button" id="editorShare" class="editor-tool-btn ghost-tool" title="Share or download text" aria-label="Share">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
@@ -231,6 +231,101 @@
           </button>
           <button type="button" id="editorDone" class="editor-done-btn">Done</button>
         </div>
+      </div>
+    </div>
+
+    <div id="editorFormatBar" class="editor-format-bar" role="toolbar" aria-label="Text formatting">
+      <div class="editor-format-inner">
+        <div class="fmt-group" role="group" aria-label="Text style">
+          <button type="button" id="fmtBold" class="fmt-btn" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold" aria-keyshortcuts="Control+B">
+            <span class="fmt-glyph fmt-b" aria-hidden="true">B</span>
+          </button>
+          <button type="button" id="fmtItalic" class="fmt-btn" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic" aria-keyshortcuts="Control+I">
+            <span class="fmt-glyph fmt-i" aria-hidden="true">I</span>
+          </button>
+          <button type="button" id="fmtUnderline" class="fmt-btn" aria-pressed="false" title="Underline (Ctrl+U)" aria-label="Underline" aria-keyshortcuts="Control+U">
+            <span class="fmt-glyph fmt-u" aria-hidden="true">U</span>
+          </button>
+          <button type="button" id="fmtDoubleUnderline" class="fmt-btn" aria-pressed="false" title="Double underline (Ctrl+Shift+D)" aria-label="Double underline" aria-keyshortcuts="Control+Shift+D">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 4v7a5 5 0 0 0 10 0V4"/>
+              <line x1="5" y1="18.5" x2="19" y2="18.5"/>
+              <line x1="5" y1="21.5" x2="19" y2="21.5"/>
+            </svg>
+          </button>
+        </div>
+
+        <span class="fmt-sep" aria-hidden="true"></span>
+
+        <div class="fmt-group" role="group" aria-label="Text alignment">
+          <button type="button" id="fmtAlignLeft" class="fmt-btn active" data-align="left" aria-pressed="true" title="Align left" aria-label="Align left">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="10" x2="15" y2="10"/>
+              <line x1="3" y1="14" x2="21" y2="14"/>
+              <line x1="3" y1="18" x2="15" y2="18"/>
+            </svg>
+          </button>
+          <button type="button" id="fmtAlignCenter" class="fmt-btn" data-align="center" aria-pressed="false" title="Align center" aria-label="Align center">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="6" y1="10" x2="18" y2="10"/>
+              <line x1="3" y1="14" x2="21" y2="14"/>
+              <line x1="6" y1="18" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="button" id="fmtAlignRight" class="fmt-btn" data-align="right" aria-pressed="false" title="Align right" aria-label="Align right">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="9" y1="10" x2="21" y2="10"/>
+              <line x1="3" y1="14" x2="21" y2="14"/>
+              <line x1="9" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <button type="button" id="fmtAlignJustify" class="fmt-btn" data-align="justify" aria-pressed="false" title="Justify" aria-label="Justify">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="10" x2="21" y2="10"/>
+              <line x1="3" y1="14" x2="21" y2="14"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+        </div>
+
+        <span class="fmt-sep" aria-hidden="true"></span>
+
+        <div class="fmt-group fmt-size-group" role="group" aria-label="Selected text size">
+          <button type="button" id="fmtSizeDec" class="fmt-btn fmt-step-btn" title="Decrease selected text size" aria-label="Decrease text size">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <select id="fmtSizeSelect" class="fmt-size-select" aria-label="Selected text size in points" title="Text size (pt) for selected text">
+            <option value="10">10 pt</option>
+            <option value="11">11 pt</option>
+            <option value="12" selected>12 pt</option>
+            <option value="14">14 pt</option>
+            <option value="16">16 pt</option>
+            <option value="18">18 pt</option>
+            <option value="20">20 pt</option>
+            <option value="24">24 pt</option>
+            <option value="28">28 pt</option>
+            <option value="32">32 pt</option>
+            <option value="36">36 pt</option>
+          </select>
+          <button type="button" id="fmtSizeInc" class="fmt-btn fmt-step-btn" title="Increase selected text size" aria-label="Increase text size">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
+
+        <span class="fmt-sep" aria-hidden="true"></span>
+
+        <button type="button" id="fmtClear" class="fmt-btn" title="Clear formatting on selection" aria-label="Clear formatting">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7V5h13v2"/>
+            <line x1="10.5" y1="5" x2="8.5" y2="19"/>
+            <line x1="15" y1="14" x2="20" y2="19"/>
+            <line x1="20" y1="14" x2="15" y2="19"/>
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -272,8 +367,7 @@
 
     <div class="editor-stage">
       <div class="editor-paper">
-        <div id="editorHighlights" class="editor-highlights" aria-hidden="true"></div>
-        <textarea id="fullEditor" class="full-editor" spellcheck="false" aria-label="Fullscreen text editor"></textarea>
+        <div id="fullEditor" class="full-editor is-empty" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" aria-label="Fullscreen rich text editor" data-placeholder=""></div>
       </div>
     </div>
 
@@ -297,7 +391,7 @@
         </div>
         <div class="editor-meta">
           <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>
-          <div class="size-control segmented" role="group" aria-label="Text size">
+          <div class="size-control segmented" role="group" aria-label="Editor zoom" title="Editor display zoom">
             <button type="button" data-size="S">S</button>
             <button type="button" data-size="M" class="active">M</button>
             <button type="button" data-size="L">L</button>
@@ -406,10 +500,11 @@
         <h3>3. Data Security</h3>
         <p>All app data remains isolated inside Android's private application sandbox and is never transmitted over any network, eliminating server-side exposure or network interception risks.</p>
 
-        <h3>4. Clipboard &amp; Share Interactions</h3>
+        <h3>4. Clipboard, Share &amp; File Saving</h3>
         <ul>
           <li><strong>Clipboard:</strong> The app reads from or writes to the system clipboard only when you explicitly tap <strong>Paste</strong> or <strong>Copy</strong>.</li>
           <li><strong>Share:</strong> When you tap <strong>Share</strong>, your chosen text is handed directly to the standard Android share sheet so you can send it to an app of your choice.</li>
+          <li><strong>Save as TXT / PDF:</strong> When you tap <strong>Save</strong>, the app uses Android's system file picker so you can save the file directly to a folder you choose—without requesting broad storage permissions.</li>
         </ul>
 
         <h3>5. Children's Privacy</h3>
@@ -447,6 +542,57 @@
         <h3>6. Termination, Governing Law &amp; Contact</h3>
         <p>Your rights terminate automatically if you fail to comply with any term herein. Governed by the laws of India. Licensing inquiries: <strong>Priyanka Meena — priyanka.meena.200394@gmail.com</strong></p>
       </section>
+    </div>
+  </div>
+</div>
+
+<div id="saveOverlay" class="save-overlay" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle" aria-hidden="true">
+  <div class="save-sheet">
+    <div class="save-header">
+      <strong id="saveModalTitle">Save File</strong>
+      <button type="button" id="saveClose" class="icon-btn" aria-label="Close save dialog" title="Close (Esc)">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="save-body">
+      <div class="save-field">
+        <label class="save-label" for="saveFileName">File name</label>
+        <div class="save-name-wrap">
+          <input id="saveFileName" type="text" class="save-name-input" placeholder="RajyaKaryaHindi-draft" maxlength="80" autocomplete="off" spellcheck="false">
+          <span id="saveFileExt" class="save-ext-badge">.txt</span>
+        </div>
+      </div>
+
+      <div id="saveSourceField" class="save-field">
+        <span class="save-label" id="saveSourceLabel">Text to save</span>
+        <div class="save-source-group" role="radiogroup" aria-labelledby="saveSourceLabel">
+          <button type="button" id="saveSourceUnicode" class="save-source-btn active" role="radio" data-save-source="unicode_text" aria-checked="true">Unicode / Mangal</button>
+          <button type="button" id="saveSourceLegacy" class="save-source-btn" role="radio" data-save-source="legacy_text" aria-checked="false">DevLys 010</button>
+        </div>
+        <div id="saveSourceMeta" class="save-source-meta">0 words · 0 chars</div>
+      </div>
+
+      <div class="save-field">
+        <span class="save-label" id="saveFormatLabel">File format</span>
+        <div class="save-format-grid" role="radiogroup" aria-labelledby="saveFormatLabel">
+          <button type="button" id="saveFormatTxt" class="save-format-card active" role="radio" data-save-format="txt" aria-checked="true">
+            <span class="save-format-ext">.TXT</span>
+            <strong class="save-format-name">Plain Text</strong>
+            <span class="save-format-desc">UTF-8 text for notes &amp; editors</span>
+          </button>
+          <button type="button" id="saveFormatPdf" class="save-format-card" role="radio" data-save-format="pdf" aria-checked="false">
+            <span class="save-format-ext">.PDF</span>
+            <strong class="save-format-name">PDF Document</strong>
+            <span class="save-format-desc">Formatted A4 printable file</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="save-footer">
+      <button type="button" id="saveToRecentBtn" class="quiet" title="Save snapshot to Recent drafts only">Save to Recent</button>
+      <button type="button" id="saveFileConfirm" class="btn-primary">Save .txt</button>
     </div>
   </div>
 </div>

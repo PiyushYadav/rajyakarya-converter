@@ -5,17 +5,22 @@ const EDITOR_SIZE_KEY = "rajyakaryahindi-editor-size";
 const QUICKVIEW_PREF_KEY = "rajyakaryahindi-quickview";
 const DRAFT_KEY = "rajyakaryahindi-draft";
 const RECENT_KEY = "rajyakaryahindi-recent";
+const SAVE_FORMAT_KEY = "rajyakaryahindi-save-format";
 const MAX_RECENT = 10;
 const MAX_HISTORY = 100;
 const TYPING_PAUSE_MS = 600;
 const SPACE_ONLY_RE = /^[ \u00A0]+$/;
 const UNICODE_WORD_BREAK_RE = /[।॥.,?!;:\-()\[\]{}"'\/\\]/;
-// Optically matched S/M/L/XL sizes (DevLys 010 cap height is 516/1000 vs Unicode ~622/1000 => ~1.21x)
+// Display zoom scales for Rich Large Editor (pt -> screen px; DevLys 010 applies 1.22x optical factor)
+const DEFAULT_DOC_SIZE_PT = 12;
+const DEVLYS_OPTICAL_SCALE = 1.22;
+const EDITOR_PT_SIZES = [10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36];
+const VALID_ALIGNS = new Set(["left", "center", "right", "justify"]);
 const EDITOR_FONT_SIZES = {
-  S:  { unicode: 18, legacy: 22 },
-  M:  { unicode: 22, legacy: 27 },
-  L:  { unicode: 28, legacy: 34 },
-  XL: { unicode: 34, legacy: 41 }
+  S:  { ptScale: 1.45 },
+  M:  { ptScale: 1.75 },
+  L:  { ptScale: 2.15 },
+  XL: { ptScale: 2.60 }
 };
 
 let activeField = null;
@@ -27,7 +32,16 @@ let currentEditorSize = "M";
 let lastFocusedBeforeEditor = null;
 let lastFocusedBeforeRecent = null;
 let lastFocusedBeforeAbout = null;
+let lastFocusedBeforeSave = null;
+let saveModalContext = "main";
+let saveSelectedSource = "unicode_text";
+let saveSelectedFormat = "txt";
+let isSavingFile = false;
 let editorSnapshotBeforeOpen = null;
+let savedFieldRichDocs = { legacy_text: null, unicode_text: null };
+let editorTypingFormat = null;
+let lastEditorSel = { start: 0, end: 0 };
+let pendingFormatSel = { start: 0, end: 0, ts: 0 };
 let mismatchCheckTimer = null;
 let lastMismatchToast = { field: null, value: "" };
 let flashTimer = null;
@@ -163,17 +177,22 @@ function syncInertState() {
   const recentOpen = $("recentOverlay").classList.contains("open");
   const aboutOverlay = $("aboutOverlay");
   const aboutOpen = Boolean(aboutOverlay && aboutOverlay.classList.contains("open"));
-  setBackgroundInert(landscapeLocked || editorOpen || recentOpen || aboutOpen);
+  const saveOverlay = $("saveOverlay");
+  const saveOpen = Boolean(saveOverlay && saveOverlay.classList.contains("open"));
+  setBackgroundInert(landscapeLocked || editorOpen || recentOpen || aboutOpen || saveOpen);
   const editorOverlay = $("editorOverlay");
   if (editorOverlay) {
-    editorOverlay.inert = landscapeLocked || (editorOpen && (recentOpen || aboutOpen));
+    editorOverlay.inert = landscapeLocked || (editorOpen && (recentOpen || aboutOpen || saveOpen));
   }
   const recentOverlay = $("recentOverlay");
   if (recentOverlay) {
-    recentOverlay.inert = landscapeLocked || (recentOpen && aboutOpen);
+    recentOverlay.inert = landscapeLocked || (recentOpen && (aboutOpen || saveOpen));
   }
   if (aboutOverlay) {
-    aboutOverlay.inert = landscapeLocked;
+    aboutOverlay.inert = landscapeLocked || (aboutOpen && saveOpen);
+  }
+  if (saveOverlay) {
+    saveOverlay.inert = landscapeLocked;
   }
 }
 
@@ -572,7 +591,8 @@ function restoreMobileFocusIfNeeded(preferredFieldId) {
   if (
     ($("editorOverlay") && $("editorOverlay").classList.contains("open")) ||
     ($("recentOverlay") && $("recentOverlay").classList.contains("open")) ||
-    ($("aboutOverlay") && $("aboutOverlay").classList.contains("open"))
+    ($("aboutOverlay") && $("aboutOverlay").classList.contains("open")) ||
+    ($("saveOverlay") && $("saveOverlay").classList.contains("open"))
   ) {
     return;
   }
@@ -606,7 +626,14 @@ function saveDraft() {
       localStorage.removeItem(DRAFT_KEY);
     } else {
       const latinSpans = normalizeLatinSpans(legacyLatinSpans, legacy.length);
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ legacy, unicode, latinSpans }));
+      const richDocs = {};
+      if (savedFieldRichDocs.legacy_text && savedFieldRichDocs.legacy_text.text === legacy && hasRichFormatting(savedFieldRichDocs.legacy_text)) {
+        richDocs.legacy_text = savedFieldRichDocs.legacy_text;
+      }
+      if (savedFieldRichDocs.unicode_text && savedFieldRichDocs.unicode_text.text === unicode && hasRichFormatting(savedFieldRichDocs.unicode_text)) {
+        richDocs.unicode_text = savedFieldRichDocs.unicode_text;
+      }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ legacy, unicode, latinSpans, richDocs }));
     }
   } catch (e) {}
 }
@@ -627,6 +654,15 @@ function restoreDraft() {
         if (typeof data.legacy === "string") $("legacy_text").value = data.legacy;
         if (typeof data.unicode === "string") $("unicode_text").value = data.unicode;
         legacyLatinSpans = normalizeLatinSpans(data.latinSpans, $("legacy_text").value.length);
+        savedFieldRichDocs = { legacy_text: null, unicode_text: null };
+        if (data.richDocs && typeof data.richDocs === "object") {
+          if (data.richDocs.legacy_text && data.richDocs.legacy_text.text === $("legacy_text").value) {
+            savedFieldRichDocs.legacy_text = normalizeRichDoc(data.richDocs.legacy_text, $("legacy_text").value);
+          }
+          if (data.richDocs.unicode_text && data.richDocs.unicode_text.text === $("unicode_text").value) {
+            savedFieldRichDocs.unicode_text = normalizeRichDoc(data.richDocs.unicode_text, $("unicode_text").value);
+          }
+        }
       } finally {
         isProgrammaticEdit = false;
       }
@@ -689,11 +725,22 @@ function triggerRecentPulse() {
 
 function editorCount() {
   const fullEditor = $("fullEditor");
-  const text = fullEditor.value;
+  if (!fullEditor) return;
+  const text = getEditorText();
+  fullEditor.classList.toggle("is-empty", text.length === 0);
   const isLegacy = activeField === "legacy_text";
   const words = countWordsForText(text, isLegacy);
-  const showSel = !isEditorFindOpen() || document.activeElement === fullEditor;
-  const sel = showSel ? getSelectionSummary(fullEditor, isLegacy) : null;
+  const showSel = !isEditorFindOpen() || isEditorFocused();
+  let sel = null;
+  if (showSel) {
+    const offs = getEditorSelectionOffsets();
+    if (offs.inEditor && offs.end > offs.start) {
+      const slice = text.slice(offs.start, offs.end);
+      if (slice) {
+        sel = { words: countWordsForText(slice, isLegacy), chars: slice.length };
+      }
+    }
+  }
   if (sel) {
     $("editorCount").textContent = `Selected: ${sel.words}w (${sel.chars}c) | Total: ${words}w · ${text.length}c`;
   } else {
@@ -708,6 +755,7 @@ function editorCount() {
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
+  syncFormatToolbarState();
 }
 
 // Unified smooth scroll, font calibration, QuickView & 1:1 line-mirrored dual-pane sync engine
@@ -3243,22 +3291,1236 @@ function createMainDeltaHistory() {
 }
 
 const mainHistory = createMainDeltaHistory();
+// =========================================================================
+// Rich Document Model & WYSIWYG Large Editor Engine (Bold, Italic,
+// Single/Double Underline, Paragraph Alignment, Selected Text Size, PDF/HTML)
+// =========================================================================
+function isEditorFocused() {
+  const ed = $("fullEditor");
+  const active = document.activeElement;
+  return Boolean(ed && active && (active === ed || ed.contains(active)));
+}
+
+function normalizeRunStyle(raw) {
+  const bold = Boolean(raw && raw.bold);
+  const italic = Boolean(raw && raw.italic);
+  const underline = (raw && (raw.underline === "single" || raw.underline === "double")) ? raw.underline : null;
+  let size = null;
+  if (raw && raw.size != null && raw.size !== "") {
+    const n = Number(raw.size);
+    if (Number.isFinite(n) && n >= 8 && n <= 72) {
+      const rounded = Math.round(n);
+      if (rounded !== DEFAULT_DOC_SIZE_PT) size = rounded;
+    }
+  }
+  return { bold, italic, underline, size };
+}
+
+function isDefaultRunStyle(st) {
+  return !st || (!st.bold && !st.italic && !st.underline && st.size == null);
+}
+
+function runStylesEqual(a, b) {
+  return Boolean(a.bold) === Boolean(b.bold) &&
+    Boolean(a.italic) === Boolean(b.italic) &&
+    (a.underline || null) === (b.underline || null) &&
+    (a.size ?? null) === (b.size ?? null);
+}
+
+function normalizeRichRuns(runs, maxLen) {
+  if (!Array.isArray(runs) || !runs.length || maxLen <= 0) return [];
+  const valid = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (!r) continue;
+    const s = Math.max(0, Math.min(maxLen, Math.floor(Number(r.start))));
+    const e = Math.max(0, Math.min(maxLen, Math.floor(Number(r.end))));
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue;
+    const st = normalizeRunStyle(r);
+    if (isDefaultRunStyle(st)) continue;
+    valid.push({ start: s, end: e, bold: st.bold, italic: st.italic, underline: st.underline, size: st.size });
+  }
+  if (!valid.length) return [];
+  valid.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  // Flatten any overlaps cleanly (later run wins on overlap) and merge adjacent identical runs
+  const ptsSet = new Set();
+  for (let i = 0; i < valid.length; i++) {
+    ptsSet.add(valid[i].start);
+    ptsSet.add(valid[i].end);
+  }
+  const pts = Array.from(ptsSet).sort((a, b) => a - b);
+  const merged = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const segS = pts[i];
+    const segE = pts[i + 1];
+    if (segE <= segS) continue;
+    let active = null;
+    for (let j = 0; j < valid.length; j++) {
+      if (valid[j].start <= segS && valid[j].end >= segE) {
+        active = valid[j];
+      }
+    }
+    if (!active || isDefaultRunStyle(active)) continue;
+    const prev = merged.length ? merged[merged.length - 1] : null;
+    if (prev && prev.end === segS && runStylesEqual(prev, active)) {
+      prev.end = segE;
+    } else {
+      merged.push({
+        start: segS,
+        end: segE,
+        bold: active.bold,
+        italic: active.italic,
+        underline: active.underline,
+        size: active.size
+      });
+    }
+  }
+  return merged;
+}
+
+function createPlainRichDoc(text) {
+  const clean = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+  const paraCount = clean.split("\n").length;
+  const blocks = new Array(paraCount);
+  for (let i = 0; i < paraCount; i++) {
+    blocks[i] = { align: "left" };
+  }
+  return { text: clean, blocks, runs: [] };
+}
+
+function normalizeRichDoc(doc, textOverride) {
+  const rawText = textOverride !== undefined ? textOverride : (doc && typeof doc.text === "string" ? doc.text : "");
+  const clean = String(rawText).replace(/\r\n?/g, "\n");
+  const paraCount = clean.split("\n").length;
+  const srcBlocks = (doc && Array.isArray(doc.blocks)) ? doc.blocks : [];
+  const blocks = new Array(paraCount);
+  for (let i = 0; i < paraCount; i++) {
+    const a = srcBlocks[i] && VALID_ALIGNS.has(srcBlocks[i].align) ? srcBlocks[i].align : "left";
+    blocks[i] = { align: a };
+  }
+  const runs = normalizeRichRuns(doc && doc.runs, clean.length);
+  return { text: clean, blocks, runs };
+}
+
+function cloneRichDoc(doc) {
+  if (!doc) return createPlainRichDoc("");
+  return {
+    text: doc.text || "",
+    blocks: (doc.blocks || []).map(b => ({ align: b.align || "left" })),
+    runs: (doc.runs || []).map(r => ({
+      start: r.start,
+      end: r.end,
+      bold: Boolean(r.bold),
+      italic: Boolean(r.italic),
+      underline: r.underline || null,
+      size: r.size ?? null
+    }))
+  };
+}
+
+function hasRichFormatting(doc) {
+  if (!doc) return false;
+  if (doc.runs && doc.runs.length > 0) return true;
+  if (doc.blocks) {
+    for (let i = 0; i < doc.blocks.length; i++) {
+      if (doc.blocks[i] && doc.blocks[i].align && doc.blocks[i].align !== "left") return true;
+    }
+  }
+  return false;
+}
+
+function serializeRichDocKey(doc) {
+  if (!doc) return "";
+  let bStr = "";
+  const blocks = doc.blocks || [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (i > 0) bStr += ",";
+    bStr += blocks[i].align || "left";
+  }
+  let rStr = "";
+  const runs = doc.runs || [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (i > 0) rStr += ";";
+    rStr += `${r.start}:${r.end}:${r.bold ? 1 : 0}${r.italic ? 1 : 0}${r.underline || ""}:${r.size ?? ""}`;
+  }
+  return bStr + "|" + rStr;
+}
+
+function getParagraphRanges(text) {
+  const paras = String(text || "").split("\n");
+  const ranges = new Array(paras.length);
+  let offset = 0;
+  for (let i = 0; i < paras.length; i++) {
+    const len = paras[i].length;
+    ranges[i] = { index: i, start: offset, end: offset + len, text: paras[i] };
+    offset += len + 1;
+  }
+  return ranges;
+}
+
+function getStyleAtOffset(runs, offset, textLen) {
+  const def = { bold: false, italic: false, underline: null, size: null };
+  if (!runs || !runs.length || textLen <= 0) return def;
+  const probe = offset > 0 ? offset - 1 : 0;
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (probe >= r.start && probe < r.end) {
+      return { bold: r.bold, italic: r.italic, underline: r.underline, size: r.size };
+    }
+  }
+  return def;
+}
+
+function readElementInlineStyle(el, inherited) {
+  const st = {
+    bold: inherited.bold,
+    italic: inherited.italic,
+    underline: inherited.underline,
+    size: inherited.size
+  };
+  const tag = el.tagName ? el.tagName.toUpperCase() : "";
+  if (tag === "B" || tag === "STRONG") st.bold = true;
+  if (tag === "I" || tag === "EM") st.italic = true;
+  if (tag === "U") st.underline = st.underline || "single";
+
+  if (el.dataset) {
+    if (el.dataset.b === "1") st.bold = true;
+    else if (el.dataset.b === "0") st.bold = false;
+    if (el.dataset.i === "1") st.italic = true;
+    else if (el.dataset.i === "0") st.italic = false;
+    if (el.dataset.u === "single" || el.dataset.u === "double") st.underline = el.dataset.u;
+    else if (el.dataset.u === "none") st.underline = null;
+    if (el.dataset.sz) {
+      const n = Number(el.dataset.sz);
+      if (Number.isFinite(n) && n >= 8 && n <= 72) {
+        st.size = Math.round(n) === DEFAULT_DOC_SIZE_PT ? null : Math.round(n);
+      }
+    }
+  }
+
+  if (el.style) {
+    const fw = el.style.fontWeight;
+    if (fw === "bold" || Number(fw) >= 600) st.bold = true;
+    else if (fw === "normal" || (fw && Number(fw) < 500)) st.bold = false;
+    if (el.style.fontStyle === "italic") st.italic = true;
+    else if (el.style.fontStyle === "normal") st.italic = false;
+    const td = el.style.textDecorationLine || el.style.textDecoration || "";
+    const tds = el.style.textDecorationStyle || "";
+    if (td.includes("underline")) {
+      st.underline = (tds === "double" || td.includes("double")) ? "double" : "single";
+    }
+  }
+  return st;
+}
+
+function readBlockAlign(el) {
+  if (!el) return "left";
+  if (el.dataset && VALID_ALIGNS.has(el.dataset.align)) return el.dataset.align;
+  if (el.style && VALID_ALIGNS.has(el.style.textAlign)) return el.style.textAlign;
+  return "left";
+}
+
+function collectEditorBlockEntries() {
+  const ed = $("fullEditor");
+  if (!ed) return [{ el: null, align: "left", segments: [], start: 0, end: 0 }];
+
+  const BLOCK_TAGS = new Set(["DIV", "P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "PRE"]);
+  const blocks = [];
+  let curBlock = null;
+
+  const startBlock = (align, el) => {
+    curBlock = { el: el || ed, align: align || "left", segments: [] };
+    blocks.push(curBlock);
+  };
+
+  const walkNode = (node, inheritedStyle, blockEl) => {
+    if (node.nodeType === 3) {
+      const raw = (node.nodeValue || "").replace(/\r\n?/g, "\n").replace(/\u200B/g, "");
+      if (!raw) return;
+      if (!curBlock) startBlock("left", blockEl || ed);
+      curBlock.segments.push({ node, text: raw, style: { ...inheritedStyle } });
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toUpperCase();
+    if (tag === "BR") {
+      if (!curBlock) {
+        startBlock("left", blockEl || ed);
+        return;
+      }
+      // A single trailing <br> inside an empty block is just a placeholder for caret height
+      const isTrailingPlaceholder = blockEl && blockEl !== ed &&
+        node === blockEl.lastChild &&
+        curBlock.segments.length === 0;
+      if (!isTrailingPlaceholder) {
+        const align = curBlock.align;
+        const nextIsTrailing = blockEl && blockEl !== ed && node === blockEl.lastChild;
+        if (!nextIsTrailing) {
+          startBlock(align, blockEl || ed);
+        }
+      }
+      return;
+    }
+    if (BLOCK_TAGS.has(tag)) {
+      const align = readBlockAlign(node);
+      const nextStyle = readElementInlineStyle(node, inheritedStyle);
+      startBlock(align, node);
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        walkNode(c, nextStyle, node);
+      }
+      curBlock = null;
+      return;
+    }
+    const nextStyle = readElementInlineStyle(node, inheritedStyle);
+    for (let c = node.firstChild; c; c = c.nextSibling) {
+      walkNode(c, nextStyle, blockEl);
+    }
+  };
+
+  const baseStyle = { bold: false, italic: false, underline: null, size: null };
+  for (let c = ed.firstChild; c; c = c.nextSibling) {
+    walkNode(c, baseStyle, ed);
+  }
+
+  if (!blocks.length) {
+    blocks.push({ el: ed, align: "left", segments: [] });
+  }
+
+  let offset = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    b.start = offset;
+    for (let j = 0; j < b.segments.length; j++) {
+      const seg = b.segments[j];
+      seg.start = offset;
+      offset += seg.text.length;
+      seg.end = offset;
+    }
+    b.end = offset;
+    if (i < blocks.length - 1) offset += 1; // newline between blocks
+  }
+  return blocks;
+}
+
+function extractEditorRichDoc() {
+  const entries = collectEditorBlockEntries();
+  const textParts = [];
+  const blocks = [];
+  const rawRuns = [];
+  for (let i = 0; i < entries.length; i++) {
+    const b = entries[i];
+    let pText = "";
+    for (let j = 0; j < b.segments.length; j++) {
+      const seg = b.segments[j];
+      pText += seg.text;
+      if (!isDefaultRunStyle(seg.style)) {
+        rawRuns.push({
+          start: seg.start,
+          end: seg.end,
+          bold: seg.style.bold,
+          italic: seg.style.italic,
+          underline: seg.style.underline,
+          size: seg.style.size
+        });
+      }
+    }
+    textParts.push(pText);
+    blocks.push({ align: b.align || "left" });
+  }
+  const text = textParts.join("\n");
+  return {
+    text,
+    blocks,
+    runs: normalizeRichRuns(rawRuns, text.length)
+  };
+}
+
+function getEditorText() {
+  const entries = collectEditorBlockEntries();
+  const parts = new Array(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    let s = "";
+    const segs = entries[i].segments;
+    for (let j = 0; j < segs.length; j++) s += segs[j].text;
+    parts[i] = s;
+  }
+  return parts.join("\n");
+}
+
+function domPositionToEditorOffset(entries, container, offset) {
+  const ed = $("fullEditor");
+  if (!ed || !entries.length) return 0;
+  const totalLen = entries[entries.length - 1].end;
+
+  if (container === ed) {
+    if (offset <= 0) return 0;
+    if (offset >= ed.childNodes.length) return totalLen;
+    const child = ed.childNodes[offset];
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].el === child) return entries[i].start;
+    }
+    return totalLen;
+  }
+
+  // Exact match on a text node segment
+  if (container.nodeType === 3) {
+    for (let i = 0; i < entries.length; i++) {
+      const segs = entries[i].segments;
+      for (let j = 0; j < segs.length; j++) {
+        if (segs[j].node === container) {
+          const clamped = Math.max(0, Math.min(segs[j].text.length, offset));
+          return segs[j].start + clamped;
+        }
+      }
+    }
+  }
+
+  // Element container inside a block
+  for (let i = 0; i < entries.length; i++) {
+    const b = entries[i];
+    if (b.el === container) {
+      if (offset <= 0 || !b.segments.length) return b.start;
+      if (offset >= container.childNodes.length) return b.end;
+      const targetChild = container.childNodes[offset];
+      for (let j = 0; j < b.segments.length; j++) {
+        const segNode = b.segments[j].node;
+        if (segNode === targetChild || (targetChild.contains && targetChild.contains(segNode))) {
+          return b.segments[j].start;
+        }
+      }
+      return b.end;
+    }
+    if (b.el && b.el !== ed && b.el.contains(container)) {
+      if (offset <= 0) {
+        for (let j = 0; j < b.segments.length; j++) {
+          if (container.contains(b.segments[j].node)) return b.segments[j].start;
+        }
+        return b.start;
+      }
+      let lastEnd = b.start;
+      for (let j = 0; j < b.segments.length; j++) {
+        if (container.contains(b.segments[j].node)) {
+          lastEnd = b.segments[j].end;
+        }
+      }
+      return lastEnd;
+    }
+  }
+
+  return totalLen;
+}
+
+function getEditorSelectionOffsets() {
+  const ed = $("fullEditor");
+  if (!ed) return { start: 0, end: 0, collapsed: true, inEditor: false };
+  const entries = collectEditorBlockEntries();
+  const totalLen = entries.length ? entries[entries.length - 1].end : 0;
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || sel.rangeCount === 0) {
+    const s = Math.max(0, Math.min(totalLen, lastEditorSel.start));
+    const e = Math.max(s, Math.min(totalLen, lastEditorSel.end));
+    return { start: s, end: e, collapsed: s === e, inEditor: false };
+  }
+  const range = sel.getRangeAt(0);
+  const inEd = ed.contains(range.startContainer) && ed.contains(range.endContainer);
+  if (!inEd) {
+    const s = Math.max(0, Math.min(totalLen, lastEditorSel.start));
+    const e = Math.max(s, Math.min(totalLen, lastEditorSel.end));
+    return { start: s, end: e, collapsed: s === e, inEditor: false };
+  }
+  const a = domPositionToEditorOffset(entries, range.startContainer, range.startOffset);
+  const b = domPositionToEditorOffset(entries, range.endContainer, range.endOffset);
+  const start = Math.min(a, b);
+  const end = Math.max(a, b);
+  lastEditorSel = { start, end };
+  return { start, end, collapsed: start === end, inEditor: true };
+}
+
+function editorOffsetToDomPosition(entries, targetOffset) {
+  const ed = $("fullEditor");
+  if (!ed || !entries.length) return { node: ed, offset: 0 };
+  const totalLen = entries[entries.length - 1].end;
+  const off = Math.max(0, Math.min(totalLen, targetOffset));
+
+  for (let i = 0; i < entries.length; i++) {
+    const b = entries[i];
+    if (off >= b.start && off <= b.end) {
+      if (!b.segments.length) {
+        return { node: b.el || ed, offset: 0 };
+      }
+      for (let j = 0; j < b.segments.length; j++) {
+        const seg = b.segments[j];
+        if (off >= seg.start && off <= seg.end) {
+          return { node: seg.node, offset: off - seg.start };
+        }
+      }
+      const lastSeg = b.segments[b.segments.length - 1];
+      return { node: lastSeg.node, offset: lastSeg.text.length };
+    }
+  }
+  const lastB = entries[entries.length - 1];
+  if (lastB.segments.length) {
+    const lastSeg = lastB.segments[lastB.segments.length - 1];
+    return { node: lastSeg.node, offset: lastSeg.text.length };
+  }
+  return { node: lastB.el || ed, offset: 0 };
+}
+
+function buildEditorDomRange(start, end) {
+  const ed = $("fullEditor");
+  if (!ed) return null;
+  const entries = collectEditorBlockEntries();
+  if (!entries.length) return null;
+  const p1 = editorOffsetToDomPosition(entries, start);
+  const p2 = editorOffsetToDomPosition(entries, end);
+  try {
+    const range = document.createRange();
+    range.setStart(p1.node, p1.offset);
+    range.setEnd(p2.node, p2.offset);
+    return range;
+  } catch (e) {
+    return null;
+  }
+}
+
+function setEditorSelectionOffsets(start, end) {
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const textLen = getEditorText().length;
+  const s = Math.max(0, Math.min(textLen, start));
+  const e = Math.max(s, Math.min(textLen, end));
+  lastEditorSel = { start: s, end: e };
+  const range = buildEditorDomRange(s, e);
+  if (!range || !window.getSelection) return;
+  try {
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch (err) {}
+}
+
+function buildStyledSpanEl(text, style, isLatin) {
+  const hasStyle = !isDefaultRunStyle(style) || isLatin;
+  if (!hasStyle) {
+    return document.createTextNode(text);
+  }
+  const span = document.createElement("span");
+  span.className = isLatin ? "ed-run ed-latin" : "ed-run";
+  if (style.bold) span.dataset.b = "1";
+  if (style.italic) span.dataset.i = "1";
+  if (style.underline) span.dataset.u = style.underline;
+  if (style.size != null) {
+    span.dataset.sz = String(style.size);
+    span.style.fontSize = isLatin
+      ? `calc(var(--ed-pt-scale, 1.75px) * ${style.size})`
+      : `calc(var(--ed-pt-scale, 1.75px) * var(--ed-font-optical, 1) * ${style.size})`;
+  } else if (isLatin) {
+    span.style.fontSize = `calc(var(--ed-pt-scale, 1.75px) * ${DEFAULT_DOC_SIZE_PT})`;
+  }
+  span.textContent = text;
+  return span;
+}
+
+function splitParagraphIntoStyledRuns(paraText, paraStart, runs, latinSpans) {
+  const paraLen = paraText.length;
+  if (paraLen === 0) return [];
+  const paraEnd = paraStart + paraLen;
+  const pts = new Set([0, paraLen]);
+
+  if (runs && runs.length) {
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i];
+      if (r.end <= paraStart) continue;
+      if (r.start >= paraEnd) break;
+      pts.add(Math.max(0, r.start - paraStart));
+      pts.add(Math.min(paraLen, r.end - paraStart));
+    }
+  }
+  if (latinSpans && latinSpans.length) {
+    for (let i = 0; i < latinSpans.length; i++) {
+      const s = latinSpans[i][0];
+      const e = latinSpans[i][1];
+      if (e <= paraStart) continue;
+      if (s >= paraEnd) break;
+      pts.add(Math.max(0, s - paraStart));
+      pts.add(Math.min(paraLen, e - paraStart));
+    }
+  }
+
+  const sorted = Array.from(pts).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const s = sorted[i];
+    const e = sorted[i + 1];
+    if (e <= s) continue;
+    const absS = paraStart + s;
+    const st = { bold: false, italic: false, underline: null, size: null };
+    if (runs && runs.length) {
+      for (let j = 0; j < runs.length; j++) {
+        if (runs[j].start <= absS && runs[j].end >= paraStart + e) {
+          st.bold = runs[j].bold;
+          st.italic = runs[j].italic;
+          st.underline = runs[j].underline;
+          st.size = runs[j].size;
+          break;
+        }
+      }
+    }
+    let isLatin = false;
+    if (latinSpans && latinSpans.length) {
+      for (let j = 0; j < latinSpans.length; j++) {
+        if (latinSpans[j][0] <= absS && latinSpans[j][1] >= paraStart + e) {
+          isLatin = true;
+          break;
+        }
+      }
+    }
+    out.push({ start: s, end: e, text: paraText.slice(s, e), style: st, isLatin });
+  }
+  return out;
+}
+
+function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), latinSpans = null) {
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const norm = normalizeRichDoc(doc);
+  const spans = isLegacy
+    ? normalizeLatinSpans(latinSpans !== null ? latinSpans : editorLatinSpans, norm.text.length)
+    : [];
+  const paraRanges = getParagraphRanges(norm.text);
+  const frag = document.createDocumentFragment();
+
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const align = (norm.blocks[p] && norm.blocks[p].align) || "left";
+    const div = document.createElement("div");
+    div.className = "ed-p";
+    div.dataset.align = align;
+    if (pr.text.length === 0) {
+      div.appendChild(document.createElement("br"));
+    } else {
+      const segs = splitParagraphIntoStyledRuns(pr.text, pr.start, norm.runs, spans);
+      for (let k = 0; k < segs.length; k++) {
+        div.appendChild(buildStyledSpanEl(segs[k].text, segs[k].style, segs[k].isLatin));
+      }
+    }
+    frag.appendChild(div);
+  }
+
+  ed.textContent = "";
+  ed.appendChild(frag);
+  ed.classList.toggle("is-empty", norm.text.length === 0);
+}
+
+function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = null) {
+  const norm = normalizeRichDoc(doc);
+  const s = Math.max(0, Math.min(norm.text.length, start));
+  const e = Math.max(s, Math.min(norm.text.length, end));
+  const rep = String(replacement == null ? "" : replacement).replace(/\r\n?/g, "\n");
+  const nextText = norm.text.slice(0, s) + rep + norm.text.slice(e);
+  const delta = rep.length - (e - s);
+
+  // Update paragraph alignments
+  const startParaIdx = norm.text.slice(0, s).split("\n").length - 1;
+  const endParaIdx = norm.text.slice(0, e).split("\n").length - 1;
+  const startAlign = (norm.blocks[startParaIdx] && norm.blocks[startParaIdx].align) || "left";
+  const insertedNewlines = rep.split("\n").length - 1;
+  const nextBlocks = norm.blocks.slice(0, startParaIdx + 1);
+  for (let i = 0; i < insertedNewlines; i++) {
+    nextBlocks.push({ align: startAlign });
+  }
+  for (let i = endParaIdx + 1; i < norm.blocks.length; i++) {
+    nextBlocks.push({ align: norm.blocks[i].align });
+  }
+
+  // Update inline runs
+  const inheritStyle = explicitStyle
+    ? normalizeRunStyle(explicitStyle)
+    : getStyleAtOffset(norm.runs, s, norm.text.length);
+  const nextRuns = [];
+  for (let i = 0; i < norm.runs.length; i++) {
+    const r = norm.runs[i];
+    if (r.end <= s) {
+      nextRuns.push({ ...r });
+    } else if (r.start >= e) {
+      nextRuns.push({ ...r, start: r.start + delta, end: r.end + delta });
+    } else {
+      if (r.start < s) {
+        nextRuns.push({ ...r, start: r.start, end: s });
+      }
+      if (r.end > e) {
+        nextRuns.push({ ...r, start: e + delta, end: r.end + delta });
+      }
+    }
+  }
+  if (rep.length > 0 && !isDefaultRunStyle(inheritStyle)) {
+    nextRuns.push({
+      start: s,
+      end: s + rep.length,
+      bold: inheritStyle.bold,
+      italic: inheritStyle.italic,
+      underline: inheritStyle.underline,
+      size: inheritStyle.size
+    });
+  }
+
+  return normalizeRichDoc({ text: nextText, blocks: nextBlocks, runs: nextRuns }, nextText);
+}
+
+function replaceEditorRange(start, end, replacement, selectMode = "end", explicitStyle = null) {
+  const ed = $("fullEditor");
+  if (!ed) return "";
+  const savedScroll = ed.scrollTop;
+  const doc = extractEditorRichDoc();
+  const nextDoc = replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle);
+  const repLen = String(replacement == null ? "" : replacement).replace(/\r\n?/g, "\n").length;
+  renderEditorRichDoc(nextDoc);
+  ed.scrollTop = savedScroll;
+  const caretEnd = Math.max(0, Math.min(nextDoc.text.length, start + repLen));
+  if (selectMode === "select") {
+    setEditorSelectionOffsets(start, caretEnd);
+  } else {
+    setEditorSelectionOffsets(caretEnd, caretEnd);
+  }
+  return nextDoc.text;
+}
+
+function applyRunMutationToRange(doc, start, end, mutator) {
+  const norm = normalizeRichDoc(doc);
+  const s = Math.max(0, Math.min(norm.text.length, start));
+  const e = Math.max(s, Math.min(norm.text.length, end));
+  if (e <= s) return norm;
+
+  // Build atomic segments over [0, text.length]
+  const pts = new Set([0, norm.text.length, s, e]);
+  for (let i = 0; i < norm.runs.length; i++) {
+    pts.add(norm.runs[i].start);
+    pts.add(norm.runs[i].end);
+  }
+  const sorted = Array.from(pts).sort((a, b) => a - b);
+  const nextRuns = [];
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const segS = sorted[i];
+    const segE = sorted[i + 1];
+    if (segE <= segS) continue;
+    let st = { bold: false, italic: false, underline: null, size: null };
+    for (let j = 0; j < norm.runs.length; j++) {
+      if (norm.runs[j].start <= segS && norm.runs[j].end >= segE) {
+        st = {
+          bold: norm.runs[j].bold,
+          italic: norm.runs[j].italic,
+          underline: norm.runs[j].underline,
+          size: norm.runs[j].size
+        };
+        break;
+      }
+    }
+    if (segS >= s && segE <= e) {
+      st = normalizeRunStyle(mutator(st));
+    }
+    if (!isDefaultRunStyle(st)) {
+      nextRuns.push({ start: segS, end: segE, bold: st.bold, italic: st.italic, underline: st.underline, size: st.size });
+    }
+  }
+
+  return normalizeRichDoc({ text: norm.text, blocks: norm.blocks, runs: nextRuns }, norm.text);
+}
+
+function inspectSelectionStyle(doc, start, end) {
+  const norm = normalizeRichDoc(doc);
+  const s = Math.max(0, Math.min(norm.text.length, start));
+  const e = Math.max(s, Math.min(norm.text.length, end));
+
+  // Paragraph alignment across selection
+  const paraRanges = getParagraphRanges(norm.text);
+  let firstAlign = null;
+  let mixedAlign = false;
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const intersects = (e === s)
+      ? (s >= pr.start && s <= pr.end)
+      : (pr.end >= s && pr.start <= e && !(pr.end === s && pr.end < norm.text.length && s < e) && !(pr.start === e && s < e));
+    if (intersects) {
+      const a = (norm.blocks[p] && norm.blocks[p].align) || "left";
+      if (firstAlign === null) firstAlign = a;
+      else if (firstAlign !== a) mixedAlign = true;
+    }
+  }
+  const align = mixedAlign ? null : (firstAlign || "left");
+
+  if (e <= s) {
+    const base = (editorTypingFormat && editorTypingFormat.offset === s)
+      ? editorTypingFormat
+      : getStyleAtOffset(norm.runs, s, norm.text.length);
+    return {
+      bold: Boolean(base.bold),
+      italic: Boolean(base.italic),
+      underline: base.underline || null,
+      size: base.size ?? DEFAULT_DOC_SIZE_PT,
+      mixedSize: false,
+      align
+    };
+  }
+
+  const pts = new Set([s, e]);
+  for (let i = 0; i < norm.runs.length; i++) {
+    if (norm.runs[i].end > s && norm.runs[i].start < e) {
+      pts.add(Math.max(s, norm.runs[i].start));
+      pts.add(Math.min(e, norm.runs[i].end));
+    }
+  }
+  const sorted = Array.from(pts).sort((a, b) => a - b);
+  let allBold = true;
+  let allItalic = true;
+  let allSingleU = true;
+  let allDoubleU = true;
+  let commonSize = undefined;
+  let mixedSize = false;
+  let sawContent = false;
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const segS = sorted[i];
+    const segE = sorted[i + 1];
+    if (segE <= segS) continue;
+    const slice = norm.text.slice(segS, segE);
+    if (!slice.replace(/\n/g, "")) continue;
+    sawContent = true;
+    let st = { bold: false, italic: false, underline: null, size: null };
+    for (let j = 0; j < norm.runs.length; j++) {
+      if (norm.runs[j].start <= segS && norm.runs[j].end >= segE) {
+        st = norm.runs[j];
+        break;
+      }
+    }
+    if (!st.bold) allBold = false;
+    if (!st.italic) allItalic = false;
+    if (st.underline !== "single") allSingleU = false;
+    if (st.underline !== "double") allDoubleU = false;
+    const sz = st.size ?? DEFAULT_DOC_SIZE_PT;
+    if (commonSize === undefined) commonSize = sz;
+    else if (commonSize !== sz) mixedSize = true;
+  }
+
+  return {
+    bold: sawContent && allBold,
+    italic: sawContent && allItalic,
+    underline: sawContent ? (allDoubleU ? "double" : (allSingleU ? "single" : null)) : null,
+    size: mixedSize ? null : (commonSize ?? DEFAULT_DOC_SIZE_PT),
+    mixedSize,
+    align
+  };
+}
+
+function getEffectiveFormatSelection() {
+  const offs = getEditorSelectionOffsets();
+  if (offs.inEditor && offs.end > offs.start) {
+    return { start: offs.start, end: offs.end };
+  }
+  if ((Date.now() - pendingFormatSel.ts) < 2000 && pendingFormatSel.end > pendingFormatSel.start) {
+    const maxLen = getEditorText().length;
+    const s = Math.max(0, Math.min(maxLen, pendingFormatSel.start));
+    const e = Math.max(s, Math.min(maxLen, pendingFormatSel.end));
+    if (e > s) return { start: s, end: e };
+  }
+  return { start: offs.start, end: offs.end };
+}
+
+function syncFormatToolbarState() {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  const doc = extractEditorRichDoc();
+  const offs = getEditorSelectionOffsets();
+  const info = inspectSelectionStyle(doc, offs.start, offs.end);
+
+  const setBtn = (id, on) => {
+    const el = $(id);
+    if (!el) return;
+    el.classList.toggle("active", Boolean(on));
+    el.setAttribute("aria-pressed", String(Boolean(on)));
+  };
+
+  setBtn("fmtBold", info.bold);
+  setBtn("fmtItalic", info.italic);
+  setBtn("fmtUnderline", info.underline === "single");
+  setBtn("fmtDoubleUnderline", info.underline === "double");
+  setBtn("fmtAlignLeft", info.align === "left");
+  setBtn("fmtAlignCenter", info.align === "center");
+  setBtn("fmtAlignRight", info.align === "right");
+  setBtn("fmtAlignJustify", info.align === "justify");
+
+  const selEl = $("fmtSizeSelect");
+  if (selEl) {
+    if (info.mixedSize || info.size == null) {
+      selEl.value = String(DEFAULT_DOC_SIZE_PT);
+    } else {
+      const nearest = EDITOR_PT_SIZES.reduce((best, val) =>
+        Math.abs(val - info.size) < Math.abs(best - info.size) ? val : best, DEFAULT_DOC_SIZE_PT);
+      selEl.value = String(nearest);
+    }
+  }
+}
+
+function applyEditorInlineFormat(prop, explicitValue) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const sel = getEffectiveFormatSelection();
+  const doc = extractEditorRichDoc();
+  const curInfo = inspectSelectionStyle(doc, sel.start, sel.end);
+
+  if (sel.end > sel.start) {
+    editorHistory.flush(() => captureEditorState());
+    let nextVal = explicitValue;
+    if (prop === "bold") nextVal = !curInfo.bold;
+    else if (prop === "italic") nextVal = !curInfo.italic;
+    else if (prop === "underline") {
+      nextVal = curInfo.underline === explicitValue ? null : explicitValue;
+    } else if (prop === "size") {
+      const n = Number(explicitValue);
+      nextVal = (Number.isFinite(n) && n !== DEFAULT_DOC_SIZE_PT) ? Math.round(n) : null;
+    }
+
+    const nextDoc = applyRunMutationToRange(doc, sel.start, sel.end, st => ({
+      ...st,
+      [prop]: nextVal
+    }));
+
+    const savedScroll = ed.scrollTop;
+    editorTypingFormat = null;
+    isProgrammaticEdit = true;
+    try {
+      renderEditorRichDoc(nextDoc);
+      ed.scrollTop = savedScroll;
+      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+      setEditorSelectionOffsets(sel.start, sel.end);
+      syncKnownEditorState();
+      editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    syncFormatToolbarState();
+    return;
+  }
+
+  // Collapsed caret: update pending typing format for upcoming typed text
+  const base = (editorTypingFormat && editorTypingFormat.offset === sel.start)
+    ? { ...editorTypingFormat }
+    : { ...getStyleAtOffset(doc.runs, sel.start, doc.text.length), offset: sel.start };
+
+  if (prop === "bold") base.bold = !base.bold;
+  else if (prop === "italic") base.italic = !base.italic;
+  else if (prop === "underline") base.underline = base.underline === explicitValue ? null : explicitValue;
+  else if (prop === "size") {
+    const n = Number(explicitValue);
+    base.size = (Number.isFinite(n) && n !== DEFAULT_DOC_SIZE_PT) ? Math.round(n) : null;
+  }
+  base.offset = sel.start;
+  editorTypingFormat = base;
+  try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+  setEditorSelectionOffsets(sel.start, sel.start);
+  syncFormatToolbarState();
+  if (prop === "size") {
+    flash(`Next text size: ${base.size ?? DEFAULT_DOC_SIZE_PT} pt`);
+  }
+}
+
+function stepEditorSelectionSize(delta) {
+  const sel = getEffectiveFormatSelection();
+  const doc = extractEditorRichDoc();
+  const info = inspectSelectionStyle(doc, sel.start, sel.end);
+  const curPt = info.size ?? DEFAULT_DOC_SIZE_PT;
+  let idx = EDITOR_PT_SIZES.indexOf(curPt);
+  if (idx === -1) {
+    idx = EDITOR_PT_SIZES.reduce((bi, val, i) =>
+      Math.abs(val - curPt) < Math.abs(EDITOR_PT_SIZES[bi] - curPt) ? i : bi, 2);
+  }
+  const nextIdx = Math.max(0, Math.min(EDITOR_PT_SIZES.length - 1, idx + delta));
+  applyEditorInlineFormat("size", EDITOR_PT_SIZES[nextIdx]);
+}
+
+function applyEditorAlignment(align) {
+  if (!VALID_ALIGNS.has(align)) return;
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const sel = getEffectiveFormatSelection();
+  const doc = extractEditorRichDoc();
+  const paraRanges = getParagraphRanges(doc.text);
+  let changed = false;
+
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const intersects = (sel.end === sel.start)
+      ? (sel.start >= pr.start && sel.start <= pr.end)
+      : (pr.end >= sel.start && pr.start <= sel.end && !(pr.end === sel.start && pr.end < doc.text.length) && !(pr.start === sel.end));
+    if (intersects && doc.blocks[p].align !== align) {
+      doc.blocks[p].align = align;
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+    setEditorSelectionOffsets(sel.start, sel.end);
+    syncFormatToolbarState();
+    return;
+  }
+
+  editorHistory.flush(() => captureEditorState());
+  const savedScroll = ed.scrollTop;
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(doc);
+    ed.scrollTop = savedScroll;
+    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+    setEditorSelectionOffsets(sel.start, sel.end);
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+}
+
+function clearEditorSelectionFormat() {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const sel = getEffectiveFormatSelection();
+  const doc = extractEditorRichDoc();
+  editorTypingFormat = null;
+
+  const paraRanges = getParagraphRanges(doc.text);
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const intersects = (sel.end === sel.start)
+      ? (sel.start >= pr.start && sel.start <= pr.end)
+      : (pr.end >= sel.start && pr.start <= sel.end && !(pr.end === sel.start && pr.end < doc.text.length) && !(pr.start === sel.end));
+    if (intersects) doc.blocks[p].align = "left";
+  }
+
+  const nextDoc = sel.end > sel.start
+    ? applyRunMutationToRange(doc, sel.start, sel.end, () => ({ bold: false, italic: false, underline: null, size: null }))
+    : doc;
+
+  editorHistory.flush(() => captureEditorState());
+  const savedScroll = ed.scrollTop;
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc);
+    ed.scrollTop = savedScroll;
+    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+    setEditorSelectionOffsets(sel.start, sel.end);
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+  flash("Formatting cleared");
+}
+
+function convertRichDocScript(doc, fromField, latinSpans) {
+  const norm = normalizeRichDoc(doc);
+  const paraRanges = getParagraphRanges(norm.text);
+  const srcLatin = fromField === "legacy_text" ? normalizeLatinSpans(latinSpans, norm.text.length) : [];
+  const outParas = [];
+  const outBlocks = [];
+  const outRuns = [];
+  const outLatinSpans = [];
+  let outOffset = 0;
+
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const align = (norm.blocks[p] && norm.blocks[p].align) || "left";
+    outBlocks.push({ align });
+
+    if (!pr.text) {
+      outParas.push("");
+      outOffset += 1;
+      continue;
+    }
+
+    // Collect runs belonging to this paragraph
+    const paraRuns = [];
+    for (let i = 0; i < norm.runs.length; i++) {
+      const r = norm.runs[i];
+      if (r.end <= pr.start) continue;
+      if (r.start >= pr.end) break;
+      paraRuns.push({
+        start: Math.max(0, r.start - pr.start),
+        end: Math.min(pr.text.length, r.end - pr.start),
+        bold: r.bold,
+        italic: r.italic,
+        underline: r.underline,
+        size: r.size
+      });
+    }
+
+    // Collect paragraph-local latinSpans if converting from legacy
+    const paraLatin = [];
+    for (let i = 0; i < srcLatin.length; i++) {
+      const s = srcLatin[i][0];
+      const e = srcLatin[i][1];
+      if (e <= pr.start) continue;
+      if (s >= pr.end) break;
+      paraLatin.push([Math.max(0, s - pr.start), Math.min(pr.text.length, e - pr.start)]);
+    }
+
+    let convPara = "";
+    let convParaLatin = [];
+    if (fromField === "legacy_text") {
+      convPara = convertDevlysToUnicodeWithSpans(pr.text, paraLatin);
+    } else {
+      const res = convertUnicodeToDevlysWithSpans(pr.text);
+      convPara = res.text;
+      convParaLatin = res.spans;
+    }
+
+    for (let i = 0; i < convParaLatin.length; i++) {
+      outLatinSpans.push([outOffset + convParaLatin[i][0], outOffset + convParaLatin[i][1]]);
+    }
+
+    // Map inline runs cleanly onto converted paragraph
+    if (paraRuns.length === 1 && paraRuns[0].start === 0 && paraRuns[0].end === pr.text.length) {
+      // Whole paragraph uniform formatting -> exact 100% preservation
+      if (convPara.length > 0) {
+        outRuns.push({
+          start: outOffset,
+          end: outOffset + convPara.length,
+          bold: paraRuns[0].bold,
+          italic: paraRuns[0].italic,
+          underline: paraRuns[0].underline,
+          size: paraRuns[0].size
+        });
+      }
+    } else if (paraRuns.length > 0 && pr.text.length > 0 && convPara.length > 0) {
+      // Map partial runs proportionally by source offset (snapping to word boundaries where available)
+      const ratio = convPara.length / pr.text.length;
+      for (let i = 0; i < paraRuns.length; i++) {
+        const r = paraRuns[i];
+        const ms = Math.max(0, Math.min(convPara.length, Math.round(r.start * ratio)));
+        const me = Math.max(ms, Math.min(convPara.length, Math.round(r.end * ratio)));
+        if (me > ms) {
+          outRuns.push({
+            start: outOffset + ms,
+            end: outOffset + me,
+            bold: r.bold,
+            italic: r.italic,
+            underline: r.underline,
+            size: r.size
+          });
+        }
+      }
+    }
+
+    outParas.push(convPara);
+    outOffset += convPara.length + 1;
+  }
+
+  const outText = outParas.join("\n");
+  return {
+    doc: normalizeRichDoc({ text: outText, blocks: outBlocks, runs: outRuns }, outText),
+    latinSpans: normalizeLatinSpans(outLatinSpans, outText.length)
+  };
+}
+
+function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
+  const doc = (richDoc && richDoc.text === text)
+    ? normalizeRichDoc(richDoc, text)
+    : createPlainRichDoc(text);
+  const cleanLatin = isLegacy ? normalizeLatinSpans(latinSpans, doc.text.length) : [];
+  const paraRanges = getParagraphRanges(doc.text);
+  const blocks = new Array(paraRanges.length);
+
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const align = (doc.blocks[p] && doc.blocks[p].align) || "left";
+    const segs = splitParagraphIntoStyledRuns(pr.text, pr.start, doc.runs, cleanLatin);
+    const runs = [];
+    for (let k = 0; k < segs.length; k++) {
+      const seg = segs[k];
+      const st = seg.style;
+      if (isDefaultRunStyle(st) && !seg.isLatin) continue;
+      const item = { s: seg.start, e: seg.end };
+      if (st.bold) item.b = true;
+      if (st.italic) item.i = true;
+      if (st.underline) item.u = st.underline;
+      if (st.size != null) item.sz = st.size;
+      if (seg.isLatin) item.lat = true;
+      runs.push(item);
+    }
+    blocks[p] = { text: pr.text, align, runs };
+  }
+  return { baseSizePt: DEFAULT_DOC_SIZE_PT, blocks };
+}
+
+function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans) {
+  const norm = normalizeRichDoc(doc);
+  if (!norm.text) return null;
+  const cleanLatin = isLegacy ? normalizeLatinSpans(latinSpans, norm.text.length) : [];
+  if (!hasRichFormatting(norm) && !cleanLatin.length) return null;
+
+  const paraRanges = getParagraphRanges(norm.text);
+  const htmlParas = [];
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const align = (norm.blocks[p] && norm.blocks[p].align) || "left";
+    const segs = splitParagraphIntoStyledRuns(pr.text, pr.start, norm.runs, cleanLatin);
+    let inner = "";
+    for (let k = 0; k < segs.length; k++) {
+      const seg = segs[k];
+      const styles = [];
+      if (isLegacy) {
+        styles.push(seg.isLatin ? "font-family:Calibri,sans-serif" : "font-family:'DevLys 010',sans-serif");
+      }
+      if (seg.style.bold) styles.push("font-weight:700");
+      if (seg.style.italic) styles.push("font-style:italic");
+      if (seg.style.underline === "single") styles.push("text-decoration:underline");
+      else if (seg.style.underline === "double") styles.push("text-decoration:underline double;border-bottom:3px double currentColor");
+      const pt = seg.style.size ?? DEFAULT_DOC_SIZE_PT;
+      if (seg.style.size != null || isLegacy) {
+        const effPt = (isLegacy && !seg.isLatin) ? Math.round(pt * DEVLYS_OPTICAL_SCALE * 10) / 10 : pt;
+        styles.push(`font-size:${effPt}pt`);
+      }
+      const chunk = formatRichHtmlChunk(seg.text, k === 0);
+      inner += styles.length ? `<span style="${styles.join(";")};">${chunk}</span>` : chunk;
+    }
+    htmlParas.push(`<p style="margin:0;text-align:${align};">${inner || "&nbsp;"}</p>`);
+  }
+  return htmlParas.join("");
+}
+
 const editorHistory = createHistoryManager(
   (a, b) => a.field === b.field &&
     a.value === b.value &&
     a.headerKind === b.headerKind &&
-    serializeLatinSpansKey(a.latinSpans) === serializeLatinSpansKey(b.latinSpans)
+    serializeLatinSpansKey(a.latinSpans) === serializeLatinSpansKey(b.latinSpans) &&
+    serializeRichDocKey(a.richDoc) === serializeRichDocKey(b.richDoc)
 );
 
 function captureEditorState() {
-  const fullEditor = $("fullEditor");
+  const doc = extractEditorRichDoc();
+  const offs = getEditorSelectionOffsets();
   return {
     field: activeField,
     headerKind: editorHeaderKind,
-    value: fullEditor.value,
-    latinSpans: activeField === "legacy_text" ? normalizeLatinSpans(editorLatinSpans, fullEditor.value.length) : [],
-    selStart: fullEditor.selectionStart ?? fullEditor.value.length,
-    selEnd: fullEditor.selectionEnd ?? fullEditor.value.length
+    value: doc.text,
+    richDoc: cloneRichDoc(doc),
+    latinSpans: activeField === "legacy_text" ? normalizeLatinSpans(editorLatinSpans, doc.text.length) : [],
+    selStart: offs.start,
+    selEnd: offs.end
   };
 }
 
@@ -3314,7 +4576,7 @@ function shouldRestoreFocusOnUndo(isEditor, fromKeyboard = false) {
   const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
   if (!isVirtualKeyboardOpen(vh)) return false;
   if (isEditor) {
-    return document.activeElement === $("fullEditor") ||
+    return isEditorFocused() ||
       ((Date.now() - keepFocusTap.ts) < 800 && keepFocusTap.field === "fullEditor");
   }
   const active = document.activeElement;
@@ -3447,8 +4709,11 @@ function applyEditorFontSize(sizeKey, save = true) {
   const preset = EDITOR_FONT_SIZES[currentEditorSize] || EDITOR_FONT_SIZES.M;
   const isLegacy = activeField === "legacy_text";
   const fullEditor = $("fullEditor");
-  fullEditor.style.fontSize = (isLegacy ? preset.legacy : preset.unicode) + "px";
-  fullEditor.style.lineHeight = isLegacy ? "1.5" : "1.65";
+  if (fullEditor) {
+    fullEditor.style.setProperty("--ed-pt-scale", preset.ptScale + "px");
+    fullEditor.style.setProperty("--ed-font-optical", isLegacy ? String(DEVLYS_OPTICAL_SCALE) : "1");
+    fullEditor.style.lineHeight = isLegacy ? "1.5" : "1.65";
+  }
   document.querySelectorAll("[data-size]").forEach(btn =>
     btn.classList.toggle("active", btn.dataset.size === currentEditorSize)
   );
@@ -3483,7 +4748,7 @@ function applyEditorFieldUI(fieldId, kind = "editor") {
   if (fullEditor) {
     fullEditor.classList.toggle("legacy-font", isLegacy);
     fullEditor.lang = isLegacy ? "" : "hi";
-    fullEditor.placeholder = isLegacy
+    fullEditor.dataset.placeholder = isLegacy
       ? "nsoY;kl 010 Q+‚UV ;gk¡ Hkjsa"
       : "यूनिकोड / मंगल फ़ॉन्ट यहाँ भरें";
   }
@@ -3516,11 +4781,12 @@ function applyEditorFieldUI(fieldId, kind = "editor") {
 function syncKnownEditorState() {
   const el = $("fullEditor");
   if (!el) return;
-  const val = el.value;
+  const val = getEditorText();
+  const offs = getEditorSelectionOffsets();
   lastKnownEditorState = {
     value: val,
-    selStart: el.selectionStart ?? val.length,
-    selEnd: el.selectionEnd ?? val.length
+    selStart: offs.start,
+    selEnd: offs.end
   };
 }
 
@@ -3608,7 +4874,8 @@ function convertDevlysSegmentsToUnicode(text, spans) {
 function handleEditorScriptSync(prevSnap, announceSwitch = false) {
   if (!activeField || !$("editorOverlay").classList.contains("open")) return false;
   const fullEditor = $("fullEditor");
-  const curVal = fullEditor.value;
+  const curDoc = extractEditorRichDoc();
+  const curVal = curDoc.text;
 
   if (!curVal.trim()) {
     if (editorAutoSwitched && editorSnapshotBeforeOpen && editorSnapshotBeforeOpen.field) {
@@ -3658,10 +4925,11 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
 
       isProgrammaticEdit = true;
       try {
-        fullEditor.value = nextVal;
+        editorLatinSpans = [];
         applyEditorFieldUI("unicode_text", nextKind);
+        renderEditorRichDoc(normalizeRichDoc({ text: nextVal, blocks: curDoc.blocks, runs: [] }, nextVal), false, []);
         fullEditor.scrollTop = savedScroll;
-        try { fullEditor.setSelectionRange(nextCaret, nextCaret); } catch (e) {}
+        setEditorSelectionOffsets(nextCaret, nextCaret);
       } finally {
         isProgrammaticEdit = false;
       }
@@ -3670,6 +4938,7 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
       return true;
     }
 
+    editorLatinSpans = [];
     applyEditorFieldUI("unicode_text", nextKind);
     editorCount();
     if (announceSwitch) {
@@ -3685,15 +4954,14 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
       // Keep existing Unicode document clean by converting only the pasted/typed DevLys chunk to Unicode
       if (detectPastedScript(inserted) === "legacy" && typeof devlysToUnicode === "function") {
         const convInserted = devlysToUnicode(inserted);
-        const nextVal = diff.prefix + convInserted + diff.suffix;
-        const nextCaret = diff.prefix.length + convInserted.length;
+        const start = diff.prefix.length;
+        const end = start + inserted.length;
         const savedScroll = fullEditor.scrollTop;
 
         isProgrammaticEdit = true;
         try {
-          fullEditor.value = nextVal;
+          replaceEditorRange(start, end, convInserted, "end");
           fullEditor.scrollTop = savedScroll;
-          try { fullEditor.setSelectionRange(nextCaret, nextCaret); } catch (e) {}
         } finally {
           isProgrammaticEdit = false;
         }
@@ -3723,16 +4991,17 @@ function handleEditorScriptSync(prevSnap, announceSwitch = false) {
 function flushPendingEditorCompositionUpgrade() {
   const fullEditor = $("fullEditor");
   if (!fullEditor || activeField !== "legacy_text") return false;
-  const hasDeva = HAS_DEVANAGARI_RE.test(fullEditor.value);
+  const curVal = getEditorText();
+  const hasDeva = HAS_DEVANAGARI_RE.test(curVal);
   if (!preComposeEditorState && !hasDeva) return false;
   const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
   preComposeEditorState = null;
   let changed = false;
-  if (editorLatinSpans.length && baseSnap.value !== fullEditor.value) {
+  if (editorLatinSpans.length && baseSnap.value !== curVal) {
     editorLatinSpans = shiftLatinSpansForEdit(
       editorLatinSpans,
       baseSnap.value,
-      fullEditor.value,
+      curVal,
       baseSnap.selStart,
       baseSnap.selEnd
     );
@@ -3743,26 +5012,30 @@ function flushPendingEditorCompositionUpgrade() {
   }
   if (activeField !== "legacy_text") editorLatinSpans = [];
   syncKnownEditorState();
-  return changed || baseSnap.value !== fullEditor.value;
+  return changed || baseSnap.value !== getEditorText();
 }
 
 function syncEditorScriptOnOpen() {
   if (!activeField || !$("editorOverlay").classList.contains("open")) return false;
-  const fullEditor = $("fullEditor");
-  const val = fullEditor.value;
+  const doc = extractEditorRichDoc();
+  const val = doc.text;
   if (!val.trim()) return false;
 
   if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(val)) {
     if (detectPastedScript(val) !== "unicode" && typeof devlysToUnicode === "function") {
       isProgrammaticEdit = true;
       try {
-        fullEditor.value = convertDevlysSegmentsToUnicode(val, editorLatinSpans);
+        const upgraded = convertDevlysSegmentsToUnicode(val, editorLatinSpans);
+        editorLatinSpans = [];
+        applyEditorFieldUI("unicode_text", "detected");
+        renderEditorRichDoc(normalizeRichDoc({ text: upgraded, blocks: doc.blocks, runs: [] }, upgraded), false, []);
       } finally {
         isProgrammaticEdit = false;
       }
+    } else {
+      editorLatinSpans = [];
+      applyEditorFieldUI("unicode_text", "detected");
     }
-    editorLatinSpans = [];
-    applyEditorFieldUI("unicode_text", "detected");
     editorCount();
     return true;
   }
@@ -3785,17 +5058,20 @@ function applyEditorSnapshot(snap, message, fromKeyboard = false) {
   if (!snap) return;
   const shouldFocus = shouldRestoreFocusOnUndo(true, fromKeyboard);
   preComposeEditorState = null;
+  editorTypingFormat = null;
   isProgrammaticEdit = true;
   try {
     const fullEditor = $("fullEditor");
-    fullEditor.value = snap.value;
+    const savedScroll = fullEditor.scrollTop;
     editorLatinSpans = snap.field === "legacy_text" ? normalizeLatinSpans(snap.latinSpans, snap.value.length) : [];
     applyEditorFieldUI(snap.field, snap.headerKind || "editor");
+    const doc = snap.richDoc ? normalizeRichDoc(snap.richDoc, snap.value) : createPlainRichDoc(snap.value);
+    renderEditorRichDoc(doc, snap.field === "legacy_text", editorLatinSpans);
+    fullEditor.scrollTop = savedScroll;
     if (shouldFocus) {
       try { fullEditor.focus({ preventScroll: true }); } catch (err) { fullEditor.focus(); }
       if (typeof snap.selStart === "number" && typeof snap.selEnd === "number") {
-        const maxLen = fullEditor.value.length;
-        fullEditor.setSelectionRange(Math.min(snap.selStart, maxLen), Math.min(snap.selEnd, maxLen));
+        setEditorSelectionOffsets(snap.selStart, snap.selEnd);
       }
     }
     syncKnownEditorState();
@@ -4177,12 +5453,12 @@ function saveMainDraftSnapshot() {
 
 function saveEditorDraftSnapshot() {
   const fullEditor = $("fullEditor");
-  if (!fullEditor || !fullEditor.value.trim()) {
+  if (!fullEditor || !getEditorText().trim()) {
     flash("Nothing to save");
     return;
   }
   flushPendingEditorCompositionUpgrade();
-  let val = fullEditor.value;
+  let val = getEditorText();
   let mixedUpgraded = false;
   if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(val) && detectPastedScript(val) !== "unicode") {
     val = convertDevlysSegmentsToUnicode(val, editorLatinSpans);
@@ -4458,6 +5734,425 @@ function closeAboutModal(restoreFocus = true) {
   lastFocusedBeforeAbout = null;
 }
 
+function buildDefaultSaveBaseName() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `RajyaKaryaHindi-${y}-${m}-${day}`;
+}
+
+function sanitizeSaveBaseName(raw, ext) {
+  let name = String(raw || "").trim();
+  const suffix = "." + ext;
+  if (name.toLowerCase().endsWith(suffix)) {
+    name = name.slice(0, -suffix.length);
+  } else if (name.toLowerCase().endsWith(".txt") || name.toLowerCase().endsWith(".pdf")) {
+    name = name.slice(0, -4);
+  }
+  name = name
+    .replace(/[\\/:*?"<>|\x00-\x1F]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .slice(0, 72);
+  return name || buildDefaultSaveBaseName();
+}
+
+function getSavePayload() {
+  if (saveModalContext === "editor" && $("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+    flushPendingEditorCompositionUpgrade();
+    const doc = extractEditorRichDoc();
+    const isLegacy = activeField === "legacy_text";
+    const spans = isLegacy ? normalizeLatinSpans(editorLatinSpans, doc.text.length) : [];
+    return { text: doc.text, isLegacy, latinSpans: spans, richDoc: doc };
+  }
+  const isLegacy = saveSelectedSource === "legacy_text";
+  const fieldId = isLegacy ? "legacy_text" : "unicode_text";
+  const val = $(fieldId).value || "";
+  const spans = isLegacy ? normalizeLatinSpans(legacyLatinSpans, val.length) : [];
+  const cached = savedFieldRichDocs[fieldId];
+  const richDoc = (cached && cached.text === val) ? cached : null;
+  return { text: val, isLegacy, latinSpans: spans, richDoc };
+}
+
+function syncSaveModalUI() {
+  const isEditorCtx = saveModalContext === "editor";
+  const sourceField = $("saveSourceField");
+  const uniBtn = $("saveSourceUnicode");
+  const legBtn = $("saveSourceLegacy");
+  const metaEl = $("saveSourceMeta");
+
+  if (sourceField) {
+    sourceField.hidden = isEditorCtx;
+  }
+
+  if (!isEditorCtx && uniBtn && legBtn) {
+    const hasUni = Boolean($("unicode_text").value.trim());
+    const hasLeg = Boolean($("legacy_text").value.trim());
+    uniBtn.disabled = !hasUni;
+    legBtn.disabled = !hasLeg;
+    if (saveSelectedSource === "unicode_text" && !hasUni && hasLeg) {
+      saveSelectedSource = "legacy_text";
+    } else if (saveSelectedSource === "legacy_text" && !hasLeg && hasUni) {
+      saveSelectedSource = "unicode_text";
+    }
+    const uniActive = saveSelectedSource === "unicode_text";
+    uniBtn.classList.toggle("active", uniActive);
+    uniBtn.setAttribute("aria-checked", String(uniActive));
+    legBtn.classList.toggle("active", !uniActive);
+    legBtn.setAttribute("aria-checked", String(!uniActive));
+  }
+
+  const payload = getSavePayload();
+  if (metaEl) {
+    const words = countWordsForText(payload.text, payload.isLegacy);
+    const chars = payload.text.length;
+    metaEl.textContent = `${words} ${words === 1 ? "word" : "words"} · ${chars} ${chars === 1 ? "char" : "chars"}`;
+  }
+
+  const isPdf = saveSelectedFormat === "pdf";
+  const txtCard = $("saveFormatTxt");
+  const pdfCard = $("saveFormatPdf");
+  if (txtCard) {
+    txtCard.classList.toggle("active", !isPdf);
+    txtCard.setAttribute("aria-checked", String(!isPdf));
+  }
+  if (pdfCard) {
+    pdfCard.classList.toggle("active", isPdf);
+    pdfCard.setAttribute("aria-checked", String(isPdf));
+  }
+  if ($("saveFileExt")) {
+    $("saveFileExt").textContent = isPdf ? ".pdf" : ".txt";
+  }
+  const confirmBtn = $("saveFileConfirm");
+  if (confirmBtn) {
+    confirmBtn.disabled = isSavingFile || !Boolean(payload.text.trim());
+    confirmBtn.textContent = isSavingFile ? "Saving…" : (isPdf ? "Save .pdf" : "Save .txt");
+  }
+}
+
+function setSaveFormat(fmt, savePref = true) {
+  saveSelectedFormat = fmt === "pdf" ? "pdf" : "txt";
+  if (savePref) {
+    try { localStorage.setItem(SAVE_FORMAT_KEY, saveSelectedFormat); } catch (e) {}
+  }
+  syncSaveModalUI();
+}
+
+function openSaveModal(context = "main") {
+  const overlay = $("saveOverlay");
+  if (!overlay) return;
+  if (context === "editor") {
+    flushPendingEditorCompositionUpgrade();
+    if (!$("fullEditor") || !getEditorText().trim()) {
+      flash("Nothing to save");
+      return;
+    }
+    saveModalContext = "editor";
+    saveSelectedSource = activeField === "legacy_text" ? "legacy_text" : "unicode_text";
+  } else {
+    if (autoConvertEnabled) flushAutoConvert();
+    const hasUni = Boolean($("unicode_text").value.trim());
+    const hasLeg = Boolean($("legacy_text").value.trim());
+    if (!hasUni && !hasLeg) {
+      flash("Nothing to save");
+      return;
+    }
+    saveModalContext = "main";
+    if (hasUni && hasLeg) {
+      saveSelectedSource = lastMasterPane === "legacy_text" ? "legacy_text" : "unicode_text";
+    } else {
+      saveSelectedSource = hasUni ? "unicode_text" : "legacy_text";
+    }
+  }
+
+  lastFocusedBeforeSave = document.activeElement;
+  const nameInput = $("saveFileName");
+  if (nameInput) {
+    nameInput.value = buildDefaultSaveBaseName();
+  }
+  syncSaveModalUI();
+  overlay.classList.add("open");
+  overlay.setAttribute("aria-hidden", "false");
+  syncInertState();
+  if (window.innerWidth >= 900 && nameInput) {
+    nameInput.focus();
+    nameInput.select();
+  } else {
+    if (document.activeElement && typeof document.activeElement.blur === "function" && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
+    if ($("saveFileConfirm")) $("saveFileConfirm").focus();
+  }
+}
+
+function closeSaveModal(restoreFocus = true) {
+  const overlay = $("saveOverlay");
+  if (!overlay) return;
+  overlay.classList.remove("open");
+  overlay.setAttribute("aria-hidden", "true");
+  syncInertState();
+  if (restoreFocus && lastFocusedBeforeSave && typeof lastFocusedBeforeSave.focus === "function") {
+    lastFocusedBeforeSave.focus();
+  }
+  lastFocusedBeforeSave = null;
+}
+
+async function saveTxtInBrowser(filename, text) {
+  const bomText = "\uFEFF" + text;
+  if (typeof window.showSaveFilePicker === "function") {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{
+          description: "Text File",
+          accept: { "text/plain": [".txt"] }
+        }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(bomText);
+      await writable.close();
+      return { ok: true, filename: handle.name || filename };
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return { ok: false, cancelled: true };
+      }
+    }
+  }
+  const blob = new Blob([bomText], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return { ok: true, filename };
+}
+
+function buildPrintableBodyHtml(text, isLegacy, latinSpans, richDoc) {
+  const payload = buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc);
+  const parts = [];
+  for (let p = 0; p < payload.blocks.length; p++) {
+    const blk = payload.blocks[p];
+    const align = VALID_ALIGNS.has(blk.align) ? blk.align : "left";
+    const pText = blk.text || "";
+    if (!pText) {
+      parts.push(`<div class="pdf-p" style="text-align:${align};">&nbsp;</div>`);
+      continue;
+    }
+    const runs = blk.runs || [];
+    let inner = "";
+    let cursor = 0;
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i];
+      if (r.s > cursor) {
+        inner += escapeHtmlText(pText.slice(cursor, r.s));
+      }
+      const styles = [];
+      const classes = ["pdf-run"];
+      if (r.lat) classes.push("latin-run");
+      if (r.b) styles.push("font-weight:700");
+      if (r.i) styles.push("font-style:italic");
+      if (r.u === "single") styles.push("text-decoration-line:underline;text-decoration-style:solid");
+      else if (r.u === "double") styles.push("text-decoration-line:underline;text-decoration-style:double");
+      const pt = r.sz != null ? r.sz : DEFAULT_DOC_SIZE_PT;
+      if (r.sz != null || r.lat) {
+        const effPt = (isLegacy && !r.lat) ? (Math.round(pt * DEVLYS_OPTICAL_SCALE * 10) / 10) : pt;
+        styles.push(`font-size:${effPt}pt`);
+      }
+      const attr = styles.length ? ` style="${styles.join(";")};"` : "";
+      inner += `<span class="${classes.join(" ")}"${attr}>${escapeHtmlText(pText.slice(r.s, r.e))}</span>`;
+      cursor = r.e;
+    }
+    if (cursor < pText.length) {
+      inner += escapeHtmlText(pText.slice(cursor));
+    }
+    parts.push(`<div class="pdf-p" style="text-align:${align};">${inner}</div>`);
+  }
+  return parts.join("");
+}
+
+function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
+  return new Promise(resolve => {
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.style.opacity = "0";
+    document.body.appendChild(iframe);
+
+    const woffUrl = new URL("DevLys010.woff2", window.location.href).href;
+    const ttfUrl = new URL("DevLys010.ttf", window.location.href).href;
+    const baseTitle = filename.replace(/\.pdf$/i, "");
+    const bodyHtml = buildPrintableBodyHtml(text, isLegacy, latinSpans, richDoc);
+    const prevDocTitle = document.title;
+    const basePt = isLegacy ? (Math.round(DEFAULT_DOC_SIZE_PT * DEVLYS_OPTICAL_SCALE * 10) / 10) : DEFAULT_DOC_SIZE_PT;
+
+    const docHtml = `<!doctype html>
+<html lang="${isLegacy ? "en" : "hi"}">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtmlText(baseTitle)}</title>
+  <style>
+    @font-face {
+      font-family: "DevLys 010";
+      src: url("${woffUrl}") format("woff2"), url("${ttfUrl}") format("truetype");
+      font-weight: normal;
+      font-style: normal;
+      font-display: block;
+    }
+    @page { size: A4; margin: 18mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #111827;
+      font-family: ${isLegacy ? '"DevLys 010", sans-serif' : '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif'};
+      font-size: ${basePt}pt;
+      line-height: ${isLegacy ? "1.45" : "1.6"};
+      font-kerning: normal;
+      font-synthesis: weight style;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .pdf-p {
+      margin: 0;
+      min-height: 1.35em;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+      word-break: normal;
+      text-justify: inter-word;
+    }
+    .pdf-run {
+      text-underline-offset: 0.16em;
+      text-decoration-skip-ink: none;
+      font-synthesis: weight style;
+    }
+    .latin-run {
+      font-family: Calibri, "Segoe UI", Roboto, sans-serif;
+    }
+  </style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.title = prevDocTitle;
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 400);
+      resolve({ ok: true, filename, viaPrint: true });
+    };
+
+    try {
+      const iDoc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
+      if (!iDoc) {
+        cleanup();
+        return;
+      }
+      iDoc.open();
+      iDoc.write(docHtml);
+      iDoc.close();
+
+      const triggerPrint = () => {
+        try {
+          document.title = baseTitle;
+          if (iframe.contentWindow) {
+            iframe.contentWindow.addEventListener("afterprint", cleanup, { once: true });
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+          }
+        } catch (e) {
+          cleanup();
+          return;
+        }
+        setTimeout(cleanup, 60000);
+      };
+
+      if (iDoc.fonts && iDoc.fonts.ready) {
+        Promise.race([iDoc.fonts.ready, new Promise(r => setTimeout(r, 900))]).then(triggerPrint, triggerPrint);
+      } else {
+        setTimeout(triggerPrint, 200);
+      }
+    } catch (err) {
+      cleanup();
+    }
+  });
+}
+
+async function confirmSaveFile() {
+  if (isSavingFile) return;
+  const payload = getSavePayload();
+  if (!payload.text.trim()) {
+    flash("Nothing to save");
+    return;
+  }
+
+  const ext = saveSelectedFormat === "pdf" ? "pdf" : "txt";
+  const rawName = $("saveFileName") ? $("saveFileName").value : "";
+  const baseName = sanitizeSaveBaseName(rawName, ext);
+  const fullFilename = `${baseName}.${ext}`;
+
+  // Silently keep Recent drafts backed up too
+  if (saveModalContext === "editor") {
+    const val = payload.text;
+    if (payload.isLegacy) {
+      saveRecentDraft(val, convertDevlysToUnicodeWithSpans(val, payload.latinSpans), payload.latinSpans);
+    } else {
+      const res = convertUnicodeToDevlysWithSpans(val);
+      saveRecentDraft(res.text, val, res.spans);
+    }
+  } else {
+    saveDraft();
+    saveRecentDraft();
+  }
+
+  isSavingFile = true;
+  syncSaveModalUI();
+  try {
+    let result;
+    if (window.AndroidFileSaver) {
+      if (ext === "pdf") {
+        const pdfPayload = buildPdfBlocksPayload(payload.text, payload.isLegacy, payload.latinSpans, payload.richDoc);
+        result = await window.AndroidFileSaver.savePdf(fullFilename, payload.text, payload.isLegacy, payload.latinSpans, pdfPayload);
+      } else {
+        result = await window.AndroidFileSaver.saveTxt(fullFilename, payload.text);
+      }
+    } else if (ext === "pdf") {
+      closeSaveModal(false);
+      result = await savePdfInBrowser(fullFilename, payload.text, payload.isLegacy, payload.latinSpans, payload.richDoc);
+      flash("Choose 'Save as PDF' in the print dialog");
+      return;
+    } else {
+      result = await saveTxtInBrowser(fullFilename, payload.text);
+    }
+
+    if (result && result.ok) {
+      closeSaveModal(true);
+      flash(`Saved ${result.filename || fullFilename}`);
+    } else if (result && result.cancelled) {
+      // User cancelled system file picker — keep Save modal open so they can retry or switch format
+    } else {
+      flash((result && result.error) ? `Save failed: ${result.error}` : "Could not save file");
+    }
+  } catch (err) {
+    flash("Could not save file");
+  } finally {
+    isSavingFile = false;
+    syncSaveModalUI();
+  }
+}
+
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves & smart-routes)
 function openEditor(id) {
   draftNeedsFreshStart = false;
@@ -4482,13 +6177,19 @@ function openEditor(id) {
   setMobileFocusMode(null);
 
   const fullEditor = $("fullEditor");
-  fullEditor.value = initialValue;
   editorLatinSpans = id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, initialValue.length) : [];
+  const cachedRich = savedFieldRichDocs[id];
+  const initDoc = (cachedRich && cachedRich.text === initialValue)
+    ? cloneRichDoc(cachedRich)
+    : createPlainRichDoc(initialValue);
+  editorSnapshotBeforeOpen.richDocKey = serializeRichDocKey(initDoc);
+  editorTypingFormat = null;
   document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
   preComposeEditorState = null;
   applyEditorFieldUI(id, "editor");
+  renderEditorRichDoc(initDoc, id === "legacy_text", editorLatinSpans);
   syncEditorScriptOnOpen();
   syncKnownEditorState();
   editorHistory.init(captureEditorState());
@@ -4496,7 +6197,11 @@ function openEditor(id) {
   syncInertState();
   setAppHeight();
   editorCount();
-  setTimeout(() => fullEditor.focus(), 50);
+  setTimeout(() => {
+    try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
+    setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
+    syncFormatToolbarState();
+  }, 50);
 }
 
 // Fullscreen Editor Find & Replace with bidirectional DevLys 010 <-> Unicode autodetect
@@ -4687,48 +6392,6 @@ function getEffectiveReplaceData(rawReplace, editorField) {
   return { text: rawReplace, spans: [] };
 }
 
-function ensureEditorFindMirror(fullEditor) {
-  if (!editorFindMirror) {
-    const div = document.createElement("div");
-    div.className = "qv-scroll-mirror";
-    div.setAttribute("aria-hidden", "true");
-    document.body.appendChild(div);
-    editorFindMirror = { el: div, key: "" };
-  }
-  const cs = window.getComputedStyle(fullEditor);
-  const text = fullEditor.value;
-  const width = fullEditor.clientWidth;
-  const key = [
-    width, cs.fontFamily, cs.fontSize, cs.lineHeight,
-    cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft,
-    cs.textAlign, cs.textJustify, cs.textAlignLast, text
-  ].join("\u0001");
-
-  if (editorFindMirror.key !== key) {
-    const m = editorFindMirror.el;
-    m.style.width = width + "px";
-    m.style.fontFamily = cs.fontFamily;
-    m.style.fontSize = cs.fontSize;
-    m.style.lineHeight = cs.lineHeight;
-    m.style.fontWeight = cs.fontWeight;
-    m.style.letterSpacing = cs.letterSpacing;
-    m.style.fontKerning = cs.fontKerning;
-    m.style.fontFeatureSettings = cs.fontFeatureSettings;
-    m.style.paddingTop = cs.paddingTop;
-    m.style.paddingRight = cs.paddingRight;
-    m.style.paddingBottom = cs.paddingBottom;
-    m.style.paddingLeft = cs.paddingLeft;
-    m.style.textAlign = cs.textAlign;
-    m.style.textJustify = cs.textJustify;
-    m.style.textAlignLast = cs.textAlignLast;
-    m.style.direction = cs.direction;
-    m.lang = fullEditor.lang || "";
-    m.textContent = text;
-    editorFindMirror.key = key;
-  }
-  return editorFindMirror;
-}
-
 function clearEditorFindMirror() {
   if (editorFindMirror) {
     if (editorFindMirror.el) editorFindMirror.el.textContent = "";
@@ -4736,116 +6399,65 @@ function clearEditorFindMirror() {
   }
 }
 
-function ensureEditorHighlightsEl() {
-  let hl = $("editorHighlights");
-  if (hl) return hl;
-  const fullEditor = $("fullEditor");
-  const paper = fullEditor ? fullEditor.parentElement : null;
-  if (!paper) return null;
-  hl = document.createElement("div");
-  hl.id = "editorHighlights";
-  hl.className = "editor-highlights";
-  hl.setAttribute("aria-hidden", "true");
-  paper.insertBefore(hl, fullEditor);
-  return hl;
-}
-
 function clearEditorFindHighlights() {
-  const hl = $("editorHighlights");
-  const paper = hl ? hl.parentElement : null;
-  if (paper) paper.classList.remove("find-highlights-active");
-  if (hl) hl.textContent = "";
-}
-
-function syncEditorHighlightsScroll() {
-  const hl = $("editorHighlights");
-  const fullEditor = $("fullEditor");
-  if (!hl || !fullEditor) return;
-  hl.scrollTop = fullEditor.scrollTop;
-  hl.scrollLeft = fullEditor.scrollLeft;
+  try {
+    if (typeof CSS !== "undefined" && CSS.highlights) {
+      CSS.highlights.delete("rk-find");
+      CSS.highlights.delete("rk-find-active");
+    }
+  } catch (e) {}
 }
 
 function renderEditorFindHighlights() {
   const fullEditor = $("fullEditor");
   if (!fullEditor) return;
-  const hl = ensureEditorHighlightsEl();
-  if (!hl) return;
-  const paper = hl.parentElement;
-
   if (!isEditorFindOpen() || editorFindMatches.length === 0) {
     clearEditorFindHighlights();
     return;
   }
-
-  const cs = window.getComputedStyle(fullEditor);
-  hl.classList.toggle("legacy-font", fullEditor.classList.contains("legacy-font"));
-  hl.style.width = fullEditor.clientWidth + "px";
-  hl.style.fontFamily = cs.fontFamily;
-  hl.style.fontSize = cs.fontSize;
-  hl.style.lineHeight = cs.lineHeight;
-  hl.style.fontWeight = cs.fontWeight;
-  hl.style.letterSpacing = cs.letterSpacing;
-  hl.style.fontKerning = cs.fontKerning;
-  hl.style.fontFeatureSettings = cs.fontFeatureSettings;
-  hl.style.paddingTop = cs.paddingTop;
-  hl.style.paddingRight = cs.paddingRight;
-  hl.style.paddingBottom = cs.paddingBottom;
-  hl.style.paddingLeft = cs.paddingLeft;
-  hl.style.textAlign = cs.textAlign;
-  hl.style.textJustify = cs.textJustify;
-  hl.style.textAlignLast = cs.textAlignLast;
-  hl.style.direction = cs.direction;
-  hl.lang = fullEditor.lang || "";
-
-  const text = fullEditor.value;
-  const frag = document.createDocumentFragment();
-  let cursor = 0;
-  for (let i = 0; i < editorFindMatches.length; i++) {
-    const m = editorFindMatches[i];
-    if (m.start > cursor) {
-      frag.appendChild(document.createTextNode(text.slice(cursor, m.start)));
+  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
+    return;
+  }
+  try {
+    const allRanges = [];
+    const activeRanges = [];
+    for (let i = 0; i < editorFindMatches.length; i++) {
+      const m = editorFindMatches[i];
+      const r = buildEditorDomRange(m.start, m.end);
+      if (!r) continue;
+      if (i === editorFindIndex) activeRanges.push(r);
+      else allRanges.push(r);
     }
-    const mark = document.createElement("mark");
-    mark.className = i === editorFindIndex ? "find-hl find-hl-active" : "find-hl";
-    mark.textContent = text.slice(m.start, m.end);
-    frag.appendChild(mark);
-    cursor = m.end;
-  }
-  if (cursor < text.length) {
-    frag.appendChild(document.createTextNode(text.slice(cursor)));
-  }
-  if (text.endsWith("\n")) {
-    frag.appendChild(document.createTextNode("\u200B"));
-  }
-
-  hl.textContent = "";
-  hl.appendChild(frag);
-  if (paper) paper.classList.add("find-highlights-active");
-  syncEditorHighlightsScroll();
+    if (allRanges.length) CSS.highlights.set("rk-find", new Highlight(...allRanges));
+    else CSS.highlights.delete("rk-find");
+    if (activeRanges.length) CSS.highlights.set("rk-find-active", new Highlight(...activeRanges));
+    else CSS.highlights.delete("rk-find-active");
+  } catch (e) {}
 }
 
 function scrollEditorToRange(start, end) {
   const fullEditor = $("fullEditor");
   if (!fullEditor) return;
-  try {
-    fullEditor.setSelectionRange(start, end);
-  } catch (e) {}
+  const range = buildEditorDomRange(start, end);
+  if (!range) return;
+
+  // Keep Find input focus if user is actively typing in Find bar; otherwise select match directly
+  const activeId = document.activeElement ? document.activeElement.id : "";
+  if (activeId !== "editorFindInput" && activeId !== "editorReplaceInput") {
+    setEditorSelectionOffsets(start, end);
+  } else {
+    lastEditorSel = { start, end };
+  }
 
   const maxScroll = fullEditor.scrollHeight - fullEditor.clientHeight;
   if (maxScroll <= 0) return;
 
-  const entry = ensureEditorFindMirror(fullEditor);
-  const mirror = entry.el;
-  const textNode = mirror.firstChild;
-  if (!textNode) return;
-
-  const rect = measureWordRectInNode(textNode, start, end, false);
-  if (!rect) return;
-  const mirrorTop = mirror.getBoundingClientRect().top;
-  const mirrorH = mirror.scrollHeight;
-  const scale = (mirrorH > 0 && fullEditor.scrollHeight > 0) ? (fullEditor.scrollHeight / mirrorH) : 1;
-  const matchTop = (rect.top - mirrorTop) * scale;
-  const matchHeight = (rect.height || 26) * scale;
+  const rects = range.getClientRects();
+  const rect = (rects && rects.length > 0) ? rects[0] : range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return;
+  const edRect = fullEditor.getBoundingClientRect();
+  const matchTop = (rect.top - edRect.top) + fullEditor.scrollTop;
+  const matchHeight = rect.height || 26;
   const pad = 24;
 
   if (matchTop < fullEditor.scrollTop + pad || (matchTop + matchHeight) > (fullEditor.scrollTop + fullEditor.clientHeight - pad)) {
@@ -4891,7 +6503,7 @@ function updateEditorFindMatches(autoJump = true, preferPos = null) {
 
   const rawQuery = findInput.value;
   const needle = getEffectiveFindQuery(rawQuery, activeField);
-  const haystack = fullEditor.value;
+  const haystack = getEditorText();
   const matches = [];
 
   if (needle && haystack) {
@@ -4919,7 +6531,7 @@ function updateEditorFindMatches(autoJump = true, preferPos = null) {
     return;
   }
 
-  const anchorPos = preferPos !== null ? preferPos : (fullEditor.selectionStart ?? 0);
+  const anchorPos = preferPos !== null ? preferPos : getEditorSelectionOffsets().start;
   let nextIdx = matches.findIndex(m => m.start >= anchorPos);
   if (nextIdx === -1) nextIdx = 0;
   editorFindIndex = nextIdx;
@@ -4967,16 +6579,18 @@ function replaceCurrentEditorMatch() {
   const replacement = repData.text;
   editorHistory.flush(() => captureEditorState());
 
-  const prevVal = fullEditor.value;
+  const prevVal = getEditorText();
   isProgrammaticEdit = true;
   try {
-    fullEditor.setRangeText(replacement, m.start, m.end, "end");
+    const nextVal = replaceEditorRange(m.start, m.end, replacement, "end");
     if (activeField === "legacy_text" && (editorLatinSpans.length || repData.spans.length)) {
-      const shifted = shiftLatinSpansForEdit(editorLatinSpans, prevVal, fullEditor.value, m.start, m.end);
+      const shifted = shiftLatinSpansForEdit(editorLatinSpans, prevVal, nextVal, m.start, m.end);
       for (let i = 0; i < repData.spans.length; i++) {
         shifted.push([m.start + repData.spans[i][0], m.start + repData.spans[i][1]]);
       }
-      editorLatinSpans = normalizeLatinSpans(shifted, fullEditor.value.length);
+      editorLatinSpans = normalizeLatinSpans(shifted, nextVal.length);
+      renderEditorRichDoc(extractEditorRichDoc(), true, editorLatinSpans);
+      setEditorSelectionOffsets(m.start + replacement.length, m.start + replacement.length);
     }
     syncKnownEditorState();
     editorCount();
@@ -4997,23 +6611,23 @@ function replaceAllEditorMatches() {
   const count = editorFindMatches.length;
   const repData = getEffectiveReplaceData(repInput.value, activeField);
   const replacement = repData.text;
-  const src = fullEditor.value;
-  let out = "";
-  let cursor = 0;
-  const newMatchStarts = [];
-  for (let i = 0; i < count; i++) {
-    const m = editorFindMatches[i];
-    out += src.slice(cursor, m.start);
-    newMatchStarts.push(out.length);
-    out += replacement;
-    cursor = m.end;
-  }
-  out += src.slice(cursor);
+  let workingDoc = extractEditorRichDoc();
+  const matchesDesc = editorFindMatches.slice();
 
   editorHistory.flush(() => captureEditorState());
   const savedScroll = fullEditor.scrollTop;
   isProgrammaticEdit = true;
   try {
+    const newMatchStarts = new Array(count);
+    let cumulativeDelta = 0;
+    for (let i = 0; i < count; i++) {
+      newMatchStarts[i] = matchesDesc[i].start + cumulativeDelta;
+      cumulativeDelta += replacement.length - (matchesDesc[i].end - matchesDesc[i].start);
+    }
+    for (let i = count - 1; i >= 0; i--) {
+      workingDoc = replaceEditorRangeInDoc(workingDoc, matchesDesc[i].start, matchesDesc[i].end, replacement);
+    }
+    const out = workingDoc.text;
     if (activeField === "legacy_text" && (editorLatinSpans.length || repData.spans.length)) {
       const nextSpans = [];
       for (let i = 0; i < editorLatinSpans.length; i++) {
@@ -5022,7 +6636,7 @@ function replaceAllEditorMatches() {
         let delta = 0;
         let overlapped = false;
         for (let j = 0; j < count; j++) {
-          const m = editorFindMatches[j];
+          const m = matchesDesc[j];
           if (m.end <= s) {
             delta += replacement.length - (m.end - m.start);
           } else if (m.start < e) {
@@ -5046,7 +6660,7 @@ function replaceAllEditorMatches() {
       }
       editorLatinSpans = normalizeLatinSpans(nextSpans, out.length);
     }
-    fullEditor.value = out;
+    renderEditorRichDoc(workingDoc, activeField === "legacy_text", editorLatinSpans);
     fullEditor.scrollTop = savedScroll;
     syncKnownEditorState();
     editorCount();
@@ -5085,10 +6699,11 @@ function openEditorFind(showReplace = false) {
   }
 
   // Pre-fill Find from single-line selection in #fullEditor when newly opening
-  const selStart = fullEditor.selectionStart ?? 0;
-  const selEnd = fullEditor.selectionEnd ?? 0;
+  const offs = getEditorSelectionOffsets();
+  const selStart = offs.start;
+  const selEnd = offs.end;
   if (!wasOpen && selEnd > selStart && (selEnd - selStart) <= 120) {
-    const selText = fullEditor.value.slice(selStart, selEnd);
+    const selText = getEditorText().slice(selStart, selEnd);
     if (selText.trim() && !/[\r\n]/.test(selText)) {
       findInput.value = selText;
       findInputStates.editorFindInput.script = activeField === "legacy_text"
@@ -5140,6 +6755,7 @@ function hideEditorOverlay(restoreFocus = true) {
   document.body.classList.remove("editor-open");
   activeField = null;
   editorLatinSpans = [];
+  editorTypingFormat = null;
   editorAutoSwitched = false;
   editorHeaderKind = "editor";
   editorSnapshotBeforeOpen = null;
@@ -5147,7 +6763,7 @@ function hideEditorOverlay(restoreFocus = true) {
   lastKnownEditorState = { value: "", selStart: 0, selEnd: 0 };
   const badgeEl = $("editorDetectBadge");
   if (badgeEl) badgeEl.hidden = true;
-  editorHistory.init({ field: null, headerKind: "editor", value: "", latinSpans: [], selStart: 0, selEnd: 0 });
+  editorHistory.init({ field: null, headerKind: "editor", value: "", richDoc: null, latinSpans: [], selStart: 0, selEnd: 0 });
   editorHistory.stack = [];
   editorHistory.index = -1;
   updateUndoButtons();
@@ -5166,7 +6782,8 @@ function saveAndCloseEditor() {
     flushPendingEditorCompositionUpgrade();
     const snap = editorSnapshotBeforeOpen;
     const origField = snap ? snap.field : activeField;
-    let nextValue = $("fullEditor").value;
+    const curRichDoc = extractEditorRichDoc();
+    let nextValue = curRichDoc.text;
     let mixedUpgraded = false;
     if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(nextValue)) {
       nextValue = convertDevlysSegmentsToUnicode(nextValue, editorLatinSpans);
@@ -5182,6 +6799,10 @@ function saveAndCloseEditor() {
       (mixedUpgraded || (detectedField && detectedField !== activeField) || (editorAutoSwitched && targetField !== origField))
     );
 
+    const finalRichDoc = (!mixedUpgraded && curRichDoc.text === nextValue && hasRichFormatting(curRichDoc))
+      ? cloneRichDoc(curRichDoc)
+      : null;
+
     const beforeLegacy = $("legacy_text").value;
     const beforeUnicode = $("unicode_text").value;
     const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
@@ -5196,6 +6817,15 @@ function saveAndCloseEditor() {
         legacyLatinSpans = normalizeLatinSpans(editorLatinSpans, nextValue.length);
       }
       $(targetField).value = nextValue;
+      savedFieldRichDocs[targetField] = finalRichDoc;
+      if (autoConvertEnabled) {
+        if (finalRichDoc) {
+          const convPaired = convertRichDocScript(finalRichDoc, targetField, legacyLatinSpans);
+          savedFieldRichDocs[otherPaneId(targetField)] = hasRichFormatting(convPaired.doc) ? convPaired.doc : null;
+        } else {
+          savedFieldRichDocs[otherPaneId(targetField)] = null;
+        }
+      }
       lastMismatchToast = { field: null, value: "" };
       if (autoConvertEnabled) {
         scheduleAutoConvert(targetField, true);
@@ -5257,7 +6887,7 @@ function saveAndCloseEditor() {
 function discardAndCloseEditor() {
   const snap = editorSnapshotBeforeOpen;
   const currentField = activeField;
-  let currentValue = $("fullEditor").value;
+  let currentValue = getEditorText();
   const effectiveSpans = (currentField === "legacy_text" && preComposeEditorState && editorLatinSpans.length)
     ? shiftLatinSpansForEdit(
       editorLatinSpans,
@@ -5315,15 +6945,17 @@ function discardAndCloseEditor() {
 function convertFromEditor() {
   editorHistory.flush(() => captureEditorState());
   const fullEditor = $("fullEditor");
-  if (!fullEditor.value.trim()) {
+  if (!fullEditor || !getEditorText().trim()) {
     flash("Nothing to convert");
     return;
   }
   flushPendingEditorCompositionUpgrade();
-  let currentVal = fullEditor.value;
+  let curDoc = extractEditorRichDoc();
+  let currentVal = curDoc.text;
   let mixedUpgraded = false;
   if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(currentVal) && detectPastedScript(currentVal) !== "unicode") {
     currentVal = convertDevlysSegmentsToUnicode(currentVal, editorLatinSpans);
+    curDoc = normalizeRichDoc({ text: currentVal, blocks: curDoc.blocks, runs: [] }, currentVal);
     mixedUpgraded = true;
   }
   const detected = mixedUpgraded ? "unicode" : detectPastedScript(currentVal);
@@ -5331,12 +6963,14 @@ function convertFromEditor() {
     ? "unicode_text"
     : (detected === "legacy" ? "legacy_text" : activeField);
   const wasAutoDetected = Boolean(mixedUpgraded || (detected && (sourceField !== activeField || editorAutoSwitched)));
+  editorTypingFormat = null;
 
   if (sourceField === "legacy_text") {
-    const converted = convertDevlysToUnicodeWithSpans(currentVal, editorLatinSpans);
+    const conv = convertRichDocScript(curDoc, "legacy_text", editorLatinSpans);
     editorLatinSpans = [];
-    fullEditor.value = converted;
     applyEditorFieldUI("unicode_text", "result");
+    renderEditorRichDoc(conv.doc, false, []);
+    setEditorSelectionOffsets(conv.doc.text.length, conv.doc.text.length);
     syncKnownEditorState();
     editorCount();
     editorHistory.init(captureEditorState());
@@ -5351,10 +6985,11 @@ function convertFromEditor() {
     }
     flash(wasAutoDetected ? "Detected DevLys — converted to Unicode" : "Converted to Unicode");
   } else {
-    const res = convertUnicodeToDevlysWithSpans(currentVal);
-    fullEditor.value = res.text;
-    editorLatinSpans = res.spans;
+    const conv = convertRichDocScript(curDoc, "unicode_text", []);
+    editorLatinSpans = conv.latinSpans;
     applyEditorFieldUI("legacy_text", "result");
+    renderEditorRichDoc(conv.doc, true, editorLatinSpans);
+    setEditorSelectionOffsets(conv.doc.text.length, conv.doc.text.length);
     syncKnownEditorState();
     editorCount();
     editorHistory.init(captureEditorState());
@@ -5562,15 +7197,19 @@ function applyPastedTextToField(textarea, text) {
 
   if (textarea.id === "fullEditor") {
     editorHistory.flush(() => captureEditorState());
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? textarea.value.length;
-    const prevSnap = { value: textarea.value, selStart: start, selEnd: end };
+    const offs = getEditorSelectionOffsets();
+    const start = offs.start;
+    const end = offs.end;
+    const prevVal = getEditorText();
+    const prevSnap = { value: prevVal, selStart: start, selEnd: end };
     let switched = false;
     isProgrammaticEdit = true;
     try {
-      textarea.setRangeText(text, start, end, "end");
+      const explicitSt = (editorTypingFormat && editorTypingFormat.offset === start) ? editorTypingFormat : null;
+      editorTypingFormat = null;
+      const nextVal = replaceEditorRange(start, end, text, "end", explicitSt);
       if (activeField === "legacy_text" && editorLatinSpans.length) {
-        editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevSnap.value, textarea.value, start, end);
+        editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevVal, nextVal, start, end);
       }
       switched = handleEditorScriptSync(prevSnap, true);
       if (activeField !== "legacy_text") editorLatinSpans = [];
@@ -5581,7 +7220,7 @@ function applyPastedTextToField(textarea, text) {
       isProgrammaticEdit = false;
     }
     commitEditorSnapshot();
-    textarea.focus();
+    try { textarea.focus({ preventScroll: true }); } catch (e) { textarea.focus(); }
     if (!switched) flash("Pasted");
     return;
   }
@@ -5770,6 +7409,7 @@ function clearAllTextareas() {
     $("legacy_text").value = "";
     $("unicode_text").value = "";
     legacyLatinSpans = [];
+    savedFieldRichDocs = { legacy_text: null, unicode_text: null };
     panesInSync = true;
     unsyncedSourceField = null;
     syncAllKnownFieldStates();
@@ -5786,19 +7426,23 @@ function clearAllTextareas() {
 
 function clearTextarea(textarea) {
   if (!textarea) return;
-  if (textarea.id !== "fullEditor" && autoConvertEnabled) {
+  const isFullEd = textarea.id === "fullEditor";
+  if (!isFullEd && autoConvertEnabled) {
     clearAllTextareas();
     return;
   }
-  if (!textarea.value) return;
+  const curVal = isFullEd ? getEditorText() : textarea.value;
+  if (!curVal) return;
 
-  const beforeSnap = {
-    value: textarea.value,
-    latinSpans: textarea.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, textarea.value.length) : null,
-    selStart: textarea.selectionStart ?? textarea.value.length,
-    selEnd: textarea.selectionEnd ?? textarea.value.length
-  };
-  if (textarea.id === "fullEditor") {
+  const beforeSnap = isFullEd
+    ? null
+    : {
+      value: textarea.value,
+      latinSpans: textarea.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, textarea.value.length) : null,
+      selStart: textarea.selectionStart ?? textarea.value.length,
+      selEnd: textarea.selectionEnd ?? textarea.value.length
+    };
+  if (isFullEd) {
     editorHistory.flush(() => captureEditorState());
   } else {
     draftNeedsFreshStart = false;
@@ -5809,15 +7453,19 @@ function clearTextarea(textarea) {
   }
   isProgrammaticEdit = true;
   try {
-    textarea.value = "";
-    if (textarea.id === "fullEditor") {
+    if (isFullEd) {
       editorLatinSpans = [];
+      editorTypingFormat = null;
       preComposeEditorState = null;
+      renderEditorRichDoc(createPlainRichDoc(""), activeField === "legacy_text", []);
+      setEditorSelectionOffsets(0, 0);
       handleEditorScriptSync(lastKnownEditorState, false);
       syncKnownEditorState();
       editorCount();
       if (isEditorFindOpen()) updateEditorFindMatches(false);
     } else {
+      textarea.value = "";
+      savedFieldRichDocs[textarea.id] = null;
       if (textarea.id === "legacy_text") legacyLatinSpans = [];
       panesInSync = inferPanesInSync();
       unsyncedSourceField = panesInSync ? null : textarea.id;
@@ -5829,7 +7477,7 @@ function clearTextarea(textarea) {
   } finally {
     isProgrammaticEdit = false;
   }
-  if (textarea.id === "fullEditor") {
+  if (isFullEd) {
     commitEditorSnapshot();
   } else {
     commitFieldEdit(textarea.id, beforeSnap, { value: "", latinSpans: textarea.id === "legacy_text" ? [] : null, selStart: 0, selEnd: 0 });
@@ -5843,37 +7491,42 @@ function enableTabAsSpaces(textarea) {
     // Allow Shift+Tab to move focus normally for keyboard accessibility (WCAG 2.1.2)
     if (event.key !== "Tab" || event.shiftKey) return;
     event.preventDefault();
-    if (this.id === "fullEditor") {
+    const isFullEd = this.id === "fullEditor";
+    if (isFullEd) {
       editorHistory.flush(() => captureEditorState());
     } else {
       mainHistory.flush();
     }
+    const offs = isFullEd ? getEditorSelectionOffsets() : null;
+    const beforeVal = isFullEd ? getEditorText() : this.value;
     const beforeSnap = {
-      value: this.value,
-      latinSpans: this.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, this.value.length) : null,
-      selStart: this.selectionStart ?? this.value.length,
-      selEnd: this.selectionEnd ?? this.value.length
+      value: beforeVal,
+      latinSpans: this.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, beforeVal.length) : null,
+      selStart: isFullEd ? offs.start : (this.selectionStart ?? beforeVal.length),
+      selEnd: isFullEd ? offs.end : (this.selectionEnd ?? beforeVal.length)
     };
     isProgrammaticEdit = true;
     try {
-      this.setRangeText("    ", this.selectionStart, this.selectionEnd, "end");
-      if (this.id === "legacy_text") {
-        legacyLatinSpans = shiftLatinSpansForEdit(
-          legacyLatinSpans,
-          beforeSnap.value,
-          this.value,
-          beforeSnap.selStart,
-          beforeSnap.selEnd
-        );
-      }
-      if (this.id === "fullEditor") {
+      if (isFullEd) {
+        const nextVal = replaceEditorRange(beforeSnap.selStart, beforeSnap.selEnd, "    ", "end");
         if (activeField === "legacy_text" && editorLatinSpans.length) {
-          editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, beforeSnap.value, this.value, beforeSnap.selStart, beforeSnap.selEnd);
+          editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, beforeSnap.value, nextVal, beforeSnap.selStart, beforeSnap.selEnd);
         }
         syncKnownEditorState();
         editorCount();
         if (isEditorFindOpen()) updateEditorFindMatches(false);
       } else {
+        this.setRangeText("    ", this.selectionStart, this.selectionEnd, "end");
+        savedFieldRichDocs[this.id] = null;
+        if (this.id === "legacy_text") {
+          legacyLatinSpans = shiftLatinSpansForEdit(
+            legacyLatinSpans,
+            beforeSnap.value,
+            this.value,
+            beforeSnap.selStart,
+            beforeSnap.selEnd
+          );
+        }
         lastQuickViewInputTs = Date.now();
         lastManualScrollTs = 0;
         syncKnownFieldState(this.id);
@@ -5888,7 +7541,7 @@ function enableTabAsSpaces(textarea) {
     } finally {
       isProgrammaticEdit = false;
     }
-    if (this.id === "fullEditor") {
+    if (isFullEd) {
       commitEditorSnapshot();
     } else {
       commitFieldEdit(this.id, beforeSnap, {
@@ -5943,6 +7596,13 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (e) {
     applyAutoConvert(true, false);
   }
+
+  try {
+    const savedFmt = localStorage.getItem(SAVE_FORMAT_KEY);
+    if (savedFmt === "pdf" || savedFmt === "txt") {
+      saveSelectedFormat = savedFmt;
+    }
+  } catch (e) {}
   bindKeepMobileFocus($("autoConvert"));
   $("autoConvert").addEventListener("click", () => {
     applyAutoConvert(!autoConvertEnabled);
@@ -5960,6 +7620,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("legacy_text").addEventListener("input", e => {
     draftNeedsFreshStart = false;
+    savedFieldRichDocs.legacy_text = null;
+    if (autoConvertEnabled) savedFieldRichDocs.unicode_text = null;
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
     const prevSnap = { ...lastKnownFieldState.legacy_text, latinSpans: normalizeLatinSpans(legacyLatinSpans, lastKnownFieldState.legacy_text.value.length) };
@@ -5989,6 +7651,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("unicode_text").addEventListener("input", e => {
     draftNeedsFreshStart = false;
+    savedFieldRichDocs.unicode_text = null;
+    if (autoConvertEnabled) savedFieldRichDocs.legacy_text = null;
     lastQuickViewInputTs = Date.now();
     lastManualScrollTs = 0;
     const prevSnap = { ...lastKnownFieldState.unicode_text };
@@ -6007,20 +7671,32 @@ document.addEventListener("DOMContentLoaded", () => {
       updateUndoButtons();
     }
   });
-  $("fullEditor").addEventListener("scroll", () => {
-    if (isEditorFindOpen() && editorFindMatches.length > 0) {
-      syncEditorHighlightsScroll();
-    }
-  }, { passive: true });
+  $("fullEditor").addEventListener("paste", e => {
+    if (isProgrammaticEdit) return;
+    const text = e.clipboardData && e.clipboardData.getData("text/plain");
+    if (!text) return;
+    e.preventDefault();
+    applyPastedTextToField($("fullEditor"), text);
+  });
   $("fullEditor").addEventListener("compositionstart", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
   $("fullEditor").addEventListener("click", () => {
-    if (!preComposeEditorState) syncKnownEditorState();
+    if (!preComposeEditorState) {
+      syncKnownEditorState();
+      if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
+        editorTypingFormat = null;
+      }
+      syncFormatToolbarState();
+    }
   });
   $("fullEditor").addEventListener("keyup", e => {
     if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
       syncKnownEditorState();
+      if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
+        editorTypingFormat = null;
+      }
+      syncFormatToolbarState();
     }
   });
   $("fullEditor").addEventListener("input", e => {
@@ -6028,20 +7704,44 @@ document.addEventListener("DOMContentLoaded", () => {
       editorCount();
       return;
     }
+    const curVal = getEditorText();
     if (e.isComposing) {
       editorCount();
-      // Hold off recording mixed DevLys+Unicode or tracked-span edits mid-composition until compositionend shifts/upgrades cleanly
       const holdForCompositionEnd = activeField === "legacy_text" &&
-        (HAS_DEVANAGARI_RE.test($("fullEditor").value) || editorLatinSpans.length > 0);
-      if (!holdForCompositionEnd) {
+        (HAS_DEVANAGARI_RE.test(curVal) || editorLatinSpans.length > 0);
+      if (!holdForCompositionEnd && !editorTypingFormat) {
         editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons, activeField === "legacy_text");
         updateUndoButtons();
       }
       return;
     }
     const prevSnap = { ...lastKnownEditorState };
+    // Apply pending collapsed-caret typing format to newly inserted characters (first typed run)
+    if (editorTypingFormat) {
+      const diff = extractEditDiff(prevSnap.value, curVal, prevSnap.selStart, prevSnap.selEnd);
+      if (diff.inserted && diff.prefix.length === editorTypingFormat.offset) {
+        const stToApply = { ...editorTypingFormat };
+        const insStart = diff.prefix.length;
+        const insEnd = insStart + diff.inserted.length;
+        editorTypingFormat = null;
+        const curDoc = extractEditorRichDoc();
+        const styledDoc = applyRunMutationToRange(curDoc, insStart, insEnd, () => stToApply);
+        const savedScroll = $("fullEditor").scrollTop;
+        isProgrammaticEdit = true;
+        try {
+          renderEditorRichDoc(styledDoc, activeField === "legacy_text", editorLatinSpans);
+          $("fullEditor").scrollTop = savedScroll;
+          setEditorSelectionOffsets(insEnd, insEnd);
+        } finally {
+          isProgrammaticEdit = false;
+        }
+      } else {
+        editorTypingFormat = null;
+      }
+    }
+    const latestVal = getEditorText();
     if (activeField === "legacy_text" && editorLatinSpans.length) {
-      editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevSnap.value, $("fullEditor").value, prevSnap.selStart, prevSnap.selEnd);
+      editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevSnap.value, latestVal, prevSnap.selStart, prevSnap.selEnd);
     }
     handleEditorScriptSync(prevSnap, e.inputType === "insertFromPaste");
     if (activeField !== "legacy_text") editorLatinSpans = [];
@@ -6055,12 +7755,38 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isProgrammaticEdit) return;
     const baseSnap = preComposeEditorState || { ...lastKnownEditorState };
     preComposeEditorState = null;
+    let curVal = getEditorText();
+    let appliedTypingFmt = false;
+    if (editorTypingFormat) {
+      const diff = extractEditDiff(baseSnap.value, curVal, baseSnap.selStart, baseSnap.selEnd);
+      if (diff.inserted && diff.prefix.length === editorTypingFormat.offset) {
+        const stToApply = { ...editorTypingFormat };
+        const insStart = diff.prefix.length;
+        const insEnd = insStart + diff.inserted.length;
+        editorTypingFormat = null;
+        const curDoc = extractEditorRichDoc();
+        const styledDoc = applyRunMutationToRange(curDoc, insStart, insEnd, () => stToApply);
+        const savedScroll = $("fullEditor").scrollTop;
+        isProgrammaticEdit = true;
+        try {
+          renderEditorRichDoc(styledDoc, activeField === "legacy_text", editorLatinSpans);
+          $("fullEditor").scrollTop = savedScroll;
+          setEditorSelectionOffsets(insEnd, insEnd);
+          appliedTypingFmt = true;
+        } finally {
+          isProgrammaticEdit = false;
+        }
+        curVal = getEditorText();
+      } else {
+        editorTypingFormat = null;
+      }
+    }
     let spansShifted = false;
     if (activeField === "legacy_text" && editorLatinSpans.length) {
       editorLatinSpans = shiftLatinSpansForEdit(
         editorLatinSpans,
         baseSnap.value,
-        $("fullEditor").value,
+        curVal,
         baseSnap.selStart,
         baseSnap.selEnd
       );
@@ -6071,12 +7797,48 @@ document.addEventListener("DOMContentLoaded", () => {
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
-    if (upgraded || spansShifted) {
+    if (upgraded || spansShifted || appliedTypingFmt) {
       editorHistory.commit(captureEditorState());
       updateUndoButtons();
     } else if (!editorHistory.pending) {
       editorHistory.replaceCurrent(captureEditorState());
     }
+  });
+
+  // Rich Formatting Toolbar listeners (preserve selection across desktop mousedown & mobile touchstart)
+  const snapshotSelForFormat = () => {
+    const offs = getEditorSelectionOffsets();
+    if (offs.inEditor || offs.end > offs.start) {
+      pendingFormatSel = { start: offs.start, end: offs.end, ts: Date.now() };
+    }
+  };
+  document.querySelectorAll("#editorFormatBar .fmt-btn").forEach(btn => {
+    btn.addEventListener("mousedown", e => {
+      e.preventDefault();
+      snapshotSelForFormat();
+    });
+    btn.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+  });
+  if ($("fmtSizeSelect")) {
+    $("fmtSizeSelect").addEventListener("pointerdown", snapshotSelForFormat);
+    $("fmtSizeSelect").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+    $("fmtSizeSelect").addEventListener("focus", snapshotSelForFormat);
+    $("fmtSizeSelect").addEventListener("change", () => {
+      const pt = Number($("fmtSizeSelect").value);
+      if (Number.isFinite(pt)) {
+        applyEditorInlineFormat("size", pt);
+      }
+    });
+  }
+  if ($("fmtBold")) $("fmtBold").addEventListener("click", () => applyEditorInlineFormat("bold"));
+  if ($("fmtItalic")) $("fmtItalic").addEventListener("click", () => applyEditorInlineFormat("italic"));
+  if ($("fmtUnderline")) $("fmtUnderline").addEventListener("click", () => applyEditorInlineFormat("underline", "single"));
+  if ($("fmtDoubleUnderline")) $("fmtDoubleUnderline").addEventListener("click", () => applyEditorInlineFormat("underline", "double"));
+  if ($("fmtSizeDec")) $("fmtSizeDec").addEventListener("click", () => stepEditorSelectionSize(-1));
+  if ($("fmtSizeInc")) $("fmtSizeInc").addEventListener("click", () => stepEditorSelectionSize(1));
+  if ($("fmtClear")) $("fmtClear").addEventListener("click", clearEditorSelectionFormat);
+  document.querySelectorAll("#editorFormatBar [data-align]").forEach(btn => {
+    btn.addEventListener("click", () => applyEditorAlignment(btn.dataset.align));
   });
 
   bindKeepMobileFocus($("toUnicode"));
@@ -6088,11 +7850,56 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("recentBtn").addEventListener("click", openRecentModal);
   if ($("saveDraftBtn")) {
-    bindKeepMobileFocus($("saveDraftBtn"));
-    $("saveDraftBtn").addEventListener("click", () => {
-      saveMainDraftSnapshot();
-      restoreMobileFocusIfNeeded();
+    $("saveDraftBtn").addEventListener("click", () => openSaveModal("main"));
+  }
+  if ($("saveClose")) {
+    $("saveClose").addEventListener("click", () => {
+      if (!isSavingFile) closeSaveModal();
     });
+  }
+  if ($("saveOverlay")) {
+    $("saveOverlay").addEventListener("click", e => {
+      if (e.target === $("saveOverlay") && !isSavingFile) closeSaveModal();
+    });
+  }
+  if ($("saveSourceUnicode")) {
+    $("saveSourceUnicode").addEventListener("click", () => {
+      if ($("saveSourceUnicode").disabled) return;
+      saveSelectedSource = "unicode_text";
+      syncSaveModalUI();
+    });
+  }
+  if ($("saveSourceLegacy")) {
+    $("saveSourceLegacy").addEventListener("click", () => {
+      if ($("saveSourceLegacy").disabled) return;
+      saveSelectedSource = "legacy_text";
+      syncSaveModalUI();
+    });
+  }
+  if ($("saveFormatTxt")) {
+    $("saveFormatTxt").addEventListener("click", () => setSaveFormat("txt"));
+  }
+  if ($("saveFormatPdf")) {
+    $("saveFormatPdf").addEventListener("click", () => setSaveFormat("pdf"));
+  }
+  if ($("saveFileName")) {
+    $("saveFileName").addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        confirmSaveFile();
+      }
+    });
+  }
+  if ($("saveToRecentBtn")) {
+    $("saveToRecentBtn").addEventListener("click", () => {
+      const ctx = saveModalContext;
+      closeSaveModal(true);
+      if (ctx === "editor") saveEditorDraftSnapshot();
+      else saveMainDraftSnapshot();
+    });
+  }
+  if ($("saveFileConfirm")) {
+    $("saveFileConfirm").addEventListener("click", confirmSaveFile);
   }
   $("recentClose").addEventListener("click", () => closeRecentModal());
   $("recentOverlay").addEventListener("click", e => {
@@ -6168,13 +7975,24 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     b.addEventListener("click", () => {
       const targetId = b.dataset.copy;
-      if (targetId === "fullEditor") flushPendingEditorCompositionUpgrade();
-      else flushAutoConvert();
+      let val;
+      let richHtml = null;
+      if (targetId === "fullEditor") {
+        flushPendingEditorCompositionUpgrade();
+        const doc = extractEditorRichDoc();
+        val = doc.text;
+        richHtml = buildRichHtmlForEditorDoc(doc, activeField === "legacy_text", editorLatinSpans);
+      } else {
+        flushAutoConvert();
+        val = $(targetId).value;
+        const cachedDoc = savedFieldRichDocs[targetId];
+        if (cachedDoc && cachedDoc.text === val && hasRichFormatting(cachedDoc)) {
+          richHtml = buildRichHtmlForEditorDoc(cachedDoc, targetId === "legacy_text", targetId === "legacy_text" ? legacyLatinSpans : []);
+        } else if (targetId === "legacy_text") {
+          richHtml = buildRichHtmlForDevlys(val, legacyLatinSpans);
+        }
+      }
       const label = targetId === "unicode_text" ? "Copied Unicode" : (targetId === "legacy_text" ? "Copied DevLys 010" : "Copied");
-      const val = $(targetId).value;
-      const richHtml = targetId === "legacy_text"
-        ? buildRichHtmlForDevlys(val, legacyLatinSpans)
-        : (targetId === "fullEditor" && activeField === "legacy_text" ? buildRichHtmlForDevlys(val, editorLatinSpans) : null);
       copyValue(val, b, {
         label,
         richHtml,
@@ -6232,15 +8050,15 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     btn.addEventListener("touchstart", () => {
       const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
-      if (isVirtualKeyboardOpen(vh) && document.activeElement === $("fullEditor")) {
+      if (isVirtualKeyboardOpen(vh) && isEditorFocused()) {
         keepFocusTap = { field: "fullEditor", ts: Date.now() };
       }
     }, { passive: true });
   });
   $("editorUndo").addEventListener("click", () => performEditorUndo(false));
   $("editorRedo").addEventListener("click", () => performEditorRedo(false));
-  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", saveEditorDraftSnapshot);
-  $("editorShare").addEventListener("click", () => shareText($("fullEditor").value));
+  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", () => openSaveModal("editor"));
+  $("editorShare").addEventListener("click", () => shareText(getEditorText()));
   $("editorFindBtn").addEventListener("click", () => {
     if (isEditorFindOpen()) {
       closeEditorFind(true);
@@ -6321,10 +8139,15 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", e => {
+    const saveOpen = Boolean($("saveOverlay") && $("saveOverlay").classList.contains("open"));
     const aboutOpen = Boolean($("aboutOverlay") && $("aboutOverlay").classList.contains("open"));
     const recentOpen = $("recentOverlay").classList.contains("open");
     const editorOpen = $("editorOverlay").classList.contains("open");
     if (e.key === "Escape") {
+      if (saveOpen) {
+        if (!isSavingFile) closeSaveModal();
+        return;
+      }
       if (aboutOpen) {
         closeAboutModal();
         return;
@@ -6342,7 +8165,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
     }
-    if (aboutOpen || recentOpen) return;
+    if (saveOpen || aboutOpen || recentOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -6350,8 +8173,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const inFindInput = focusedId === "editorFindInput" || focusedId === "editorReplaceInput";
     if (key === "s" && !e.shiftKey) {
       e.preventDefault();
-      if (editorOpen) saveEditorDraftSnapshot();
-      else saveMainDraftSnapshot();
+      openSaveModal(editorOpen ? "editor" : "main");
       return;
     }
     if (editorOpen && key === "f") {
@@ -6363,6 +8185,28 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       openEditorFind(true);
       return;
+    }
+    if (editorOpen && !inFindInput) {
+      if (key === "b" && !e.shiftKey) {
+        e.preventDefault();
+        applyEditorInlineFormat("bold");
+        return;
+      }
+      if (key === "i" && !e.shiftKey) {
+        e.preventDefault();
+        applyEditorInlineFormat("italic");
+        return;
+      }
+      if (key === "u" && !e.shiftKey) {
+        e.preventDefault();
+        applyEditorInlineFormat("underline", "single");
+        return;
+      }
+      if (key === "d" && e.shiftKey) {
+        e.preventDefault();
+        applyEditorInlineFormat("underline", "double");
+        return;
+      }
     }
     if (key === "z" && !e.shiftKey) {
       if (inFindInput) return;
@@ -6389,9 +8233,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (editorOpen) {
         flushPendingEditorCompositionUpgrade();
         const edBtn = document.querySelector('[data-copy="fullEditor"]');
-        const val = $("fullEditor").value;
-        const richHtml = activeField === "legacy_text" ? buildRichHtmlForDevlys(val, editorLatinSpans) : null;
-        copyValue(val, edBtn, { label: "Copied", richHtml, clearTarget: "fullEditor" });
+        const doc = extractEditorRichDoc();
+        const richHtml = buildRichHtmlForEditorDoc(doc, activeField === "legacy_text", editorLatinSpans);
+        copyValue(doc.text, edBtn, { label: "Copied", richHtml, clearTarget: "fullEditor" });
       } else {
         flushAutoConvert();
         const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
@@ -6585,9 +8429,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       return;
     }
-    if (active && active.id === "fullEditor") {
+    if (isEditorFocused()) {
       if (!preComposeEditorState && !isProgrammaticEdit) {
         syncKnownEditorState();
+        if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
+          editorTypingFormat = null;
+        }
         editorCount();
       }
       return;
