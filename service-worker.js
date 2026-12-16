@@ -1,10 +1,10 @@
-const CACHE = "rajyakaryahindi-v80";
+const CACHE = "rajyakaryahindi-v81";
 const ASSETS = [
   "./",
   "./index.html",
-  "./app.css",
-  "./converter.js",
-  "./app.js",
+  "./app.css?v=81",
+  "./converter.js?v=81",
+  "./app.js?v=81",
   "./manifest.webmanifest",
   "./icon-180.png",
   "./icon-192.png",
@@ -43,7 +43,38 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return;
 
   const isNavigate = event.request.mode === "navigate";
+  const pathname = url.pathname.toLowerCase();
+  const isAppShell = isNavigate ||
+    pathname.endsWith("/") ||
+    pathname.endsWith(".html") ||
+    pathname.endsWith(".css") ||
+    pathname.endsWith(".js");
 
+  if (isAppShell) {
+    // Network-first for HTML/CSS/JS so updates apply immediately on refresh, with instant offline cache fallback
+    event.respondWith(
+      fetch(event.request)
+        .then(response => {
+          if (response && response.ok && response.type === "basic") {
+            const copy = response.clone();
+            caches.open(CACHE)
+              .then(cache => cache.put(event.request, copy))
+              .catch(() => {});
+          }
+          return response;
+        })
+        .catch(() =>
+          caches.match(event.request, { ignoreSearch: true }).then(cached => {
+            if (cached) return cached;
+            if (isNavigate) return caches.match("./index.html");
+            return Response.error();
+          })
+        )
+    );
+    return;
+  }
+
+  // Cache-first for static fonts, icons, and manifest
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then(cached => {
       const networkFetch = fetch(event.request)
@@ -56,11 +87,7 @@ self.addEventListener("fetch", event => {
           }
           return response;
         })
-        .catch(() => {
-          if (cached) return cached;
-          if (isNavigate) return caches.match("./index.html");
-          return Response.error();
-        });
+        .catch(() => cached || Response.error());
 
       if (cached) {
         event.waitUntil(networkFetch);

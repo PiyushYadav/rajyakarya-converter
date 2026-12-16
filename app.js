@@ -6017,6 +6017,38 @@ function clearPrintSurface() {
   }
 }
 
+let activePrintRestore = null;
+
+function beginLightPrintMode(baseTitle) {
+  const rootEl = document.documentElement;
+  if (activePrintRestore) return activePrintRestore;
+  const prevTheme = rootEl.dataset.theme || "";
+  const prevColorScheme = rootEl.style.colorScheme || "";
+  const prevDocTitle = document.title;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  const prevMetaColor = themeMeta ? themeMeta.content : "";
+
+  rootEl.dataset.theme = "light";
+  rootEl.style.colorScheme = "light";
+  rootEl.classList.add("printing-pdf");
+  if (themeMeta) themeMeta.content = "#ffffff";
+  if (baseTitle) document.title = baseTitle;
+
+  const restore = () => {
+    if (activePrintRestore !== restore) return;
+    activePrintRestore = null;
+    rootEl.classList.remove("printing-pdf");
+    if (prevTheme) rootEl.dataset.theme = prevTheme;
+    else delete rootEl.dataset.theme;
+    rootEl.style.colorScheme = prevColorScheme;
+    if (themeMeta && prevMetaColor) themeMeta.content = prevMetaColor;
+    document.title = prevDocTitle;
+    clearPrintSurface();
+  };
+  activePrintRestore = restore;
+  return restore;
+}
+
 function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
   return new Promise(resolve => {
     const surface = $("printSurface");
@@ -6025,29 +6057,37 @@ function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
       return;
     }
     const baseTitle = filename.replace(/\.pdf$/i, "");
-    const prevDocTitle = document.title;
     hideToast();
     populatePrintSurface(text, isLegacy, latinSpans, richDoc);
-    document.title = baseTitle;
+    const restoreLightPrint = beginLightPrintMode(baseTitle);
+    // Force synchronous layout flush so iOS Safari / WebKit captures pure-black #printSurface
+    void surface.offsetHeight;
 
     let cleaned = false;
     let mq = null;
     let mqHandler = null;
     let safetyTimer = null;
+    let armTimer = null;
+
+    const onReturnToPage = () => cleanup();
 
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
       clearTimeout(safetyTimer);
+      clearTimeout(armTimer);
       window.removeEventListener("afterprint", cleanup);
+      window.removeEventListener("focus", onReturnToPage);
+      window.removeEventListener("pageshow", onReturnToPage);
+      document.removeEventListener("pointerdown", onReturnToPage, true);
+      document.removeEventListener("keydown", onReturnToPage, true);
       if (mq && mqHandler) {
         try {
           if (mq.removeEventListener) mq.removeEventListener("change", mqHandler);
           else if (mq.removeListener) mq.removeListener(mqHandler);
         } catch (e) {}
       }
-      document.title = prevDocTitle;
-      clearPrintSurface();
+      restoreLightPrint();
       resolve({ ok: true, filename, viaPrint: true });
     };
 
@@ -6056,34 +6096,36 @@ function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
       try {
         mq = window.matchMedia("print");
         mqHandler = ev => {
-          if (!ev.matches) setTimeout(cleanup, 120);
+          if (!ev.matches) setTimeout(cleanup, 150);
         };
         if (mq.addEventListener) mq.addEventListener("change", mqHandler);
         else if (mq.addListener) mq.addListener(mqHandler);
       } catch (e) {}
     }
 
-    const triggerPrint = () => {
-      const runPrint = () => {
-        try {
-          window.print();
-        } catch (e) {
-          cleanup();
-          return;
-        }
-        safetyTimer = setTimeout(cleanup, 60000);
-      };
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => requestAnimationFrame(runPrint));
-      } else {
-        setTimeout(runPrint, 60);
+    const invokePrint = () => {
+      try {
+        window.print();
+      } catch (e) {
+        cleanup();
+        return;
       }
+      // Arm return-to-page listeners after native print sheet opens (safeguard if iOS Safari skips afterprint on cancel)
+      armTimer = setTimeout(() => {
+        if (cleaned) return;
+        window.addEventListener("focus", onReturnToPage, { once: true });
+        window.addEventListener("pageshow", onReturnToPage, { once: true });
+        document.addEventListener("pointerdown", onReturnToPage, { once: true, capture: true });
+        document.addEventListener("keydown", onReturnToPage, { once: true, capture: true });
+      }, 450);
+      safetyTimer = setTimeout(cleanup, 60000);
     };
 
-    if (document.fonts && document.fonts.ready) {
-      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 900))]).then(triggerPrint, triggerPrint);
+    // Invoke synchronously whenever fonts are ready so iOS Safari preserves user-gesture activation
+    if (document.fonts && document.fonts.status !== "loaded" && document.fonts.ready) {
+      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 700))]).then(invokePrint, invokePrint);
     } else {
-      triggerPrint();
+      invokePrint();
     }
   });
 }
@@ -8492,6 +8534,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const doc = extractEditorRichDoc();
       if (doc.text.trim()) {
         populatePrintSurface(doc.text, activeField === "legacy_text", editorLatinSpans, doc);
+        beginLightPrintMode("");
       }
       return;
     }
@@ -8503,10 +8546,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const cached = savedFieldRichDocs[fieldId];
     const rDoc = (cached && cached.text === val) ? cached : null;
     populatePrintSurface(val, isLeg, isLeg ? legacyLatinSpans : [], rDoc);
+    beginLightPrintMode("");
   });
 
   window.addEventListener("afterprint", () => {
-    clearPrintSurface();
+    if (activePrintRestore) {
+      activePrintRestore();
+    } else {
+      clearPrintSurface();
+    }
   });
 
   window.addEventListener("pagehide", () => {
@@ -8568,8 +8616,11 @@ if ("serviceWorker" in navigator) {
       }
     });
 
-    navigator.serviceWorker.register("service-worker.js")
+    navigator.serviceWorker.register("service-worker.js", { updateViaCache: "none" })
       .then(reg => {
+        if (reg && typeof reg.update === "function") {
+          reg.update().catch(() => {});
+        }
         if (reg && reg.waiting && hadController) {
           handleServiceWorkerUpdate();
         }
