@@ -1,10 +1,10 @@
-const CACHE = "rajyakaryahindi-v85";
+const CACHE = "rajyakaryahindi-v86";
 const ASSETS = [
   "./",
   "./index.html",
-  "./app.css?v=85",
-  "./converter.js?v=85",
-  "./app.js?v=85",
+  "./app.css?v=86",
+  "./converter.js?v=86",
+  "./app.js?v=86",
   "./manifest.webmanifest",
   "./icon-180.png",
   "./icon-192.png",

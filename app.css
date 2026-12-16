@@ -1451,11 +1451,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .ribbon-tab-list {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
-  display: inline-flex;
+  display: flex;
   align-items: flex-end;
-  justify-content: center;
+  justify-content: flex-start;
+  margin-left: 2px;
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -2341,8 +2342,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .full-editor.legacy-font {
-  line-height: 1.44;
-  --ed-font-optical: 1.22;
+  line-height: var(--ed-devlys-lh, 1.4182);
+  word-spacing: var(--ed-devlys-word-spacing, 0em);
+  --ed-font-optical: var(--ed-devlys-optical, 1.1);
 }
 
 .full-editor.is-empty::before {
@@ -2423,6 +2425,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .full-editor .ed-run.ed-latin {
   font-family: Calibri, "Carlito", "Segoe UI", Roboto, sans-serif !important;
+  word-spacing: normal;
 }
 
 .full-editor::selection,
@@ -3951,6 +3954,7 @@ body.phone-landscape-locked .landscape-guard {
 
 .print-surface .pdf-run.latin-run {
   font-family: Calibri, "Carlito", "Segoe UI", Roboto, sans-serif !important;
+  word-spacing: normal;
 }
 
 html.printing-pdf,
@@ -4010,8 +4014,9 @@ html.printing-pdf #printSurface {
 
 html.printing-pdf #printSurface.legacy-font {
   font-family: "DevLys 010", sans-serif !important;
-  font-size: 14.64pt;
-  line-height: 1.44;
+  font-size: calc(12pt * var(--ed-devlys-optical, 1.1));
+  line-height: var(--ed-devlys-lh, 1.4182);
+  word-spacing: var(--ed-devlys-word-spacing, 0em);
 }
 
 @page {
@@ -4076,8 +4081,9 @@ html.printing-pdf #printSurface.legacy-font {
 
   #printSurface.legacy-font {
     font-family: "DevLys 010", sans-serif !important;
-    font-size: 14.64pt;
-    line-height: 1.44;
+    font-size: calc(12pt * var(--ed-devlys-optical, 1.1));
+    line-height: var(--ed-devlys-lh, 1.4182);
+    word-spacing: var(--ed-devlys-word-spacing, 0em);
   }
 
   /* iOS Safari ignores @page margin and uses ~11.8mm built-in margin; pad 13.6mm inside so total margin = 25.4mm (1in) at 1.00x scale */

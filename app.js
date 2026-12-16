@@ -14,7 +14,10 @@ const SPACE_ONLY_RE = /^[ \u00A0]+$/;
 const UNICODE_WORD_BREAK_RE = /[।॥.,?!;:\-()\[\]{}"'\/\\]/;
 // Exact A4 PDF geometry (595pt x 842pt, standard 1-inch = 72pt = 25.4mm margins => 451pt printable width)
 const DEFAULT_DOC_SIZE_PT = 12;
-const DEVLYS_OPTICAL_SCALE = 1.22;
+const UNICODE_EDITOR_LINE_HEIGHT = 1.56;
+let devlysOpticalScale = 1.10;
+let devlysWordSpacingEm = 0;
+let editorDevlysMetricsCalibrated = false;
 const A4_WIDTH_PT = 595;
 const A4_HEIGHT_PT = 842;
 const A4_WIDTH_CM = 21.0;
@@ -1153,6 +1156,92 @@ function calibrateMainPanesTypography(force = false) {
   document.documentElement.style.setProperty("--latin-size-ratio", (unicodePx / legacyPx).toFixed(4));
   document.documentElement.style.setProperty("--pane-line-height", `${sharedLineHeightPx}px`);
   invalidatePaneMirrors();
+}
+
+// Calibrate Large Editor DevLys 010 optical scale, space width, and vertical pitch to match Unicode 1:1
+function calibrateEditorDevlysMetrics(force = false) {
+  if (editorDevlysMetricsCalibrated && !force) {
+    return { optical: devlysOpticalScale, wordSpacingEm: devlysWordSpacingEm, lineHeight: +(UNICODE_EDITOR_LINE_HEIGHT / devlysOpticalScale).toFixed(4) };
+  }
+  const refPx = 16;
+  const uniFont = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif';
+  const legFont = '"DevLys 010", sans-serif';
+  let nextOptical = 1.10;
+  let nextWordSpacingEm = 0;
+
+  try {
+    const span = ensureMeasureSpan();
+    const prevWS = span.style.whiteSpace;
+    const prevWordSp = span.style.wordSpacing;
+    span.style.whiteSpace = "pre";
+    span.style.wordSpacing = "0px";
+    span.style.fontWeight = "400";
+    span.style.fontKerning = "normal";
+    span.style.fontFeatureSettings = '"kern" 1';
+
+    // 1. Compare pure letter widths (excluding spaces) so letter width matches 1:1
+    const uniLetters = QV_CAL_UNICODE.replace(/ /g, "");
+    const legLetters = QV_CAL_LEGACY.replace(/ /g, "");
+
+    span.style.fontSize = refPx + "px";
+    span.style.fontFamily = uniFont;
+    span.lang = "hi";
+    span.textContent = uniLetters;
+    const uniLetterW = span.getBoundingClientRect().width;
+
+    span.style.fontFamily = legFont;
+    span.lang = "";
+    span.textContent = legLetters;
+    const legLetterW = span.getBoundingClientRect().width;
+
+    if (uniLetterW > 40 && legLetterW > 40) {
+      const ratio = uniLetterW / legLetterW;
+      nextOptical = Math.max(1.02, Math.min(1.24, Math.round(ratio * 1000) / 1000));
+    }
+
+    // 2. Compare space-run widths (40 ASCII spaces) so multi-space tab/margin layouts stay on 1 line
+    const spaceProbe = "a" + " ".repeat(40) + "a";
+    const anchorProbe = "aa";
+
+    span.style.fontSize = refPx + "px";
+    span.style.fontFamily = uniFont;
+    span.lang = "hi";
+    span.textContent = spaceProbe;
+    const uniSpTotal = span.getBoundingClientRect().width;
+    span.textContent = anchorProbe;
+    const uniSpAnchor = span.getBoundingClientRect().width;
+    const uniSpaceW = uniSpTotal - uniSpAnchor;
+
+    const legPx = refPx * nextOptical;
+    span.style.fontSize = legPx + "px";
+    span.style.fontFamily = legFont;
+    span.lang = "";
+    span.textContent = spaceProbe;
+    const legSpTotal = span.getBoundingClientRect().width;
+    span.textContent = anchorProbe;
+    const legSpAnchor = span.getBoundingClientRect().width;
+    const legSpaceW = legSpTotal - legSpAnchor;
+
+    if (uniSpaceW > 20 && legSpaceW > 20) {
+      const deltaPerSpacePx = (uniSpaceW - legSpaceW) / 40;
+      const rawEm = deltaPerSpacePx / legPx;
+      nextWordSpacingEm = Math.max(-0.28, Math.min(0.28, Math.round(rawEm * 10000) / 10000));
+    }
+
+    span.textContent = "";
+    span.style.whiteSpace = prevWS;
+    span.style.wordSpacing = prevWordSp;
+    editorDevlysMetricsCalibrated = true;
+  } catch (e) {}
+
+  devlysOpticalScale = nextOptical;
+  devlysWordSpacingEm = nextWordSpacingEm;
+  const lineHeight = +(UNICODE_EDITOR_LINE_HEIGHT / devlysOpticalScale).toFixed(4);
+
+  document.documentElement.style.setProperty("--ed-devlys-optical", String(devlysOpticalScale));
+  document.documentElement.style.setProperty("--ed-devlys-lh", String(lineHeight));
+  document.documentElement.style.setProperty("--ed-devlys-word-spacing", `${devlysWordSpacingEm}em`);
+  return { optical: devlysOpticalScale, wordSpacingEm: devlysWordSpacingEm, lineHeight };
 }
 
 // Measure device-specific horizontal width ratio for QuickView font calibration
@@ -4552,49 +4641,102 @@ function convertRichDocScript(doc, fromField, latinSpans) {
       paraLatin.push([Math.max(0, s - pr.start), Math.min(pr.text.length, e - pr.start)]);
     }
 
+    // Check whether all inline run boundaries sit safely at paragraph edges or whitespace
+    const canConvertBySegments = paraRuns.length > 0 && paraRuns.every(r => {
+      const sSafe = r.start === 0 || /\s/.test(pr.text[r.start - 1]) || /\s/.test(pr.text[r.start]);
+      const eSafe = r.end === pr.text.length || /\s/.test(pr.text[r.end - 1]) || /\s/.test(pr.text[r.end]);
+      return sSafe && eSafe;
+    });
+
     let convPara = "";
-    let convParaLatin = [];
-    if (fromField === "legacy_text") {
-      convPara = convertDevlysToUnicodeWithSpans(pr.text, paraLatin);
-    } else {
-      const res = convertUnicodeToDevlysWithSpans(pr.text);
-      convPara = res.text;
-      convParaLatin = res.spans;
-    }
-
-    for (let i = 0; i < convParaLatin.length; i++) {
-      outLatinSpans.push([outOffset + convParaLatin[i][0], outOffset + convParaLatin[i][1]]);
-    }
-
-    // Map inline runs cleanly onto converted paragraph
-    if (paraRuns.length === 1 && paraRuns[0].start === 0 && paraRuns[0].end === pr.text.length) {
-      // Whole paragraph uniform formatting -> exact 100% preservation
-      if (convPara.length > 0) {
-        outRuns.push({
-          start: outOffset,
-          end: outOffset + convPara.length,
-          bold: paraRuns[0].bold,
-          italic: paraRuns[0].italic,
-          underline: paraRuns[0].underline,
-          size: paraRuns[0].size
-        });
-      }
-    } else if (paraRuns.length > 0 && pr.text.length > 0 && convPara.length > 0) {
-      // Map partial runs proportionally by source offset (snapping to word boundaries where available)
-      const ratio = convPara.length / pr.text.length;
+    if (canConvertBySegments) {
+      // Exact segment-by-segment conversion preserves bold/italic/underline/font-size with zero offset drift
+      const pts = new Set([0, pr.text.length]);
       for (let i = 0; i < paraRuns.length; i++) {
-        const r = paraRuns[i];
-        const ms = Math.max(0, Math.min(convPara.length, Math.round(r.start * ratio)));
-        const me = Math.max(ms, Math.min(convPara.length, Math.round(r.end * ratio)));
-        if (me > ms) {
+        pts.add(paraRuns[i].start);
+        pts.add(paraRuns[i].end);
+      }
+      const sortedPts = Array.from(pts).sort((a, b) => a - b);
+      const segParts = [];
+      let segOutCursor = 0;
+
+      for (let i = 0; i < sortedPts.length - 1; i++) {
+        const segS = sortedPts[i];
+        const segE = sortedPts[i + 1];
+        if (segE <= segS) continue;
+        const segText = pr.text.slice(segS, segE);
+
+        let segRun = null;
+        for (let j = 0; j < paraRuns.length; j++) {
+          if (paraRuns[j].start <= segS && paraRuns[j].end >= segE) {
+            segRun = paraRuns[j];
+            break;
+          }
+        }
+
+        let convSeg = "";
+        if (fromField === "legacy_text") {
+          const segLatin = [];
+          for (let j = 0; j < paraLatin.length; j++) {
+            const ls = paraLatin[j][0];
+            const le = paraLatin[j][1];
+            if (le <= segS) continue;
+            if (ls >= segE) break;
+            segLatin.push([Math.max(0, ls - segS), Math.min(segText.length, le - segS)]);
+          }
+          convSeg = convertDevlysToUnicodeWithSpans(segText, segLatin);
+        } else {
+          const res = convertUnicodeToDevlysWithSpans(segText);
+          convSeg = res.text;
+          for (let j = 0; j < res.spans.length; j++) {
+            outLatinSpans.push([outOffset + segOutCursor + res.spans[j][0], outOffset + segOutCursor + res.spans[j][1]]);
+          }
+        }
+
+        if (segRun && convSeg.length > 0) {
           outRuns.push({
-            start: outOffset + ms,
-            end: outOffset + me,
-            bold: r.bold,
-            italic: r.italic,
-            underline: r.underline,
-            size: r.size
+            start: outOffset + segOutCursor,
+            end: outOffset + segOutCursor + convSeg.length,
+            bold: segRun.bold,
+            italic: segRun.italic,
+            underline: segRun.underline,
+            size: segRun.size
           });
+        }
+        segParts.push(convSeg);
+        segOutCursor += convSeg.length;
+      }
+      convPara = segParts.join("");
+    } else {
+      let convParaLatin = [];
+      if (fromField === "legacy_text") {
+        convPara = convertDevlysToUnicodeWithSpans(pr.text, paraLatin);
+      } else {
+        const res = convertUnicodeToDevlysWithSpans(pr.text);
+        convPara = res.text;
+        convParaLatin = res.spans;
+      }
+
+      for (let i = 0; i < convParaLatin.length; i++) {
+        outLatinSpans.push([outOffset + convParaLatin[i][0], outOffset + convParaLatin[i][1]]);
+      }
+
+      if (paraRuns.length > 0 && pr.text.length > 0 && convPara.length > 0) {
+        const ratio = convPara.length / pr.text.length;
+        for (let i = 0; i < paraRuns.length; i++) {
+          const r = paraRuns[i];
+          const ms = Math.max(0, Math.min(convPara.length, Math.round(r.start * ratio)));
+          const me = Math.max(ms, Math.min(convPara.length, Math.round(r.end * ratio)));
+          if (me > ms) {
+            outRuns.push({
+              start: outOffset + ms,
+              end: outOffset + me,
+              bold: r.bold,
+              italic: r.italic,
+              underline: r.underline,
+              size: r.size
+            });
+          }
         }
       }
     }
@@ -4638,7 +4780,7 @@ function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
     const rule = (doc.blocks[p] && VALID_RULES.has(doc.blocks[p].rule)) ? doc.blocks[p].rule : null;
     blocks[p] = rule ? { text: pr.text, align, rule, runs } : { text: pr.text, align, runs };
   }
-  return { baseSizePt: DEFAULT_DOC_SIZE_PT, margins: normalizeDocMargins(doc.margins), blocks };
+  return { baseSizePt: DEFAULT_DOC_SIZE_PT, devlysOptical: devlysOpticalScale, margins: normalizeDocMargins(doc.margins), blocks };
 }
 
 function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans) {
@@ -4666,7 +4808,7 @@ function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans) {
       else if (seg.style.underline === "double") styles.push("text-decoration:underline double;border-bottom:3px double currentColor");
       const pt = seg.style.size ?? DEFAULT_DOC_SIZE_PT;
       if (seg.style.size != null || isLegacy) {
-        const effPt = (isLegacy && !seg.isLatin) ? Math.round(pt * DEVLYS_OPTICAL_SCALE * 10) / 10 : pt;
+        const effPt = (isLegacy && !seg.isLatin) ? Math.round(pt * devlysOpticalScale * 10) / 10 : pt;
         styles.push(`font-size:${effPt}pt`);
       }
       const chunk = formatRichHtmlChunk(seg.text, k === 0);
@@ -5202,7 +5344,7 @@ function renderEditorRulers(force = false) {
   for (let cm = 1; cm < 21; cm++) {
     const x = (cm * pxPerCm).toFixed(2);
     hParts.push(`<line x1="${x}" y1="${rulerSize - 6}" x2="${x}" y2="${rulerSize}" stroke="var(--ruler-tick)" stroke-width="0.85" opacity="0.75"/>`);
-    if (cm % labelStep === 0 && Math.abs(cm * pxPerCm - leftPx) > 8 && Math.abs(cm * pxPerCm - rightEdgeX) > 8) {
+    if (cm % labelStep === 0 && Math.abs(cm * pxPerCm - leftPx) > 13 && Math.abs(cm * pxPerCm - rightEdgeX) > 13) {
       hParts.push(`<text x="${x}" y="${rulerSize - 9}" text-anchor="middle" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
     }
   }
@@ -5242,7 +5384,7 @@ function renderEditorRulers(force = false) {
     if (y >= totalH - 2) break;
     const ys = y.toFixed(2);
     vParts.push(`<line x1="${rulerSize - 6}" y1="${ys}" x2="${rulerSize}" y2="${ys}" stroke="var(--ruler-tick)" stroke-width="0.85" opacity="0.75"/>`);
-    if (cm % vLabelStep === 0 && Math.abs(y - topPx) > 8 && Math.abs(y - firstPageBottomY) > 8) {
+    if (cm % vLabelStep === 0 && Math.abs(y - topPx) > 13 && Math.abs(y - firstPageBottomY) > 13) {
       vParts.push(`<text x="${(rulerSize - 7).toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="end" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
     }
   }
@@ -5470,9 +5612,11 @@ function applyEditorFontSize(sizeKey, save = true) {
     fullEditor.style.setProperty("--a4-pad-top", padTop);
     fullEditor.style.setProperty("--a4-pad-bottom", padBottom);
     fullEditor.style.setProperty("--a4-content-h", contentH);
+    const devMetrics = calibrateEditorDevlysMetrics(false);
     fullEditor.style.setProperty("--ed-pt-scale", ptScale.toFixed(5) + "px");
-    fullEditor.style.setProperty("--ed-font-optical", isLegacy ? String(DEVLYS_OPTICAL_SCALE) : "1");
-    fullEditor.style.lineHeight = isLegacy ? "1.44" : "1.56";
+    fullEditor.style.setProperty("--ed-font-optical", isLegacy ? String(devMetrics.optical) : "1");
+    fullEditor.style.lineHeight = isLegacy ? String(devMetrics.lineHeight) : String(UNICODE_EDITOR_LINE_HEIGHT);
+    fullEditor.style.wordSpacing = isLegacy ? `${devMetrics.wordSpacingEm}em` : "";
   }
 
   document.querySelectorAll("[data-size]").forEach(btn =>
@@ -6713,8 +6857,12 @@ function applyDynamicPrintMarginsCSS(marginsPt) {
   const iosR = Math.max(0, m.right * MM_PER_PT - 11.8).toFixed(2);
   const iosL = Math.max(0, m.left * MM_PER_PT - 11.8).toFixed(2);
   const iosBodyW = (Number(contentWmm) + Number(iosL) + Number(iosR)).toFixed(2);
+  const devM = calibrateEditorDevlysMetrics(false);
+  const devPt = (DEFAULT_DOC_SIZE_PT * devM.optical).toFixed(2);
   styleEl.textContent =
     `@page { size: A4; margin: ${tMm}mm ${rMm}mm ${bMm}mm ${lMm}mm; }` +
+    ` html.printing-pdf #printSurface.legacy-font { font-size: ${devPt}pt !important; line-height: ${devM.lineHeight} !important; word-spacing: ${devM.wordSpacingEm}em !important; }` +
+    ` @media print { #printSurface.legacy-font { font-size: ${devPt}pt !important; line-height: ${devM.lineHeight} !important; word-spacing: ${devM.wordSpacingEm}em !important; } }` +
     ` html.printing-pdf #printSurface { width: ${contentWmm}mm !important; }` +
     ` @media print { #printSurface { width: ${contentWmm}mm !important; }` +
     ` @supports (-webkit-touch-callout: none) { html, body { width: ${iosBodyW}mm !important; }` +
@@ -6762,7 +6910,7 @@ function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
       const pt = r.sz != null ? r.sz : DEFAULT_DOC_SIZE_PT;
       if (r.sz != null || r.lat) {
         const effPt = (isLegacy && !r.lat)
-          ? (Math.round(pt * DEVLYS_OPTICAL_SCALE * 10) / 10)
+          ? (Math.round(pt * devlysOpticalScale * 10) / 10)
           : pt;
         span.style.fontSize = `${effPt}pt`;
       }
@@ -9468,6 +9616,10 @@ document.addEventListener("DOMContentLoaded", () => {
       invalidatePaneMirrors();
       qvLineRenderState.key = "";
       calibrateMainPanesTypography(true);
+      calibrateEditorDevlysMetrics(true);
+      if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+        applyEditorFontSize(null, false);
+      }
       if (quickViewOpen && activeMobileField) {
         updateQuickView(true, true);
       } else {
@@ -9478,6 +9630,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   syncAllKnownFieldStates();
   calibrateMainPanesTypography(true);
+  calibrateEditorDevlysMetrics(true);
   setAppHeight();
   updateCount();
   updateUndoButtons();
