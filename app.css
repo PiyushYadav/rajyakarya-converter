@@ -68,6 +68,12 @@
   --find-hl-active-ring: rgba(217, 119, 6, 0.58);
   --a4-page-break: rgba(29, 107, 176, 0.24);
   --a4-paper-shadow: 0 2px 12px rgba(15, 39, 68, 0.08), 0 0 0 1px rgba(15, 39, 68, 0.08);
+  --ruler-bg: #f1f6fb;
+  --ruler-margin-bg: #dde8f4;
+  --ruler-border: rgba(15, 39, 68, 0.14);
+  --ruler-tick: #52687e;
+  --ruler-accent: #1d6bb0;
+  --a4-margin-guide: rgba(29, 107, 176, 0.13);
   color-scheme: light;
 }
 
@@ -132,6 +138,12 @@ html[data-theme="dark"] {
   --find-hl-active-ring: rgba(251, 146, 60, 0.85);
   --a4-page-break: rgba(96, 165, 250, 0.28);
   --a4-paper-shadow: 0 4px 18px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(226, 238, 250, 0.14);
+  --ruler-bg: #152233;
+  --ruler-margin-bg: #0c1522;
+  --ruler-border: rgba(226, 238, 250, 0.14);
+  --ruler-tick: #94a9be;
+  --ruler-accent: #60a5fa;
+  --a4-margin-guide: rgba(96, 165, 250, 0.15);
   color-scheme: dark;
 }
 
@@ -1657,18 +1669,18 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   font-weight: 600;
 }
 
-@media (max-width: 540px) {
+@media (max-width: 580px) {
   .editor-format-bar {
     padding: 3px 8px;
   }
 
   .editor-format-inner {
-    display: grid;
-    grid-template-columns: auto auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     row-gap: 3px;
-    column-gap: 6px;
+    column-gap: 5px;
   }
 
   .fmt-sep {
@@ -1691,29 +1703,38 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .fmt-step-btn {
-    min-width: 24px;
+    min-width: 23px;
     height: 24px;
     padding: 0;
   }
 
   .fmt-size-select {
     height: 24px;
-    min-width: 52px;
+    min-width: 50px;
     font-size: 11.5px;
   }
 
   .fmt-clear-btn {
-    justify-self: end;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 7px;
     height: 27px;
-    padding: 0 8px;
+    padding: 0 7px;
     gap: 4px;
   }
 
   .fmt-clear-label {
     display: inline;
+  }
+}
+
+@media (max-width: 390px) {
+  .fmt-clear-label {
+    display: none;
+  }
+
+  .fmt-clear-btn {
+    padding: 0 6px;
   }
 }
 
@@ -1941,23 +1962,114 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-height: 0;
   min-width: 0;
   display: block;
-  padding: 8px 6px 20px;
+  padding: 0 6px 20px 0;
   background: var(--bg);
   overflow: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 
-.editor-paper {
-  position: relative;
+.editor-ruler-frame {
+  display: grid;
+  grid-template-columns: var(--ruler-size, 20px) var(--a4-paper-w, 793px);
+  grid-template-rows: var(--ruler-size, 20px) auto;
+  width: max-content;
   margin: 0 auto;
+  --ruler-size: 20px;
+}
+
+@media (max-width: 580px) {
+  .editor-ruler-frame {
+    --ruler-size: 18px;
+  }
+}
+
+.editor-ruler-corner {
+  grid-row: 1;
+  grid-column: 1;
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: var(--ruler-size);
+  height: var(--ruler-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ruler-tick);
+  background: var(--ruler-margin-bg);
+  border-right: 1px solid var(--ruler-border);
+  border-bottom: 1px solid var(--ruler-border);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.editor-ruler {
+  background: var(--ruler-bg);
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.editor-ruler svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.editor-ruler-h {
+  grid-row: 1;
+  grid-column: 2;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  width: var(--a4-paper-w, 793px);
+  height: var(--ruler-size);
+  border-bottom: 1px solid var(--ruler-border);
+}
+
+.editor-ruler-v {
+  grid-row: 2;
+  grid-column: 1;
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: var(--ruler-size);
+  height: 100%;
+  min-height: var(--a4-paper-h, 1122px);
+  border-right: 1px solid var(--ruler-border);
+}
+
+.editor-paper {
+  grid-row: 2;
+  grid-column: 2;
+  position: relative;
+  margin: 0;
   width: var(--a4-paper-w, 793px);
   min-height: var(--a4-paper-h, 1122px);
   background: var(--surface-alt);
-  border-radius: 6px;
+  border-radius: 0 0 6px 6px;
   box-shadow: var(--a4-paper-shadow);
   overflow: visible;
   transition: box-shadow 0.16s ease;
+}
+
+/* Subtle on-screen printing-margin frame (2.54 cm / 1 in standard margins) */
+.editor-paper::after {
+  content: "";
+  position: absolute;
+  top: var(--a4-pad-top, 96px);
+  left: var(--a4-pad-x, 96px);
+  right: var(--a4-pad-x, 96px);
+  bottom: var(--a4-pad-bottom, 96px);
+  border-left: 1px dashed var(--a4-margin-guide);
+  border-right: 1px dashed var(--a4-margin-guide);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .editor-paper:focus-within {
@@ -1978,7 +2090,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-stage {
-    padding: 16px 20px 32px;
+    padding: 0 20px 32px 0;
   }
 
   .editor-controls {
@@ -2068,6 +2180,18 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   text-align: justify;
   text-justify: inter-word;
   text-align-last: left;
+}
+
+.full-editor .ed-p[data-rule="single"] {
+  border-bottom: max(1px, calc(var(--ed-pt-scale, 1.3333px) * 0.9)) solid currentColor;
+  padding-bottom: 0.14em;
+  margin-bottom: 0.14em;
+}
+
+.full-editor .ed-p[data-rule="double"] {
+  border-bottom: max(3px, calc(var(--ed-pt-scale, 1.3333px) * 2.9)) double currentColor;
+  padding-bottom: 0.16em;
+  margin-bottom: 0.16em;
 }
 
 .full-editor .ed-run {
@@ -3657,7 +3781,7 @@ body.phone-landscape-locked .landscape-guard {
   }
 }
 
-/* Dedicated offscreen print surface for crisp pure-black A4 PDF export on Web, iOS & Desktop */
+/* Dedicated offscreen print surface for crisp pure-black A4 PDF export (standard 25.4mm / 1in margins) */
 .print-surface {
   display: none;
 }
@@ -3700,6 +3824,18 @@ body.phone-landscape-locked .landscape-guard {
   text-align-last: left;
 }
 
+.print-surface .pdf-p[data-rule="single"] {
+  border-bottom: 0.9pt solid #000000 !important;
+  padding-bottom: 1.8pt;
+  margin-bottom: 1.8pt;
+}
+
+.print-surface .pdf-p[data-rule="double"] {
+  border-bottom: 3pt double #000000 !important;
+  padding-bottom: 2pt;
+  margin-bottom: 2pt;
+}
+
 .print-surface .pdf-run {
   font-synthesis: weight style;
   text-decoration-color: #000000 !important;
@@ -3737,11 +3873,11 @@ html.printing-pdf body {
   top: auto !important;
   left: auto !important;
   right: auto !important;
-  width: 176mm !important;
-  max-width: 100% !important;
+  width: auto !important;
+  max-width: none !important;
   height: auto !important;
   min-height: 0 !important;
-  margin: 0 auto !important;
+  margin: 0 !important;
   padding: 0 !important;
   overflow: visible !important;
   background: #ffffff !important;
@@ -3764,12 +3900,14 @@ html.printing-pdf #toast {
   visibility: hidden !important;
 }
 
+/* Printable column = A4 210mm - 2 x 25.4mm (1in standard margin) = 159.2mm (451.3pt) */
 html.printing-pdf #printSurface {
   display: block !important;
   visibility: visible !important;
   position: static !important;
-  width: 176mm !important;
-  max-width: 100% !important;
+  box-sizing: content-box !important;
+  width: 159.2mm !important;
+  max-width: none !important;
   height: auto !important;
   margin: 0 auto !important;
   padding: 0 !important;
@@ -3790,7 +3928,7 @@ html.printing-pdf #printSurface.legacy-font {
 
 @page {
   size: A4;
-  margin: 18.3mm 17mm 17.6mm 17mm;
+  margin: 25.4mm;
 }
 
 @media print {
@@ -3802,11 +3940,11 @@ html.printing-pdf #printSurface.legacy-font {
     top: auto !important;
     left: auto !important;
     right: auto !important;
-    width: 176mm !important;
-    max-width: 100% !important;
+    width: auto !important;
+    max-width: none !important;
     height: auto !important;
     min-height: 0 !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
     background: #ffffff !important;
@@ -3833,8 +3971,9 @@ html.printing-pdf #printSurface.legacy-font {
     display: block !important;
     visibility: visible !important;
     position: static !important;
-    width: 176mm !important;
-    max-width: 100% !important;
+    box-sizing: content-box !important;
+    width: 159.2mm !important;
+    max-width: none !important;
     height: auto !important;
     margin: 0 auto !important;
     padding: 0 !important;
@@ -3851,5 +3990,30 @@ html.printing-pdf #printSurface.legacy-font {
     font-family: "DevLys 010", sans-serif !important;
     font-size: 14.64pt;
     line-height: 1.44;
+  }
+
+  /* iOS Safari ignores @page margin and uses ~11.8mm built-in margin; pad 13.6mm inside so total margin = 25.4mm (1in) at 1.00x scale */
+  @supports (-webkit-touch-callout: none) {
+    html,
+    body {
+      width: 186.4mm !important;
+    }
+
+    #printSurface {
+      width: 159.2mm !important;
+      padding: 13.6mm 13.6mm 0 13.6mm !important;
+    }
+  }
+}
+
+@supports (-webkit-touch-callout: none) {
+  html.printing-pdf,
+  html.printing-pdf body {
+    width: 186.4mm !important;
+  }
+
+  html.printing-pdf #printSurface {
+    width: 159.2mm !important;
+    padding: 13.6mm 13.6mm 0 13.6mm !important;
   }
 }
