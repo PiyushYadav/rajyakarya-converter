@@ -1237,9 +1237,19 @@ function calibrateEditorDevlysMetrics(force = false) {
 
     if (measuredReal && uniSpaceW > 20 && legSpaceW > 20) {
       const deltaPerSpacePx = (uniSpaceW - legSpaceW) / 40;
-      const rawEm = deltaPerSpacePx / legPx;
-      // Keep DevLys word spacing crisp and never wider than Unicode
-      nextWordSpacingEm = Math.max(-0.18, Math.min(0.03, Math.round(rawEm * 10000) / 10000));
+      let rawEm = deltaPerSpacePx / legPx;
+      rawEm = Math.max(-0.38, Math.min(0.18, rawEm));
+
+      // 1-step verification pass so 40 spaces in DevLys match 40 spaces in Unicode pixel-for-pixel
+      span.style.wordSpacing = rawEm.toFixed(4) + "em";
+      span.textContent = legSpaceProbe;
+      const verifiedTotal = span.getBoundingClientRect().width;
+      const verifiedSpaceW = verifiedTotal - legSpAnchor;
+      if (verifiedSpaceW > 10) {
+        const residualEm = ((uniSpaceW - verifiedSpaceW) / 40) / legPx;
+        rawEm = Math.max(-0.38, Math.min(0.18, rawEm + residualEm));
+      }
+      nextWordSpacingEm = Math.round(rawEm * 10000) / 10000;
       editorDevlysMetricsCalibrated = true;
     }
 
@@ -5719,11 +5729,12 @@ function setEditorViewMode(mode, save = true) {
 
   const modeBtn = $("editorViewModeBtn");
   if (modeBtn) {
-    modeBtn.textContent = isMobile ? "Mobile" : "A4";
+    modeBtn.textContent = isMobile ? "Page View" : "Mobile View";
     modeBtn.setAttribute("aria-pressed", String(isMobile));
     modeBtn.title = isMobile
-      ? "Mobile View active — tap for A4 Print Layout"
-      : "A4 Print Layout active — tap for Mobile View";
+      ? "Switch to Page View"
+      : "Switch to Mobile View";
+    modeBtn.setAttribute("aria-label", modeBtn.title);
   }
   const vmMob = $("viewModeMobile");
   const vmPrt = $("viewModePrint");
@@ -10246,13 +10257,13 @@ document.addEventListener("DOMContentLoaded", () => {
     $("editorViewModeBtn").addEventListener("click", () => {
       const next = editorViewMode === "mobile" ? "print" : "mobile";
       setEditorViewMode(next, true);
-      flash(next === "mobile" ? "Mobile View (easy phone reading)" : "A4 Print Layout");
+      flash(next === "mobile" ? "Mobile View" : "Page View");
     });
   }
   document.querySelectorAll("[data-view-mode]").forEach(btn => {
     btn.addEventListener("click", () => {
       setEditorViewMode(btn.dataset.viewMode, true);
-      flash(btn.dataset.viewMode === "mobile" ? "Mobile View" : "A4 Print Layout");
+      flash(btn.dataset.viewMode === "mobile" ? "Mobile View" : "Page View");
     });
   });
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", () => openSaveModal("editor"));
@@ -10735,6 +10746,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
         applyEditorFontSize(null, false);
       }
+      calibrateEditorDevlysMetrics(true);
+      if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+        applyEditorFontSize(null, false);
+      }
       if (quickViewOpen && activeMobileField) {
         updateQuickView(true, true);
       } else {
@@ -10794,4 +10809,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v90
+// v92
