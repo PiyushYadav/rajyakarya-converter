@@ -36,7 +36,7 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Prepare Android project (AGP 8.9.1, API 36) & strip password screen
+      - name: Prepare Android project (AGP 8.9.1, API 36) & verify package config
         run: |
           set -euo pipefail
           rm -rf _android_build
@@ -55,18 +55,22 @@ jobs:
           elif [ -d "android" ]; then
             cp -R android _android_build/android
           else
-            echo "::error::android-wrapper.zip was not found in repository root."
+            echo "::error::android-wrapper-playstore.zip was not found in repository root."
             exit 1
           fi
 
-          # Ensure AGP 8.9.1, compileSdk 36, targetSdk 36, and Kotlin BOM 1.8.22 even if an older zip is in the repo
+          # Ensure AGP 8.9.1, compileSdk 36, targetSdk 36, Kotlin BOM 1.8.22, and verify MainActivity package alignment
           python3 - <<'PY'
-          import re
+          import glob, re, sys, xml.etree.ElementTree as ET
           q = chr(34)
 
           root_g = "_android_build/android/build.gradle"
           rs = open(root_g, encoding="utf-8").read()
-          rs = re.sub(r'id\s+["\']com\.android\.application["\']\s+version\s+["\'][^"\']+["\']', 'id "com.android.application" version "8.9.1"', rs)
+          rs = re.sub(
+              r'id\s+["\x27]com\.android\.application["\x27]\s+version\s+["\x27][^"\x27]+["\x27]',
+              'id "com.android.application" version "8.9.1"',
+              rs,
+          )
           open(root_g, "w", encoding="utf-8").write(rs)
 
           app_g = "_android_build/android/app/build.gradle"
@@ -79,9 +83,26 @@ jobs:
               s = s.replace("dependencies {\n", "dependencies {\n" + bom, 1)
           open(app_g, "w", encoding="utf-8").write(s)
 
-          java_f = "_android_build/android/app/src/main/java/com/piyushyadav/rajyakaryahindi/MainActivity.java"
+          ns_m = re.search(r'namespace\s+["\x27]([^"\x27]+)["\x27]', s)
+          id_m = re.search(r'applicationId\s+["\x27]([^"\x27]+)["\x27]', s)
+          if not ns_m or not id_m:
+              sys.exit("ERROR: namespace or applicationId missing in app/build.gradle")
+          ns, app_id = ns_m.group(1), id_m.group(1)
+
+          java_files = glob.glob("_android_build/android/app/src/main/java/**/MainActivity.java", recursive=True)
+          if len(java_files) != 1:
+              sys.exit(f"ERROR: Expected exactly 1 MainActivity.java, found {java_files}")
+          java_f = java_files[0]
           jsrc = open(java_f, encoding="utf-8").read().replace("Build.VERSION_CODES.VANILLA_ICE_CREAM", "35")
           open(java_f, "w", encoding="utf-8").write(jsrc)
+
+          pkg_m = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)\s*;', jsrc, re.M)
+          if not pkg_m or pkg_m.group(1) != ns:
+              sys.exit(f"ERROR: MainActivity package ({pkg_m.group(1) if pkg_m else None}) != Gradle namespace ({ns})")
+
+          sxml = ET.parse("_android_build/android/app/src/main/res/values/strings.xml").getroot()
+          app_name = next((el.text for el in sxml.findall("string") if el.attrib.get("name") == "app_name"), "")
+          print(f"Verified Android config -> applicationId={app_id}, namespace={ns}, java={java_f}, app_name={app_name}")
           PY
 
           WWW_DIR="_android_build/android/app/src/main/assets/www"
@@ -101,63 +122,12 @@ jobs:
             fi
           done
 
-          # Strip #passwordOverlay & #lockBtn safely with balanced HTML parser and inject android-bridge.js
+          # Strip any legacy #passwordOverlay & #lockBtn safely and inject android-bridge.js
           if [ -f "_android_build/android/prepare_www.py" ]; then
             python3 _android_build/android/prepare_www.py "$WWW_DIR/index.html"
           else
-            python3 - <<'PY'
-          from html.parser import HTMLParser
-          p = "_android_build/android/app/src/main/assets/www/index.html"
-          src = open(p, encoding="utf-8").read()
-          voids = {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
-          targets = {"passwordOverlay", "lockBtn"}
-          class Stripper(HTMLParser):
-              def __init__(self, s):
-                  super().__init__(convert_charrefs=False)
-                  self.s = s
-                  self.ls = [0]
-                  a = 0
-                  for ln in s.splitlines(keepends=True):
-                      a += len(ln); self.ls.append(a)
-                  self.st = None; self.sd = 0; self.ss = None; self.r = []
-              def off(self):
-                  l, c = self.getpos(); return self.ls[l - 1] + c
-              def handle_starttag(self, tag, attrs):
-                  t = tag.lower()
-                  if self.st is not None:
-                      if t == self.st and t not in voids: self.sd += 1
-                      return
-                  if dict(attrs).get("id") in targets:
-                      st = self.off()
-                      if t in voids:
-                          e = self.s.find(">", st)
-                          if e != -1: self.r.append((st, e + 1))
-                      else:
-                          self.st = t; self.sd = 1; self.ss = st
-              def handle_startendtag(self, tag, attrs):
-                  if self.st is None and dict(attrs).get("id") in targets:
-                      st = self.off(); e = self.s.find(">", st)
-                      if e != -1: self.r.append((st, e + 1))
-              def handle_endtag(self, tag):
-                  if self.st is not None and tag.lower() == self.st:
-                      self.sd -= 1
-                      if self.sd == 0:
-                          e = self.s.find(">", self.off())
-                          if e != -1: self.r.append((self.ss, e + 1))
-                          self.st = None; self.ss = None
-          sp = Stripper(src); sp.feed(src); sp.close()
-          out, cur = [], 0
-          for a, b in sorted(sp.r):
-              if a >= cur: out.append(src[cur:a]); cur = b
-          out.append(src[cur:])
-          res = "".join(out)
-          bt = '  <script src="android-bridge.js"></script>\n'
-          if "android-bridge.js" not in res:
-              res = res.replace("</head>", bt + "</head>", 1) if "</head>" in res else bt + res
-          assert 'id="passwordOverlay"' not in res and 'id="lockBtn"' not in res
-          open(p, "w", encoding="utf-8").write(res)
-          print(f"Stripped {len(sp.r)} lock element(s) from index.html")
-          PY
+            echo "::error::prepare_www.py missing from wrapper."
+            exit 1
           fi
 
       - name: Accept Android SDK licenses
