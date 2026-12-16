@@ -1534,15 +1534,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-
-.editor-format-inner::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  gap: 5px 6px;
 }
 
 .fmt-group {
@@ -1650,6 +1643,119 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .fmt-size-select:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
+}
+
+.fmt-clear-label {
+  display: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 580px) {
+  .editor-format-bar {
+    padding: 5px 8px;
+  }
+
+  .editor-format-inner {
+    justify-content: space-between;
+    row-gap: 5px;
+    column-gap: 6px;
+  }
+
+  .fmt-sep {
+    display: none;
+  }
+
+  .fmt-group {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .fmt-btn {
+    min-width: 30px;
+    height: 28px;
+    padding: 0 5px;
+    font-size: 13px;
+  }
+
+  .fmt-step-btn {
+    min-width: 26px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .fmt-size-select {
+    height: 28px;
+    min-width: 56px;
+    font-size: 12px;
+  }
+
+  .fmt-clear-btn {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    height: 32px;
+    padding: 0 9px;
+    gap: 5px;
+  }
+
+  .fmt-clear-label {
+    display: inline;
+  }
+}
+
+@media (max-width: 420px) {
+  .editor-topbar {
+    padding: 6px 6px;
+  }
+
+  .editor-topbar-inner {
+    gap: 4px;
+  }
+
+  .editor-top-actions {
+    gap: 3px;
+  }
+
+  .editor-history-seg .editor-tool-btn,
+  .editor-tool-btn.ghost-tool,
+  .editor-cancel-btn {
+    width: 31px;
+    min-height: 32px;
+  }
+
+  .editor-done-btn {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .editor-detect-badge {
+    display: none;
+  }
+
+  .fmt-btn {
+    min-width: 28px;
+    height: 27px;
+  }
+
+  .fmt-step-btn {
+    min-width: 24px;
+    height: 27px;
+  }
+
+  .fmt-size-select {
+    height: 27px;
+    min-width: 52px;
+  }
+
+  .fmt-clear-btn {
+    height: 31px;
+    padding: 0 8px;
+  }
 }
 
 /* Collapsible Find & Replace bar inside Fullscreen Editor */
@@ -2333,27 +2439,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     min-height: 36px;
     padding: 0 12px;
     font-size: 13px;
-  }
-
-  .editor-format-bar {
-    padding: 4px 8px;
-  }
-
-  .fmt-btn {
-    min-width: 30px;
-    height: 30px;
-    padding: 0 5px;
-  }
-
-  .fmt-step-btn {
-    min-width: 26px;
-    height: 26px;
-  }
-
-  .fmt-size-select {
-    height: 26px;
-    min-width: 58px;
-    font-size: 12px;
   }
 
   .editor-find-bar {
@@ -3614,5 +3699,130 @@ body.phone-landscape-locked .landscape-guard {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Dedicated offscreen print surface for crisp pure-black A4 PDF export on Web, iOS & Desktop */
+.print-surface {
+  display: none;
+}
+
+@page {
+  size: A4;
+  margin: 18mm;
+}
+
+@media print {
+  html,
+  body {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body > *:not(#printSurface) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  #printSurface {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
+    font-size: 12pt;
+    line-height: 1.6;
+    font-kerning: normal;
+    font-synthesis: weight style;
+  }
+
+  #printSurface.legacy-font {
+    font-family: "DevLys 010", sans-serif !important;
+    font-size: 14.6pt;
+    line-height: 1.45;
+  }
+
+  #printSurface,
+  #printSurface * {
+    color: #000000 !important;
+    opacity: 1 !important;
+    -webkit-text-fill-color: #000000 !important;
+    text-shadow: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+
+  #printSurface .pdf-p {
+    display: block;
+    margin: 0;
+    min-height: 1.35em;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  #printSurface .pdf-p[data-align="left"] {
+    text-align: left;
+  }
+
+  #printSurface .pdf-p[data-align="center"] {
+    text-align: center;
+  }
+
+  #printSurface .pdf-p[data-align="right"] {
+    text-align: right;
+  }
+
+  #printSurface .pdf-p[data-align="justify"] {
+    text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+  }
+
+  #printSurface .pdf-run {
+    font-synthesis: weight style;
+    text-decoration-color: #000000 !important;
+    text-underline-offset: 0.16em;
+    text-decoration-skip-ink: none;
+  }
+
+  #printSurface .pdf-run[data-b="1"] {
+    font-weight: 700;
+  }
+
+  #printSurface .pdf-run[data-i="1"] {
+    font-style: italic;
+  }
+
+  #printSurface .pdf-run[data-u="single"] {
+    text-decoration-line: underline;
+    text-decoration-style: solid;
+  }
+
+  #printSurface .pdf-run[data-u="double"] {
+    text-decoration-line: underline;
+    text-decoration-style: double;
+  }
+
+  #printSurface .pdf-run.latin-run {
+    font-family: Calibri, "Carlito", "Segoe UI", Roboto, sans-serif !important;
   }
 }

@@ -3522,6 +3522,26 @@ function readBlockAlign(el) {
   return "left";
 }
 
+function isTrailingBrInBlock(brNode, blockEl) {
+  if (!brNode || !blockEl || blockEl === brNode) return true;
+  let cur = brNode;
+  while (cur && cur !== blockEl) {
+    let sib = cur.nextSibling;
+    while (sib) {
+      if (sib.nodeType === 3) {
+        if ((sib.nodeValue || "").replace(/\u200B/g, "").length > 0) return false;
+      } else if (sib.nodeType === 1) {
+        if (sib.tagName.toUpperCase() === "BR") return false;
+        if ((sib.textContent || "").replace(/\u200B/g, "").length > 0) return false;
+        if (sib.querySelector && sib.querySelector("br")) return false;
+      }
+      sib = sib.nextSibling;
+    }
+    cur = cur.parentNode;
+  }
+  return true;
+}
+
 function collectEditorBlockEntries() {
   const ed = $("fullEditor");
   if (!ed) return [{ el: null, align: "left", segments: [], start: 0, end: 0 }];
@@ -3550,16 +3570,10 @@ function collectEditorBlockEntries() {
         startBlock("left", blockEl || ed);
         return;
       }
-      // A single trailing <br> inside an empty block is just a placeholder for caret height
-      const isTrailingPlaceholder = blockEl && blockEl !== ed &&
-        node === blockEl.lastChild &&
-        curBlock.segments.length === 0;
-      if (!isTrailingPlaceholder) {
-        const align = curBlock.align;
-        const nextIsTrailing = blockEl && blockEl !== ed && node === blockEl.lastChild;
-        if (!nextIsTrailing) {
-          startBlock(align, blockEl || ed);
-        }
+      // Check if any visible text or another <br> follows this <br> within the same block (even across nested <span>s)
+      const isTrailing = isTrailingBrInBlock(node, blockEl || ed);
+      if (!isTrailing) {
+        startBlock(curBlock.align, blockEl || ed);
       }
       return;
     }
@@ -4114,12 +4128,16 @@ function inspectSelectionStyle(doc, start, end) {
   };
 }
 
+function clearPendingFormatSel() {
+  pendingFormatSel = { start: 0, end: 0, ts: 0 };
+}
+
 function getEffectiveFormatSelection() {
   const offs = getEditorSelectionOffsets();
   if (offs.inEditor && offs.end > offs.start) {
     return { start: offs.start, end: offs.end };
   }
-  if ((Date.now() - pendingFormatSel.ts) < 2000 && pendingFormatSel.end > pendingFormatSel.start) {
+  if ((Date.now() - pendingFormatSel.ts) < 1500 && pendingFormatSel.end > pendingFormatSel.start) {
     const maxLen = getEditorText().length;
     const s = Math.max(0, Math.min(maxLen, pendingFormatSel.start));
     const e = Math.max(s, Math.min(maxLen, pendingFormatSel.end));
@@ -4153,7 +4171,7 @@ function syncFormatToolbarState() {
   const selEl = $("fmtSizeSelect");
   if (selEl) {
     if (info.mixedSize || info.size == null) {
-      selEl.value = String(DEFAULT_DOC_SIZE_PT);
+      selEl.value = "";
     } else {
       const nearest = EDITOR_PT_SIZES.reduce((best, val) =>
         Math.abs(val - info.size) < Math.abs(best - info.size) ? val : best, DEFAULT_DOC_SIZE_PT);
@@ -4168,6 +4186,7 @@ function applyEditorInlineFormat(prop, explicitValue) {
   const ed = $("fullEditor");
   if (!ed) return;
   const sel = getEffectiveFormatSelection();
+  clearPendingFormatSel();
   const doc = extractEditorRichDoc();
   const curInfo = inspectSelectionStyle(doc, sel.start, sel.end);
 
@@ -4250,6 +4269,7 @@ function applyEditorAlignment(align) {
   const ed = $("fullEditor");
   if (!ed) return;
   const sel = getEffectiveFormatSelection();
+  clearPendingFormatSel();
   const doc = extractEditorRichDoc();
   const paraRanges = getParagraphRanges(doc.text);
   let changed = false;
@@ -4296,6 +4316,7 @@ function clearEditorSelectionFormat() {
   const ed = $("fullEditor");
   if (!ed) return;
   const sel = getEffectiveFormatSelection();
+  clearPendingFormatSel();
   const doc = extractEditorRichDoc();
   editorTypingFormat = null;
 
@@ -5931,161 +5952,138 @@ async function saveTxtInBrowser(filename, text) {
   return { ok: true, filename };
 }
 
-function buildPrintableBodyHtml(text, isLegacy, latinSpans, richDoc) {
+function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
+  const surface = $("printSurface");
+  if (!surface) return false;
   const payload = buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc);
-  const parts = [];
+  surface.classList.toggle("legacy-font", Boolean(isLegacy));
+  surface.lang = isLegacy ? "" : "hi";
+
+  const frag = document.createDocumentFragment();
   for (let p = 0; p < payload.blocks.length; p++) {
     const blk = payload.blocks[p];
     const align = VALID_ALIGNS.has(blk.align) ? blk.align : "left";
     const pText = blk.text || "";
+    const pDiv = document.createElement("div");
+    pDiv.className = "pdf-p";
+    pDiv.dataset.align = align;
+
     if (!pText) {
-      parts.push(`<div class="pdf-p" style="text-align:${align};">&nbsp;</div>`);
+      pDiv.appendChild(document.createTextNode("\u00A0"));
+      frag.appendChild(pDiv);
       continue;
     }
+
     const runs = blk.runs || [];
-    let inner = "";
     let cursor = 0;
     for (let i = 0; i < runs.length; i++) {
       const r = runs[i];
       if (r.s > cursor) {
-        inner += escapeHtmlText(pText.slice(cursor, r.s));
+        pDiv.appendChild(document.createTextNode(pText.slice(cursor, r.s)));
       }
-      const styles = [];
-      const classes = ["pdf-run"];
-      if (r.lat) classes.push("latin-run");
-      if (r.b) styles.push("font-weight:700");
-      if (r.i) styles.push("font-style:italic");
-      if (r.u === "single") styles.push("text-decoration-line:underline;text-decoration-style:solid");
-      else if (r.u === "double") styles.push("text-decoration-line:underline;text-decoration-style:double");
+      const span = document.createElement("span");
+      span.className = r.lat ? "pdf-run latin-run" : "pdf-run";
+      if (r.b) span.dataset.b = "1";
+      if (r.i) span.dataset.i = "1";
+      if (r.u === "single" || r.u === "double") span.dataset.u = r.u;
       const pt = r.sz != null ? r.sz : DEFAULT_DOC_SIZE_PT;
       if (r.sz != null || r.lat) {
-        const effPt = (isLegacy && !r.lat) ? (Math.round(pt * DEVLYS_OPTICAL_SCALE * 10) / 10) : pt;
-        styles.push(`font-size:${effPt}pt`);
+        const effPt = (isLegacy && !r.lat)
+          ? (Math.round(pt * DEVLYS_OPTICAL_SCALE * 10) / 10)
+          : pt;
+        span.style.fontSize = `${effPt}pt`;
       }
-      const attr = styles.length ? ` style="${styles.join(";")};"` : "";
-      inner += `<span class="${classes.join(" ")}"${attr}>${escapeHtmlText(pText.slice(r.s, r.e))}</span>`;
+      span.textContent = pText.slice(r.s, r.e);
+      pDiv.appendChild(span);
       cursor = r.e;
     }
     if (cursor < pText.length) {
-      inner += escapeHtmlText(pText.slice(cursor));
+      pDiv.appendChild(document.createTextNode(pText.slice(cursor)));
     }
-    parts.push(`<div class="pdf-p" style="text-align:${align};">${inner}</div>`);
+    frag.appendChild(pDiv);
   }
-  return parts.join("");
+
+  surface.textContent = "";
+  surface.appendChild(frag);
+  return true;
+}
+
+function clearPrintSurface() {
+  const surface = $("printSurface");
+  if (surface) {
+    surface.textContent = "";
+    surface.classList.remove("legacy-font");
+    surface.lang = "";
+  }
 }
 
 function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
   return new Promise(resolve => {
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
-    iframe.style.border = "0";
-    iframe.style.opacity = "0";
-    document.body.appendChild(iframe);
-
-    const woffUrl = new URL("DevLys010.woff2", window.location.href).href;
-    const ttfUrl = new URL("DevLys010.ttf", window.location.href).href;
+    const surface = $("printSurface");
+    if (!surface) {
+      resolve({ ok: false, error: "Print surface unavailable" });
+      return;
+    }
     const baseTitle = filename.replace(/\.pdf$/i, "");
-    const bodyHtml = buildPrintableBodyHtml(text, isLegacy, latinSpans, richDoc);
     const prevDocTitle = document.title;
-    const basePt = isLegacy ? (Math.round(DEFAULT_DOC_SIZE_PT * DEVLYS_OPTICAL_SCALE * 10) / 10) : DEFAULT_DOC_SIZE_PT;
-
-    const docHtml = `<!doctype html>
-<html lang="${isLegacy ? "en" : "hi"}">
-<head>
-  <meta charset="utf-8">
-  <title>${escapeHtmlText(baseTitle)}</title>
-  <style>
-    @font-face {
-      font-family: "DevLys 010";
-      src: url("${woffUrl}") format("woff2"), url("${ttfUrl}") format("truetype");
-      font-weight: normal;
-      font-style: normal;
-      font-display: block;
-    }
-    @page { size: A4; margin: 18mm; }
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: #ffffff;
-      color: #111827;
-      font-family: ${isLegacy ? '"DevLys 010", sans-serif' : '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif'};
-      font-size: ${basePt}pt;
-      line-height: ${isLegacy ? "1.45" : "1.6"};
-      font-kerning: normal;
-      font-synthesis: weight style;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .pdf-p {
-      margin: 0;
-      min-height: 1.35em;
-      white-space: pre-wrap;
-      overflow-wrap: break-word;
-      word-break: normal;
-      text-justify: inter-word;
-    }
-    .pdf-run {
-      text-underline-offset: 0.16em;
-      text-decoration-skip-ink: none;
-      font-synthesis: weight style;
-    }
-    .latin-run {
-      font-family: Calibri, "Segoe UI", Roboto, sans-serif;
-    }
-  </style>
-</head>
-<body>${bodyHtml}</body>
-</html>`;
+    hideToast();
+    populatePrintSurface(text, isLegacy, latinSpans, richDoc);
+    document.title = baseTitle;
 
     let cleaned = false;
+    let mq = null;
+    let mqHandler = null;
+    let safetyTimer = null;
+
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      clearTimeout(safetyTimer);
+      window.removeEventListener("afterprint", cleanup);
+      if (mq && mqHandler) {
+        try {
+          if (mq.removeEventListener) mq.removeEventListener("change", mqHandler);
+          else if (mq.removeListener) mq.removeListener(mqHandler);
+        } catch (e) {}
+      }
       document.title = prevDocTitle;
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 400);
+      clearPrintSurface();
       resolve({ ok: true, filename, viaPrint: true });
     };
 
-    try {
-      const iDoc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
-      if (!iDoc) {
-        cleanup();
-        return;
-      }
-      iDoc.open();
-      iDoc.write(docHtml);
-      iDoc.close();
+    window.addEventListener("afterprint", cleanup, { once: true });
+    if (typeof window.matchMedia === "function") {
+      try {
+        mq = window.matchMedia("print");
+        mqHandler = ev => {
+          if (!ev.matches) setTimeout(cleanup, 120);
+        };
+        if (mq.addEventListener) mq.addEventListener("change", mqHandler);
+        else if (mq.addListener) mq.addListener(mqHandler);
+      } catch (e) {}
+    }
 
-      const triggerPrint = () => {
+    const triggerPrint = () => {
+      const runPrint = () => {
         try {
-          document.title = baseTitle;
-          if (iframe.contentWindow) {
-            iframe.contentWindow.addEventListener("afterprint", cleanup, { once: true });
-            iframe.contentWindow.focus();
-            iframe.contentWindow.print();
-          }
+          window.print();
         } catch (e) {
           cleanup();
           return;
         }
-        setTimeout(cleanup, 60000);
+        safetyTimer = setTimeout(cleanup, 60000);
       };
-
-      if (iDoc.fonts && iDoc.fonts.ready) {
-        Promise.race([iDoc.fonts.ready, new Promise(r => setTimeout(r, 900))]).then(triggerPrint, triggerPrint);
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => requestAnimationFrame(runPrint));
       } else {
-        setTimeout(triggerPrint, 200);
+        setTimeout(runPrint, 60);
       }
-    } catch (err) {
-      cleanup();
+    };
+
+    if (document.fonts && document.fonts.ready) {
+      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 900))]).then(triggerPrint, triggerPrint);
+    } else {
+      triggerPrint();
     }
   });
 }
@@ -7682,6 +7680,7 @@ document.addEventListener("DOMContentLoaded", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
   $("fullEditor").addEventListener("click", () => {
+    clearPendingFormatSel();
     if (!preComposeEditorState) {
       syncKnownEditorState();
       if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
@@ -7692,6 +7691,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("fullEditor").addEventListener("keyup", e => {
     if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
+      clearPendingFormatSel();
       syncKnownEditorState();
       if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
         editorTypingFormat = null;
@@ -7824,8 +7824,10 @@ document.addEventListener("DOMContentLoaded", () => {
     $("fmtSizeSelect").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("fmtSizeSelect").addEventListener("focus", snapshotSelForFormat);
     $("fmtSizeSelect").addEventListener("change", () => {
-      const pt = Number($("fmtSizeSelect").value);
-      if (Number.isFinite(pt)) {
+      const raw = $("fmtSizeSelect").value;
+      if (!raw) return;
+      const pt = Number(raw);
+      if (Number.isFinite(pt) && pt >= 8 && pt <= 72) {
         applyEditorInlineFormat("size", pt);
       }
     });
@@ -8245,7 +8247,13 @@ document.addEventListener("DOMContentLoaded", () => {
         const outLabel = outputId === "unicode_text" ? "Unicode" : "DevLys 010";
         const outBtn = document.querySelector(`[data-copy="${outputId}"]`);
         const val = $(outputId).value;
-        const richHtml = outputId === "legacy_text" ? buildRichHtmlForDevlys(val, legacyLatinSpans) : null;
+        const cachedDoc = savedFieldRichDocs[outputId];
+        let richHtml = null;
+        if (cachedDoc && cachedDoc.text === val && hasRichFormatting(cachedDoc)) {
+          richHtml = buildRichHtmlForEditorDoc(cachedDoc, outputId === "legacy_text", outputId === "legacy_text" ? legacyLatinSpans : []);
+        } else if (outputId === "legacy_text") {
+          richHtml = buildRichHtmlForDevlys(val, legacyLatinSpans);
+        }
         copyValue(val, outBtn, { label: `Copied ${outLabel}`, richHtml, clearTarget: "main" });
       }
     } else if (key === "e" && !e.shiftKey) {
@@ -8476,6 +8484,30 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   initializeWorkspace();
+
+  window.addEventListener("beforeprint", () => {
+    const surface = $("printSurface");
+    if (!surface || surface.childNodes.length > 0) return;
+    if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+      const doc = extractEditorRichDoc();
+      if (doc.text.trim()) {
+        populatePrintSurface(doc.text, activeField === "legacy_text", editorLatinSpans, doc);
+      }
+      return;
+    }
+    const useLegacy = lastMasterPane === "legacy_text" && Boolean($("legacy_text").value.trim());
+    const fieldId = useLegacy ? "legacy_text" : ($("unicode_text").value.trim() ? "unicode_text" : "legacy_text");
+    const val = $(fieldId).value || "";
+    if (!val.trim()) return;
+    const isLeg = fieldId === "legacy_text";
+    const cached = savedFieldRichDocs[fieldId];
+    const rDoc = (cached && cached.text === val) ? cached : null;
+    populatePrintSurface(val, isLeg, isLeg ? legacyLatinSpans : [], rDoc);
+  });
+
+  window.addEventListener("afterprint", () => {
+    clearPrintSurface();
+  });
 
   window.addEventListener("pagehide", () => {
     flushAutoConvert();

@@ -299,6 +299,7 @@
             <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
           <select id="fmtSizeSelect" class="fmt-size-select" aria-label="Selected text size in points" title="Text size (pt) for selected text">
+            <option value="" hidden>—</option>
             <option value="10">10 pt</option>
             <option value="11">11 pt</option>
             <option value="12" selected>12 pt</option>
@@ -318,13 +319,14 @@
 
         <span class="fmt-sep" aria-hidden="true"></span>
 
-        <button type="button" id="fmtClear" class="fmt-btn" title="Clear formatting on selection" aria-label="Clear formatting">
+        <button type="button" id="fmtClear" class="fmt-btn fmt-clear-btn" title="Clear formatting on selection" aria-label="Clear formatting">
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7V5h13v2"/>
             <line x1="10.5" y1="5" x2="8.5" y2="19"/>
             <line x1="15" y1="14" x2="20" y2="19"/>
             <line x1="20" y1="14" x2="15" y2="19"/>
           </svg>
+          <span class="fmt-clear-label">Clear format</span>
         </button>
       </div>
     </div>
@@ -612,6 +614,8 @@
   <span id="toastText"></span>
   <button type="button" id="toastAction" class="toast-action" hidden></button>
 </div>
+
+<div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
 <script src="converter.js"></script>
 <script src="app.js"></script>
