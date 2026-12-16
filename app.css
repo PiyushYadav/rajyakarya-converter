@@ -1476,6 +1476,24 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   height: 15.5px;
 }
 
+.qat-btn.icon-copy-btn .ic-check {
+  display: none;
+}
+
+.qat-btn.icon-copy-btn.copied,
+.qat-btn.icon-copy-btn.copied:hover {
+  background: var(--copied-bg);
+  color: #ffffff;
+}
+
+.qat-btn.icon-copy-btn.copied .ic-copy {
+  display: none;
+}
+
+.qat-btn.icon-copy-btn.copied .ic-check {
+  display: block;
+}
+
 .qat-mode-pill {
   height: 26px;
   padding: 0 8px;
@@ -1955,9 +1973,194 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 }
 
-@media (max-width: 430px) {
+/* Custom Saved Templates list inside Templates menu dropdown */
+.tpl-custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 176px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tpl-custom-empty {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.tpl-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--divider);
+  padding: 2px 3px 2px 2px;
+}
+
+.tpl-custom-load {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.tpl-custom-load:hover {
+  background: var(--quiet-hover);
+}
+
+.tpl-custom-name {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpl-custom-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  flex-shrink: 0;
+}
+
+.tpl-custom-act {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.tpl-custom-act:hover {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.tpl-custom-act.danger:hover {
+  background: var(--danger-hover);
+  color: var(--danger-text);
+}
+
+.tpl-custom-act .ic {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.tpl-export-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--divider);
+  cursor: pointer;
+}
+
+.tpl-export-check input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.tpl-export-check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tpl-export-check-text strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.tpl-export-check-text span {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.tpl-export-check-text code {
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+}
+
+@media (max-width: 460px) {
+  .editor-qat-row {
+    padding: 4px 6px;
+  }
+
+  .editor-qat-inner {
+    gap: 4px;
+  }
+
+  .qat-left {
+    gap: 1px;
+  }
+
+  .qat-right {
+    gap: 4px;
+  }
+
+  .qat-sep {
+    margin: 0 1px;
+  }
+
+  .qat-btn,
+  .editor-cancel-btn {
+    width: 26px;
+    height: 26px;
+  }
+
+  .qat-btn .ic,
+  .editor-cancel-btn .ic {
+    width: 14.5px;
+    height: 14.5px;
+  }
+
+  .qat-mode-pill {
+    height: 25px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .editor-done-btn {
+    height: 25px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .ribbon-tabs-row {
+    padding: 2px 5px;
+  }
+
   .ribbon-tabs-inner {
-    gap: 3px;
+    gap: 2px;
   }
 
   .ribbon-tab-list {
@@ -1968,17 +2171,36 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   .ribbon-tab {
     padding: 0 5.5px;
     font-size: 11.5px;
+    height: 26px;
+  }
+}
+
+@media (max-width: 375px) {
+  .qat-btn,
+  .editor-cancel-btn {
+    width: 24px;
+    height: 25px;
   }
 
-  .editor-cancel-btn {
-    width: 26px;
-    height: 26px;
+  .qat-btn .ic,
+  .editor-cancel-btn .ic {
+    width: 13.5px;
+    height: 13.5px;
+  }
+
+  .qat-mode-pill {
+    padding: 0 6px;
+    font-size: 10px;
   }
 
   .editor-done-btn {
-    height: 26px;
-    padding: 0 9px;
-    font-size: 12px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .ribbon-tab {
+    padding: 0 4.5px;
+    font-size: 11px;
   }
 }
 
@@ -2850,8 +3072,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
   .segmented .cmd-btn,
   #recentBtn,
-  #saveDraftBtn {
-    width: 36px;
+  #saveDraftBtn,
+  #templateBtn {
+    width: 35px;
     padding: 0;
     min-height: 34px;
   }
@@ -3006,8 +3229,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
   .segmented .cmd-btn,
   #recentBtn,
-  #saveDraftBtn {
-    width: 34px;
+  #saveDraftBtn,
+  #templateBtn {
+    width: 30px;
   }
 
   .toggle-btn {
@@ -3416,7 +3640,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   body.kb-focus-legacy.quick-view-open #recentBtn,
   body.kb-focus-unicode.quick-view-open #recentBtn,
   body.kb-focus-legacy.quick-view-open #saveDraftBtn,
-  body.kb-focus-unicode.quick-view-open #saveDraftBtn {
+  body.kb-focus-unicode.quick-view-open #saveDraftBtn,
+  body.kb-focus-legacy.quick-view-open #templateBtn,
+  body.kb-focus-unicode.quick-view-open #templateBtn {
     min-height: 28px;
   }
 
@@ -4283,6 +4509,7 @@ html.printing-pdf #editorOverlay,
 html.printing-pdf #recentOverlay,
 html.printing-pdf #aboutOverlay,
 html.printing-pdf #saveOverlay,
+html.printing-pdf #templateSaveOverlay,
 html.printing-pdf #landscapeGuard,
 html.printing-pdf #toast {
   display: none !important;
@@ -4351,6 +4578,7 @@ html.printing-pdf #printSurface.legacy-font {
   #recentOverlay,
   #aboutOverlay,
   #saveOverlay,
+  #templateSaveOverlay,
   #landscapeGuard,
   #toast {
     display: none !important;
@@ -4408,4 +4636,4 @@ html.printing-pdf #printSurface.legacy-font {
     padding: 13.6mm 13.6mm 0 13.6mm !important;
   }
 }
-/* v90 */
+/* v95 */

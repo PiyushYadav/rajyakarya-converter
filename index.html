@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=93">
+  <link rel="stylesheet" href="app.css?v=95">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -72,6 +72,10 @@
       <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         <span class="cmd-label">Save</span>
+      </button>
+      <button type="button" id="templateBtn" class="cmd-btn ghost-cmd" title="Open standard Official Order template" aria-label="Standard Order Template">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+        <span class="cmd-label">Template</span>
       </button>
     </div>
 
@@ -211,6 +215,13 @@
             <button type="button" id="editorQatRedo" class="qat-btn" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
             </button>
+            <button type="button" id="editorQatCopy" class="qat-btn icon-copy-btn" aria-label="Copy text with formatting" title="Copy (Ctrl+C)" disabled>
+              <svg class="ic ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="ic ic-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
+            <button type="button" id="editorQatPaste" class="qat-btn" aria-label="Paste from clipboard" title="Paste (Ctrl+V)">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+            </button>
             <button type="button" id="editorQatFind" class="qat-btn" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" title="Find &amp; Replace (Ctrl+F)">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             </button>
@@ -234,6 +245,7 @@
             <button type="button" id="ribbonTabPara" class="ribbon-tab" role="menuitem" data-ribbon-tab="para" aria-haspopup="true" aria-controls="ribbonPanelPara" aria-expanded="false">Para</button>
             <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="menuitem" data-ribbon-tab="layout" aria-haspopup="true" aria-controls="ribbonPanelLayout" aria-expanded="false">Layout</button>
             <button type="button" id="ribbonTabView" class="ribbon-tab" role="menuitem" data-ribbon-tab="view" aria-haspopup="true" aria-controls="ribbonPanelView" aria-expanded="false">View</button>
+            <button type="button" id="ribbonTabTemplates" class="ribbon-tab" role="menuitem" data-ribbon-tab="templates" aria-haspopup="true" aria-controls="ribbonPanelTemplates" aria-expanded="false">Templates</button>
           </div>
         </div>
       </div>
@@ -275,6 +287,11 @@
         </div>
         <div class="menu-sep" role="separator"></div>
         <div class="menu-section-label">Clipboard &amp; Search</div>
+        <button type="button" id="editorMenuCopy" class="menu-item-btn" data-copy="fullEditor" data-menu-close="1" title="Copy text with formatting" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span class="menu-item-text copy-label">Copy</span>
+          <span class="menu-item-hint">Ctrl+C</span>
+        </button>
         <button type="button" class="menu-item-btn" data-paste="fullEditor" data-menu-close="1" title="Paste from clipboard">
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
           <span class="menu-item-text">Paste</span>
@@ -501,6 +518,30 @@
           </div>
           <span id="ribbonMarginBadge" class="ribbon-margin-badge" title="Current page margins">A4 · 2.5 cm</span>
         </div>
+      </div>
+
+      <!-- Dropdown 7: Templates -->
+      <div id="ribbonPanelTemplates" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabTemplates" hidden>
+        <div class="menu-section-label">Standard Templates</div>
+        <button type="button" id="editorTemplateOrder" class="menu-item-btn" data-menu-close="1" title="Load standard office order format (कार्यालय आदेश)" aria-label="Load standard Official Order template">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <span class="menu-item-text">Official Order (आदेश)</span>
+          <span class="menu-item-hint">Standard</span>
+        </button>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Saved Templates</div>
+        <div id="editorCustomTemplatesList" class="tpl-custom-list" role="group" aria-label="Saved custom templates"></div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Manage</div>
+        <button type="button" id="editorSaveAsTemplateBtn" class="menu-item-btn" data-menu-close="1" aria-haspopup="dialog" title="Save current document &amp; formatting as a reusable template" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+          <span class="menu-item-text">Save as Template…</span>
+        </button>
+        <button type="button" id="editorImportTemplateBtn" class="menu-item-btn" data-menu-close="1" title="Load a saved template file (.json) from device storage">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="menu-item-text">Import Template File…</span>
+        </button>
+        <input id="templateFileInput" type="file" accept=".json,.rktemplate,.txt,application/json,text/plain" hidden aria-hidden="true">
       </div>
 
       <div id="editorFindBar" class="editor-find-bar" role="search" aria-label="Find and replace" hidden>
@@ -801,6 +842,41 @@
   </div>
 </div>
 
+<div id="templateSaveOverlay" class="save-overlay tpl-save-overlay" role="dialog" aria-modal="true" aria-labelledby="templateSaveTitle" aria-hidden="true">
+  <div class="save-sheet">
+    <div class="save-header">
+      <strong id="templateSaveTitle">Save as Template</strong>
+      <button type="button" id="templateSaveClose" class="icon-btn" aria-label="Close save template dialog" title="Close (Esc)">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="save-body">
+      <div class="save-field">
+        <label class="save-label" for="templateSaveName">Template name</label>
+        <div class="save-name-wrap">
+          <input id="templateSaveName" type="text" class="save-name-input" placeholder="e.g. School Order Format" maxlength="64" autocomplete="off" spellcheck="false">
+          <span class="save-ext-badge">.json</span>
+        </div>
+        <div id="templateSaveMeta" class="save-source-meta">Saves text, font sizes, rules, alignment &amp; margins</div>
+      </div>
+
+      <label class="tpl-export-check" for="templateSaveExportFile">
+        <input id="templateSaveExportFile" type="checkbox" checked>
+        <span class="tpl-export-check-text">
+          <strong>Also save template file to storage</strong>
+          <span>Exports a reusable <code>.rktemplate.json</code> file to device storage in addition to the Templates menu.</span>
+        </span>
+      </label>
+    </div>
+
+    <div class="save-footer">
+      <button type="button" id="templateSaveCancel" class="quiet">Cancel</button>
+      <button type="button" id="templateSaveConfirm" class="btn-primary">Save Template</button>
+    </div>
+  </div>
+</div>
+
 <div id="landscapeGuard" class="landscape-guard" role="dialog" aria-modal="true" aria-labelledby="landscapeGuardTitle" aria-hidden="true">
   <div class="landscape-guard-card">
     <svg class="landscape-guard-ic" viewBox="0 0 24 24" aria-hidden="true">
@@ -819,8 +895,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=93"></script>
-<script src="app.js?v=93"></script>
+<script src="converter.js?v=95"></script>
+<script src="app.js?v=95"></script>
 </body>
 </html>
-<!-- v93 -->
+<!-- v95 -->

@@ -8,6 +8,8 @@ const RECENT_KEY = "rajyakaryahindi-recent";
 const SAVE_FORMAT_KEY = "rajyakaryahindi-save-format";
 const RULER_PREF_KEY = "rajyakaryahindi-editor-ruler";
 const EDITOR_VIEW_MODE_KEY = "rajyakaryahindi-editor-view-mode";
+const CUSTOM_TEMPLATES_KEY = "rajyakaryahindi-custom-templates";
+const MAX_CUSTOM_TEMPLATES = 25;
 const MAX_RECENT = 10;
 const MAX_HISTORY = 100;
 const TYPING_PAUSE_MS = 600;
@@ -52,6 +54,24 @@ const EDITOR_FONT_SIZES = {
   "125": { factor: 1.25 }
 };
 const LEGACY_EDITOR_SIZE_MAP = { S: "Fit", M: "Fit", L: "100", XL: "125" };
+const STANDARD_TEMPLATES = {
+  official_order: {
+    id: "official_order",
+    label: "Official Order (आदेश)",
+    lines: [
+      "dk;kZy; %",
+      "Øekad %                                                                                         fnukad %",
+      "&  vkns'k %&",
+      "        Jheku~ -------------------------------------------  ds vkns'k Øekad % ------------------------------------------- fnukad % ----------------------- fd vuqikyuk esa"
+    ],
+    blocks: [
+      { align: "left", rule: "double", indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 },
+      { align: "left", rule: null, indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 },
+      { align: "center", rule: null, indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 },
+      { align: "left", rule: null, indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 }
+    ]
+  }
+};
 
 let activeField = null;
 let editorAutoSwitched = false;
@@ -63,6 +83,8 @@ let lastFocusedBeforeEditor = null;
 let lastFocusedBeforeRecent = null;
 let lastFocusedBeforeAbout = null;
 let lastFocusedBeforeSave = null;
+let lastFocusedBeforeTemplateSave = null;
+let isSavingTemplate = false;
 let saveModalContext = "main";
 let saveSelectedSource = "unicode_text";
 let saveSelectedFormat = "txt";
@@ -213,20 +235,26 @@ function syncInertState() {
   const aboutOpen = Boolean(aboutOverlay && aboutOverlay.classList.contains("open"));
   const saveOverlay = $("saveOverlay");
   const saveOpen = Boolean(saveOverlay && saveOverlay.classList.contains("open"));
-  setBackgroundInert(landscapeLocked || editorOpen || recentOpen || aboutOpen || saveOpen);
+  const tplOverlay = $("templateSaveOverlay");
+  const tplOpen = Boolean(tplOverlay && tplOverlay.classList.contains("open"));
+  const topModalOpen = saveOpen || tplOpen;
+  setBackgroundInert(landscapeLocked || editorOpen || recentOpen || aboutOpen || topModalOpen);
   const editorOverlay = $("editorOverlay");
   if (editorOverlay) {
-    editorOverlay.inert = landscapeLocked || (editorOpen && (recentOpen || aboutOpen || saveOpen));
+    editorOverlay.inert = landscapeLocked || (editorOpen && (recentOpen || aboutOpen || topModalOpen));
   }
   const recentOverlay = $("recentOverlay");
   if (recentOverlay) {
-    recentOverlay.inert = landscapeLocked || (recentOpen && (aboutOpen || saveOpen));
+    recentOverlay.inert = landscapeLocked || (recentOpen && (aboutOpen || topModalOpen));
   }
   if (aboutOverlay) {
-    aboutOverlay.inert = landscapeLocked || (aboutOpen && saveOpen);
+    aboutOverlay.inert = landscapeLocked || (aboutOpen && topModalOpen);
   }
   if (saveOverlay) {
-    saveOverlay.inert = landscapeLocked;
+    saveOverlay.inert = landscapeLocked || (saveOpen && tplOpen);
+  }
+  if (tplOverlay) {
+    tplOverlay.inert = landscapeLocked;
   }
 }
 
@@ -626,7 +654,8 @@ function restoreMobileFocusIfNeeded(preferredFieldId) {
     ($("editorOverlay") && $("editorOverlay").classList.contains("open")) ||
     ($("recentOverlay") && $("recentOverlay").classList.contains("open")) ||
     ($("aboutOverlay") && $("aboutOverlay").classList.contains("open")) ||
-    ($("saveOverlay") && $("saveOverlay").classList.contains("open"))
+    ($("saveOverlay") && $("saveOverlay").classList.contains("open")) ||
+    ($("templateSaveOverlay") && $("templateSaveOverlay").classList.contains("open"))
   ) {
     return;
   }
@@ -782,12 +811,13 @@ function editorCount() {
   }
   const hasText = Boolean(text);
   const hasTrimmed = Boolean(text.trim());
-  const edCopy = document.querySelector('[data-copy="fullEditor"]');
+  document.querySelectorAll('[data-copy="fullEditor"]').forEach(btn => { btn.disabled = !hasText; });
   const edClear = document.querySelector('[data-clear="fullEditor"]');
-  if (edCopy) edCopy.disabled = !hasText;
   if (edClear) edClear.disabled = !hasText;
+  if ($("editorQatCopy")) $("editorQatCopy").disabled = !hasText;
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasTrimmed;
+  if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = !hasTrimmed;
   if ($("editorQatSave")) $("editorQatSave").disabled = !hasTrimmed;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
@@ -5655,8 +5685,9 @@ function setRibbonTab(tabName) {
     edit:   { tab: $("ribbonTabEdit"),   panel: $("ribbonPanelEdit") },
     font:   { tab: $("ribbonTabFont"),   panel: $("ribbonPanelFont") },
     para:   { tab: $("ribbonTabPara"),   panel: $("ribbonPanelPara") },
-    layout: { tab: $("ribbonTabLayout"), panel: $("ribbonPanelLayout") },
-    view:   { tab: $("ribbonTabView"),   panel: $("ribbonPanelView") }
+    layout:    { tab: $("ribbonTabLayout"),    panel: $("ribbonPanelLayout") },
+    view:      { tab: $("ribbonTabView"),      panel: $("ribbonPanelView") },
+    templates: { tab: $("ribbonTabTemplates"), panel: $("ribbonPanelTemplates") }
   };
   const next = (tabName && tabMap[tabName]) ? tabName : null;
   if (next) {
@@ -5691,6 +5722,9 @@ function setRibbonTab(tabName) {
     }
     if (next === "font" || next === "para") {
       syncFormatToolbarState();
+    }
+    if (next === "templates") {
+      renderCustomTemplatesMenu();
     }
     if (activeEntry && activeEntry.tab && activeEntry.panel) {
       positionRibbonDropdown(activeEntry.tab, activeEntry.panel);
@@ -8009,6 +8043,522 @@ async function confirmSaveFile() {
   }
 }
 
+function buildStandardTemplatePayload(templateId, targetField) {
+  const tpl = STANDARD_TEMPLATES[templateId] || STANDARD_TEMPLATES.official_order;
+  const lines = tpl.lines;
+  const text = lines.join("\n");
+  const l1Start = 0;
+  const l1End = lines[0].length;
+  const l3Start = l1End + 1 + lines[1].length + 1;
+  const l3End = l3Start + lines[2].length;
+  const baseDoc = normalizeRichDoc({
+    text,
+    blocks: tpl.blocks.map(b => normalizeBlockMeta(b)),
+    runs: [
+      { start: l1Start, end: l1End, bold: false, italic: false, underline: null, size: 18 },
+      { start: l3Start, end: l3End, bold: false, italic: false, underline: "single", size: null }
+    ],
+    margins: { ...DEFAULT_MARGINS_PT }
+  }, text);
+
+  if (targetField === "unicode_text") {
+    const conv = convertRichDocScript(baseDoc, "legacy_text", []);
+    const firstNl = conv.doc.text.indexOf("\n");
+    return {
+      doc: conv.doc,
+      latinSpans: [],
+      caretPos: firstNl === -1 ? conv.doc.text.length : firstNl
+    };
+  }
+  return {
+    doc: baseDoc,
+    latinSpans: [],
+    caretPos: l1End
+  };
+}
+
+function applyStandardTemplateInEditor(templateId = "official_order", options = {}) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const fullEditor = $("fullEditor");
+  if (!fullEditor) return;
+
+  const prevText = getEditorText();
+  const hadContent = Boolean(prevText.trim());
+  if (hadContent && !options.fromWorkspace) {
+    saveEditorDraftSnapshot();
+  }
+  editorHistory.flush(() => captureEditorState());
+
+  const targetField = activeField === "unicode_text" ? "unicode_text" : "legacy_text";
+  const payload = buildStandardTemplatePayload(templateId, targetField);
+  const scroller = getEditorScroller();
+
+  preComposeEditorState = null;
+  editorTypingFormat = null;
+  clearPendingFormatSel();
+  isProgrammaticEdit = true;
+  try {
+    editorLatinSpans = targetField === "legacy_text" ? payload.latinSpans : [];
+    editorMargins = normalizeDocMargins(payload.doc.margins);
+    applyEditorFieldUI(targetField, "editor");
+    renderEditorRichDoc(payload.doc, targetField === "legacy_text", editorLatinSpans);
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.scrollLeft = 0;
+    }
+    lastEditorSel = { start: payload.caretPos, end: payload.caretPos };
+    if (window.innerWidth >= 900) {
+      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
+      setEditorSelectionOffsets(payload.caretPos, payload.caretPos);
+    }
+    syncKnownEditorState();
+    editorCount();
+    syncFormatToolbarState();
+    renderEditorRulers(true);
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+
+  commitEditorSnapshot();
+  if (hadContent && !options.fromWorkspace) {
+    flash("Standard template loaded", {
+      actionLabel: "Undo",
+      onAction: () => {
+        hideToast();
+        performEditorUndo(false);
+      },
+      duration: 4200
+    });
+  } else {
+    flash("Standard template loaded");
+  }
+}
+
+function openStandardTemplateFromWorkspace(templateId = "official_order") {
+  const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
+    ? document.activeElement.id
+    : (lastMasterPane || "legacy_text");
+  openEditor(activeId);
+  applyStandardTemplateInEditor(templateId, { fromWorkspace: true });
+}
+
+function loadCustomTemplates() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_TEMPLATES_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) return [];
+    return list.filter(t => t && typeof t === "object" && typeof t.name === "string" && t.richDoc && typeof t.richDoc.text === "string");
+  } catch (e) {
+    return [];
+  }
+}
+
+function persistCustomTemplates(list) {
+  try {
+    if (!Array.isArray(list) || list.length === 0) {
+      localStorage.removeItem(CUSTOM_TEMPLATES_KEY);
+    } else {
+      localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(list.slice(0, MAX_CUSTOM_TEMPLATES)));
+    }
+  } catch (e) {}
+}
+
+function sanitizeTemplateName(raw) {
+  const clean = String(raw || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
+  if (clean) return clean;
+  const d = new Date();
+  const pad = n => String(n).padStart(2, "0");
+  return `Template ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function suggestTemplateNameFromDoc(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) continue;
+    const isLeg = activeField === "legacy_text";
+    const display = (isLeg && typeof devlysToUnicode === "function" && !HAS_DEVANAGARI_RE.test(t))
+      ? devlysToUnicode(t).trim()
+      : t;
+    const clean = display.replace(/[:%\-–—.]+$/g, "").trim().slice(0, 44);
+    if (clean) return clean;
+  }
+  return sanitizeTemplateName("");
+}
+
+function buildCustomTemplateRecord(name) {
+  flushPendingEditorCompositionUpgrade();
+  const doc = extractEditorRichDoc();
+  const field = activeField === "legacy_text" ? "legacy_text" : "unicode_text";
+  const latinSpans = field === "legacy_text" ? normalizeLatinSpans(editorLatinSpans, doc.text.length) : [];
+  return {
+    format: "rajyakaryahindi-template",
+    version: 1,
+    id: "tpl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+    name: sanitizeTemplateName(name),
+    field,
+    richDoc: cloneRichDoc(doc),
+    latinSpans,
+    ts: Date.now()
+  };
+}
+
+async function exportTemplateFileToStorage(record) {
+  if (!record || !record.richDoc) return { ok: false, error: "Invalid template" };
+  const baseName = sanitizeSaveBaseName(record.name, "json").replace(/\.rktemplate$/i, "");
+  const filename = `${baseName}.rktemplate.json`;
+  const jsonContent = JSON.stringify({
+    format: "rajyakaryahindi-template",
+    version: 1,
+    name: record.name,
+    field: record.field === "legacy_text" ? "legacy_text" : "unicode_text",
+    richDoc: normalizeRichDoc(record.richDoc),
+    latinSpans: record.field === "legacy_text" ? normalizeLatinSpans(record.latinSpans, record.richDoc.text.length) : [],
+    ts: record.ts || Date.now()
+  }, null, 2);
+
+  if (window.AndroidFileSaver && typeof window.AndroidFileSaver.saveTxt === "function") {
+    return window.AndroidFileSaver.saveTxt(filename, jsonContent);
+  }
+  if (typeof window.showSaveFilePicker === "function") {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{
+          description: "RajyaKarya Template File",
+          accept: { "application/json": [".json"] }
+        }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(jsonContent);
+      await writable.close();
+      return { ok: true, filename: handle.name || filename };
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return { ok: false, cancelled: true };
+      }
+    }
+  }
+  const blob = new Blob([jsonContent], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return { ok: true, filename };
+}
+
+function applyCustomTemplateInEditor(tpl) {
+  if (!tpl || !tpl.richDoc || !$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const fullEditor = $("fullEditor");
+  if (!fullEditor) return;
+
+  const prevText = getEditorText();
+  const hadContent = Boolean(prevText.trim());
+  if (hadContent) {
+    saveEditorDraftSnapshot();
+  }
+  editorHistory.flush(() => captureEditorState());
+
+  const srcField = tpl.field === "unicode_text" ? "unicode_text" : "legacy_text";
+  const targetField = activeField === "unicode_text" ? "unicode_text" : "legacy_text";
+  const srcDoc = normalizeRichDoc(tpl.richDoc);
+  const srcSpans = srcField === "legacy_text" ? normalizeLatinSpans(tpl.latinSpans, srcDoc.text.length) : [];
+
+  let finalDoc = srcDoc;
+  let finalSpans = srcSpans;
+  if (srcField !== targetField) {
+    const conv = convertRichDocScript(srcDoc, srcField, srcSpans);
+    finalDoc = conv.doc;
+    finalSpans = targetField === "legacy_text" ? conv.latinSpans : [];
+  }
+
+  const firstNl = finalDoc.text.indexOf("\n");
+  const caretPos = firstNl === -1 ? finalDoc.text.length : firstNl;
+  const scroller = getEditorScroller();
+
+  preComposeEditorState = null;
+  editorTypingFormat = null;
+  clearPendingFormatSel();
+  isProgrammaticEdit = true;
+  try {
+    editorLatinSpans = targetField === "legacy_text" ? finalSpans : [];
+    editorMargins = normalizeDocMargins(finalDoc.margins);
+    applyEditorFieldUI(targetField, "editor");
+    renderEditorRichDoc(finalDoc, targetField === "legacy_text", editorLatinSpans);
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.scrollLeft = 0;
+    }
+    lastEditorSel = { start: caretPos, end: caretPos };
+    if (window.innerWidth >= 900) {
+      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
+      setEditorSelectionOffsets(caretPos, caretPos);
+    }
+    syncKnownEditorState();
+    editorCount();
+    syncFormatToolbarState();
+    renderEditorRulers(true);
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+
+  commitEditorSnapshot();
+  if (hadContent) {
+    flash(`Loaded "${tpl.name}"`, {
+      actionLabel: "Undo",
+      onAction: () => {
+        hideToast();
+        performEditorUndo(false);
+      },
+      duration: 4200
+    });
+  } else {
+    flash(`Loaded "${tpl.name}"`);
+  }
+}
+
+function deleteCustomTemplate(tplId) {
+  const backup = loadCustomTemplates();
+  const next = backup.filter(t => t.id !== tplId);
+  if (next.length === backup.length) return;
+  persistCustomTemplates(next);
+  renderCustomTemplatesMenu();
+  flash("Template deleted", {
+    actionLabel: "Undo",
+    onAction: () => {
+      hideToast();
+      persistCustomTemplates(backup);
+      renderCustomTemplatesMenu();
+      flash("Template restored");
+    },
+    duration: 4800
+  });
+}
+
+function renderCustomTemplatesMenu() {
+  const listEl = $("editorCustomTemplatesList");
+  if (!listEl) return;
+  const items = loadCustomTemplates();
+  listEl.textContent = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "tpl-custom-empty";
+    empty.textContent = "No saved templates yet.";
+    listEl.appendChild(empty);
+    return;
+  }
+
+  items.forEach(tpl => {
+    const row = document.createElement("div");
+    row.className = "tpl-custom-row";
+
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button";
+    loadBtn.className = "tpl-custom-load";
+    loadBtn.title = `Load template: ${tpl.name}`;
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "tpl-custom-name";
+    nameSpan.textContent = tpl.name;
+
+    const tagSpan = document.createElement("span");
+    tagSpan.className = "tpl-custom-tag";
+    tagSpan.textContent = tpl.field === "legacy_text" ? "DevLys" : "Unicode";
+
+    loadBtn.appendChild(nameSpan);
+    loadBtn.appendChild(tagSpan);
+    loadBtn.addEventListener("click", () => {
+      closeRibbonDropdown();
+      applyCustomTemplateInEditor(tpl);
+    });
+
+    const exportBtn = document.createElement("button");
+    exportBtn.type = "button";
+    exportBtn.className = "tpl-custom-act";
+    exportBtn.setAttribute("aria-label", `Save ${tpl.name} file to storage`);
+    exportBtn.title = "Save template file to storage (.json)";
+    exportBtn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+    exportBtn.addEventListener("click", async e => {
+      e.stopPropagation();
+      closeRibbonDropdown();
+      try {
+        const res = await exportTemplateFileToStorage(tpl);
+        if (res && res.ok) {
+          flash(`Saved ${res.filename || (tpl.name + ".rktemplate.json")}`);
+        } else if (!res || !res.cancelled) {
+          flash("Could not save template file");
+        }
+      } catch (err) {
+        flash("Could not save template file");
+      }
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "tpl-custom-act danger";
+    delBtn.setAttribute("aria-label", `Delete ${tpl.name}`);
+    delBtn.title = "Delete saved template";
+    delBtn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    delBtn.addEventListener("click", e => {
+      e.stopPropagation();
+      deleteCustomTemplate(tpl.id);
+    });
+
+    row.appendChild(loadBtn);
+    row.appendChild(exportBtn);
+    row.appendChild(delBtn);
+    listEl.appendChild(row);
+  });
+}
+
+function openTemplateSaveModal() {
+  const overlay = $("templateSaveOverlay");
+  if (!overlay) return;
+  flushPendingEditorCompositionUpgrade();
+  const text = getEditorText();
+  if (!text.trim()) {
+    flash("Nothing to save as template");
+    return;
+  }
+  closeRibbonDropdown();
+  lastFocusedBeforeTemplateSave = document.activeElement;
+  const nameInp = $("templateSaveName");
+  const metaEl = $("templateSaveMeta");
+  const isLeg = activeField === "legacy_text";
+  const words = countWordsForText(text, isLeg);
+  if (nameInp) {
+    nameInp.value = suggestTemplateNameFromDoc(text);
+  }
+  if (metaEl) {
+    metaEl.textContent = `${isLeg ? "DevLys 010" : "Unicode / Mangal"} · ${words} ${words === 1 ? "word" : "words"} · Saves formatting & margins`;
+  }
+  const confirmBtn = $("templateSaveConfirm");
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = "Save Template";
+  }
+  overlay.classList.add("open");
+  overlay.setAttribute("aria-hidden", "false");
+  syncInertState();
+  if (window.innerWidth >= 900 && nameInp) {
+    nameInp.focus();
+    nameInp.select();
+  } else {
+    if (document.activeElement && typeof document.activeElement.blur === "function" && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
+    if (confirmBtn) confirmBtn.focus();
+  }
+}
+
+function closeTemplateSaveModal(restoreFocus = true) {
+  const overlay = $("templateSaveOverlay");
+  if (!overlay) return;
+  overlay.classList.remove("open");
+  overlay.setAttribute("aria-hidden", "true");
+  syncInertState();
+  if (restoreFocus && lastFocusedBeforeTemplateSave && typeof lastFocusedBeforeTemplateSave.focus === "function") {
+    lastFocusedBeforeTemplateSave.focus();
+  }
+  lastFocusedBeforeTemplateSave = null;
+}
+
+async function confirmSaveCustomTemplate() {
+  if (isSavingTemplate) return;
+  const text = getEditorText();
+  if (!text.trim()) {
+    flash("Nothing to save as template");
+    return;
+  }
+  const nameInp = $("templateSaveName");
+  const exportChk = $("templateSaveExportFile");
+  const confirmBtn = $("templateSaveConfirm");
+  const record = buildCustomTemplateRecord(nameInp ? nameInp.value : "");
+
+  // Save in app localStorage (replace same-named template if it already exists, newest first)
+  let list = loadCustomTemplates().filter(t => t.name.toLowerCase() !== record.name.toLowerCase());
+  list.unshift(record);
+  if (list.length > MAX_CUSTOM_TEMPLATES) list = list.slice(0, MAX_CUSTOM_TEMPLATES);
+  persistCustomTemplates(list);
+  renderCustomTemplatesMenu();
+
+  const shouldExportFile = Boolean(exportChk && exportChk.checked);
+  if (!shouldExportFile) {
+    closeTemplateSaveModal(true);
+    flash(`Saved template "${record.name}"`);
+    return;
+  }
+
+  isSavingTemplate = true;
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Saving…";
+  }
+  try {
+    const res = await exportTemplateFileToStorage(record);
+    if (res && res.ok) {
+      closeTemplateSaveModal(true);
+      flash(`Saved template & file (${res.filename || (record.name + ".rktemplate.json")})`);
+    } else if (res && res.cancelled) {
+      closeTemplateSaveModal(true);
+      flash(`Saved "${record.name}" in Templates menu`);
+    } else {
+      closeTemplateSaveModal(true);
+      flash(`Saved "${record.name}" in Templates menu`);
+    }
+  } catch (err) {
+    closeTemplateSaveModal(true);
+    flash(`Saved "${record.name}" in Templates menu`);
+  } finally {
+    isSavingTemplate = false;
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "Save Template";
+    }
+  }
+}
+
+async function importTemplateFromFile(file) {
+  if (!file) return;
+  try {
+    const rawText = await file.text();
+    const clean = rawText.replace(/^\uFEFF/, "").trim();
+    const parsed = JSON.parse(clean);
+    if (!parsed || typeof parsed !== "object" || !parsed.richDoc || typeof parsed.richDoc.text !== "string") {
+      flash("Invalid template file");
+      return;
+    }
+    const fallbackName = String(file.name || "Imported Template").replace(/(\.rktemplate)?\.(json|txt)$/i, "");
+    const record = {
+      format: "rajyakaryahindi-template",
+      version: 1,
+      id: "tpl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+      name: sanitizeTemplateName(parsed.name || fallbackName),
+      field: parsed.field === "unicode_text" ? "unicode_text" : "legacy_text",
+      richDoc: normalizeRichDoc(parsed.richDoc),
+      latinSpans: parsed.field === "legacy_text" ? normalizeLatinSpans(parsed.latinSpans, parsed.richDoc.text.length) : [],
+      ts: Date.now()
+    };
+    let list = loadCustomTemplates().filter(t => t.name.toLowerCase() !== record.name.toLowerCase());
+    list.unshift(record);
+    if (list.length > MAX_CUSTOM_TEMPLATES) list = list.slice(0, MAX_CUSTOM_TEMPLATES);
+    persistCustomTemplates(list);
+    renderCustomTemplatesMenu();
+    applyCustomTemplateInEditor(record);
+    flash(`Imported template "${record.name}"`);
+  } catch (err) {
+    flash("Could not read template file");
+  }
+}
+
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves & smart-routes)
 function openEditor(id) {
   draftNeedsFreshStart = false;
@@ -8624,6 +9174,9 @@ function hideEditorOverlay(restoreFocus = true) {
   closeRibbonDropdown();
   closeEditorFind(false);
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
+  if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = true;
+  if ($("editorQatCopy")) $("editorQatCopy").disabled = true;
+  if ($("editorMenuCopy")) $("editorMenuCopy").disabled = true;
   if ($("editorQatSave")) $("editorQatSave").disabled = true;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
   if ($("editorFindInput")) $("editorFindInput").value = "";
@@ -9270,8 +9823,83 @@ function applyPastedTextToField(textarea, text) {
   }
 }
 
+function copyEditorContent(triggerBtn) {
+  flushPendingEditorCompositionUpgrade();
+  const doc = extractEditorRichDoc();
+  const isLeg = activeField === "legacy_text";
+  const sel = getEffectiveFormatSelection();
+  clearPendingFormatSel();
+  let val;
+  let richHtml = null;
+  let copiedSelection = false;
+  if (sel.end > sel.start && sel.end - sel.start < doc.text.length) {
+    const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
+    val = sliced.doc.text;
+    richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
+      forceRich: true,
+      inlineFragment: sliced.isInlineFragment
+    });
+    copiedSelection = true;
+  } else {
+    val = doc.text;
+    richHtml = buildRichHtmlForEditorDoc(doc, isLeg, isLeg ? editorLatinSpans : [], { forceRich: true });
+  }
+  copyValue(val, triggerBtn, {
+    label: copiedSelection ? "Copied selection with formatting" : "Copied with formatting",
+    richHtml,
+    clearTarget: copiedSelection ? null : "fullEditor"
+  });
+}
+
 async function pasteIntoTextarea(textarea) {
   if (!textarea) return;
+  if (textarea.id === "fullEditor" && navigator.clipboard && typeof navigator.clipboard.read === "function") {
+    try {
+      const items = await navigator.clipboard.read();
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].types && items[i].types.includes("text/html")) {
+          const blob = await items[i].getType("text/html");
+          const htmlData = await blob.text();
+          const parsed = parseRichHtmlToDoc(htmlData, activeField === "legacy_text");
+          if (parsed && parsed.doc && parsed.doc.text) {
+            editorHistory.flush(() => captureEditorState());
+            const offs = getEffectiveFormatSelection();
+            clearPendingFormatSel();
+            const prevDoc = extractEditorRichDoc();
+            const prevSnap = { value: prevDoc.text, selStart: offs.start, selEnd: offs.end };
+            const scroller = getEditorScroller();
+            const savedScroll = scroller ? scroller.scrollTop : 0;
+            let switched = false;
+            isProgrammaticEdit = true;
+            try {
+              editorTypingFormat = null;
+              const nextDoc = insertRichDocIntoEditor(prevDoc, offs.start, offs.end, parsed.doc, parsed.hasExplicitBlocks);
+              if (activeField === "legacy_text" && editorLatinSpans.length) {
+                editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevDoc.text, nextDoc.text, offs.start, offs.end);
+              }
+              renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+              if (scroller) scroller.scrollTop = savedScroll;
+              const caretEnd = Math.max(0, Math.min(nextDoc.text.length, offs.start + parsed.doc.text.length));
+              setEditorSelectionOffsets(caretEnd, caretEnd);
+              switched = handleEditorScriptSync(prevSnap, true);
+              if (activeField !== "legacy_text") editorLatinSpans = [];
+              syncKnownEditorState();
+              editorCount();
+              if (isEditorFindOpen()) updateEditorFindMatches(false);
+            } finally {
+              isProgrammaticEdit = false;
+            }
+            commitEditorSnapshot();
+            try { textarea.focus({ preventScroll: true }); } catch (e) { textarea.focus(); }
+            if (!switched) flash("Pasted with formatting");
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      // Fall through cleanly to readText()
+    }
+  }
   try {
     const text = await navigator.clipboard.readText();
     if (!text) {
@@ -10001,6 +10629,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("saveDraftBtn")) {
     $("saveDraftBtn").addEventListener("click", () => openSaveModal("main"));
   }
+  if ($("templateBtn")) {
+    $("templateBtn").addEventListener("click", () => openStandardTemplateFromWorkspace("official_order"));
+  }
   if ($("saveClose")) {
     $("saveClose").addEventListener("click", () => {
       if (!isSavingFile) closeSaveModal();
@@ -10130,45 +10761,21 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     b.addEventListener("click", () => {
       const targetId = b.dataset.copy;
-      let val;
-      let richHtml = null;
-      let copiedSelection = false;
       if (targetId === "fullEditor") {
-        flushPendingEditorCompositionUpgrade();
-        const doc = extractEditorRichDoc();
-        const isLeg = activeField === "legacy_text";
-        const sel = getEffectiveFormatSelection();
-        clearPendingFormatSel();
-        if (sel.end > sel.start && sel.end - sel.start < doc.text.length) {
-          const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
-          val = sliced.doc.text;
-          richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
-            forceRich: true,
-            inlineFragment: sliced.isInlineFragment
-          });
-          copiedSelection = true;
-        } else {
-          val = doc.text;
-          richHtml = buildRichHtmlForEditorDoc(doc, isLeg, isLeg ? editorLatinSpans : [], { forceRich: true });
-        }
-      } else {
-        flushAutoConvert();
-        val = $(targetId).value;
-        const cachedDoc = savedFieldRichDocs[targetId];
-        if (cachedDoc && cachedDoc.text === val && hasRichFormatting(cachedDoc)) {
-          richHtml = buildRichHtmlForEditorDoc(cachedDoc, targetId === "legacy_text", targetId === "legacy_text" ? legacyLatinSpans : [], { forceRich: true });
-        } else if (targetId === "legacy_text") {
-          richHtml = buildRichHtmlForEditorDoc(createPlainRichDoc(val), true, legacyLatinSpans, { forceRich: true });
-        }
+        copyEditorContent(b);
+        return;
       }
-      const label = copiedSelection
-        ? "Copied selection with formatting"
-        : (targetId === "unicode_text" ? "Copied Unicode" : (targetId === "legacy_text" ? "Copied DevLys 010" : "Copied with formatting"));
-      copyValue(val, b, {
-        label,
-        richHtml,
-        clearTarget: copiedSelection ? null : (targetId === "fullEditor" ? "fullEditor" : "main")
-      });
+      flushAutoConvert();
+      const val = $(targetId).value;
+      const cachedDoc = savedFieldRichDocs[targetId];
+      let richHtml = null;
+      if (cachedDoc && cachedDoc.text === val && hasRichFormatting(cachedDoc)) {
+        richHtml = buildRichHtmlForEditorDoc(cachedDoc, targetId === "legacy_text", targetId === "legacy_text" ? legacyLatinSpans : [], { forceRich: true });
+      } else if (targetId === "legacy_text") {
+        richHtml = buildRichHtmlForEditorDoc(createPlainRichDoc(val), true, legacyLatinSpans, { forceRich: true });
+      }
+      const label = targetId === "unicode_text" ? "Copied Unicode" : "Copied DevLys 010";
+      copyValue(val, b, { label, richHtml, clearTarget: "main" });
     });
   });
   document.querySelectorAll("[data-share]").forEach(b => {
@@ -10242,6 +10849,22 @@ document.addEventListener("DOMContentLoaded", () => {
     $("editorQatRedo").addEventListener("mousedown", e => e.preventDefault());
     $("editorQatRedo").addEventListener("click", () => performEditorRedo(false));
   }
+  if ($("editorQatCopy")) {
+    $("editorQatCopy").addEventListener("mousedown", e => {
+      e.preventDefault();
+      snapshotSelForFormat();
+    });
+    $("editorQatCopy").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+    $("editorQatCopy").addEventListener("click", () => copyEditorContent($("editorQatCopy")));
+  }
+  if ($("editorQatPaste")) {
+    $("editorQatPaste").addEventListener("mousedown", e => {
+      e.preventDefault();
+      snapshotSelForFormat();
+    });
+    $("editorQatPaste").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+    $("editorQatPaste").addEventListener("click", () => pasteIntoTextarea($("fullEditor")));
+  }
   if ($("editorQatFind")) {
     $("editorQatFind").addEventListener("mousedown", e => e.preventDefault());
     $("editorQatFind").addEventListener("click", () => {
@@ -10267,6 +10890,51 @@ document.addEventListener("DOMContentLoaded", () => {
       flash(btn.dataset.viewMode === "mobile" ? "Mobile View" : "Page View");
     });
   });
+  if ($("editorTemplateOrder")) $("editorTemplateOrder").addEventListener("click", () => applyStandardTemplateInEditor("official_order"));
+  if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").addEventListener("click", openTemplateSaveModal);
+  if ($("editorImportTemplateBtn")) {
+    $("editorImportTemplateBtn").addEventListener("click", () => {
+      const inp = $("templateFileInput");
+      if (inp) {
+        inp.value = "";
+        inp.click();
+      }
+    });
+  }
+  if ($("templateFileInput")) {
+    $("templateFileInput").addEventListener("change", () => {
+      const inp = $("templateFileInput");
+      if (inp && inp.files && inp.files[0]) {
+        importTemplateFromFile(inp.files[0]);
+      }
+    });
+  }
+  if ($("templateSaveClose")) {
+    $("templateSaveClose").addEventListener("click", () => {
+      if (!isSavingTemplate) closeTemplateSaveModal();
+    });
+  }
+  if ($("templateSaveCancel")) {
+    $("templateSaveCancel").addEventListener("click", () => {
+      if (!isSavingTemplate) closeTemplateSaveModal();
+    });
+  }
+  if ($("templateSaveOverlay")) {
+    $("templateSaveOverlay").addEventListener("click", e => {
+      if (e.target === $("templateSaveOverlay") && !isSavingTemplate) closeTemplateSaveModal();
+    });
+  }
+  if ($("templateSaveName")) {
+    $("templateSaveName").addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        confirmSaveCustomTemplate();
+      }
+    });
+  }
+  if ($("templateSaveConfirm")) {
+    $("templateSaveConfirm").addEventListener("click", confirmSaveCustomTemplate);
+  }
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", () => openSaveModal("editor"));
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText(getEditorText()));
@@ -10350,11 +11018,16 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", e => {
+    const tplSaveOpen = Boolean($("templateSaveOverlay") && $("templateSaveOverlay").classList.contains("open"));
     const saveOpen = Boolean($("saveOverlay") && $("saveOverlay").classList.contains("open"));
     const aboutOpen = Boolean($("aboutOverlay") && $("aboutOverlay").classList.contains("open"));
     const recentOpen = $("recentOverlay").classList.contains("open");
     const editorOpen = $("editorOverlay").classList.contains("open");
     if (e.key === "Escape") {
+      if (tplSaveOpen) {
+        if (!isSavingTemplate) closeTemplateSaveModal();
+        return;
+      }
       if (saveOpen) {
         if (!isSavingFile) closeSaveModal();
         return;
@@ -10378,7 +11051,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
     }
-    if (saveOpen || aboutOpen || recentOpen) return;
+    if (tplSaveOpen || saveOpen || aboutOpen || recentOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -10747,10 +11420,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
         applyEditorFontSize(null, false);
       }
-      calibrateEditorDevlysMetrics(true);
-      if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
-        applyEditorFontSize(null, false);
-      }
       if (quickViewOpen && activeMobileField) {
         updateQuickView(true, true);
       } else {
@@ -10810,4 +11479,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v93
+// v95
