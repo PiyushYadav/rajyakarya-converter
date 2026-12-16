@@ -34,6 +34,7 @@ const A4_WIDTH_96DPI_PX = Math.round(A4_WIDTH_PT * (96 / 72));
 const EDITOR_PT_SIZES = [10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36];
 const VALID_ALIGNS = new Set(["left", "center", "right", "justify"]);
 const VALID_RULES = new Set(["single", "double"]);
+const VALID_VALIGNS = new Set(["top", "middle", "bottom"]);
 const PT_PER_CM = 72 / 2.54;
 const MM_PER_PT = 25.4 / 72;
 const DEFAULT_MARGINS_PT = { top: 72, right: 72, bottom: 72, left: 72 };
@@ -94,6 +95,9 @@ let savedFieldRichDocs = { legacy_text: null, unicode_text: null };
 let editorTypingFormat = null;
 let lastEditorSel = { start: 0, end: 0 };
 let pendingFormatSel = { start: 0, end: 0, ts: 0 };
+let activeTableCellRef = null;
+let selectedTableRange = null;
+let tableDragAnchor = null;
 let editorMargins = { ...DEFAULT_MARGINS_PT };
 let editorShowRuler = true;
 let editorViewMode = window.innerWidth < 768 ? "mobile" : "print";
@@ -790,7 +794,8 @@ function editorCount() {
   const fullEditor = $("fullEditor");
   if (!fullEditor) return;
   const text = getEditorText();
-  fullEditor.classList.toggle("is-empty", text.length === 0);
+  const hasTableDom = Boolean(fullEditor.querySelector(".ed-table"));
+  fullEditor.classList.toggle("is-empty", text.length === 0 && !hasTableDom);
   const isLegacy = activeField === "legacy_text";
   const words = countWordsForText(text, isLegacy);
   const showSel = !isEditorFindOpen() || isEditorFocused();
@@ -811,14 +816,16 @@ function editorCount() {
   }
   const hasText = Boolean(text);
   const hasTrimmed = Boolean(text.trim());
-  document.querySelectorAll('[data-copy="fullEditor"]').forEach(btn => { btn.disabled = !hasText; });
+  const hasAnyDoc = hasText || hasTableDom;
+  const hasSavable = hasTrimmed || hasTableDom;
+  document.querySelectorAll('[data-copy="fullEditor"]').forEach(btn => { btn.disabled = !hasAnyDoc; });
   const edClear = document.querySelector('[data-clear="fullEditor"]');
-  if (edClear) edClear.disabled = !hasText;
-  if ($("editorQatCopy")) $("editorQatCopy").disabled = !hasText;
+  if (edClear) edClear.disabled = !hasAnyDoc;
+  if ($("editorQatCopy")) $("editorQatCopy").disabled = !hasAnyDoc;
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
-  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasTrimmed;
-  if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = !hasTrimmed;
-  if ($("editorQatSave")) $("editorQatSave").disabled = !hasTrimmed;
+  if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasSavable;
+  if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = !hasSavable;
+  if ($("editorQatSave")) $("editorQatSave").disabled = !hasSavable;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
   syncFormatToolbarState();
@@ -3627,6 +3634,277 @@ function hasCustomBlockMeta(b) {
     Math.abs(b.spaceBefore || 0) >= 0.5;
 }
 
+function normalizeTableCell(raw, fallbackWrap = true) {
+  const cleanText = String(raw && typeof raw.text === "string" ? raw.text : "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, "    ");
+  const align = (raw && VALID_ALIGNS.has(raw.align)) ? raw.align : "left";
+  const valign = (raw && VALID_VALIGNS.has(raw.valign)) ? raw.valign : "top";
+  const wrap = (raw && typeof raw.wrap === "boolean") ? raw.wrap : Boolean(fallbackWrap !== false);
+  const colspan = Math.max(1, Math.min(12, Math.floor(Number(raw && raw.colspan) || 1)));
+  const rowspan = Math.max(1, Math.min(30, Math.floor(Number(raw && raw.rowspan) || 1)));
+  const runs = normalizeRichRuns(raw && raw.runs, cleanText.length);
+  return { text: cleanText, align, valign, wrap, colspan, rowspan, runs };
+}
+
+function createEmptyTableCell(wrap = true) {
+  return { text: "", align: "left", valign: "top", wrap: Boolean(wrap), colspan: 1, rowspan: 1, runs: [] };
+}
+
+function normalizeTableItem(raw) {
+  const defaultWrap = (raw && typeof raw.wrap === "boolean") ? raw.wrap : true;
+  const srcRows = (raw && Array.isArray(raw.rows) && raw.rows.length) ? raw.rows : [[createEmptyTableCell(defaultWrap)]];
+  const rows = [];
+  for (let r = 0; r < srcRows.length; r++) {
+    const srcRow = Array.isArray(srcRows[r]) ? srcRows[r] : [];
+    const normRow = [];
+    for (let c = 0; c < srcRow.length; c++) {
+      normRow.push(normalizeTableCell(srcRow[c], defaultWrap));
+    }
+    rows.push(normRow);
+  }
+  if (!rows.length || !rows.some(r => r.length > 0)) {
+    return { type: "table", wrap: defaultWrap, rows: [[createEmptyTableCell(defaultWrap)]] };
+  }
+  return { type: "table", wrap: defaultWrap, rows };
+}
+
+function cloneTableItem(tbl) {
+  const norm = normalizeTableItem(tbl);
+  return {
+    type: "table",
+    wrap: norm.wrap,
+    rows: norm.rows.map(row => row.map(cell => ({
+      text: cell.text,
+      align: cell.align,
+      valign: cell.valign,
+      wrap: cell.wrap,
+      colspan: cell.colspan,
+      rowspan: cell.rowspan,
+      runs: cell.runs.map(r => ({
+        start: r.start,
+        end: r.end,
+        bold: Boolean(r.bold),
+        italic: Boolean(r.italic),
+        underline: r.underline || null,
+        size: r.size ?? null
+      }))
+    })))
+  };
+}
+
+function createTableItem(rowCount, colCount, wrap = true) {
+  const rN = Math.max(1, Math.min(30, Math.floor(Number(rowCount) || 3)));
+  const cN = Math.max(1, Math.min(12, Math.floor(Number(colCount) || 3)));
+  const rows = [];
+  for (let r = 0; r < rN; r++) {
+    const row = [];
+    for (let c = 0; c < cN; c++) {
+      row.push(createEmptyTableCell(wrap));
+    }
+    rows.push(row);
+  }
+  return { type: "table", wrap: Boolean(wrap), rows };
+}
+
+function buildTableGrid(table) {
+  const norm = normalizeTableItem(table);
+  const rowCount = norm.rows.length;
+  const grid = Array.from({ length: rowCount }, () => []);
+  const entries = [];
+  let maxCols = 0;
+
+  for (let r = 0; r < rowCount; r++) {
+    const row = norm.rows[r];
+    let cCursor = 0;
+    for (let ci = 0; ci < row.length; ci++) {
+      while (grid[r][cCursor]) cCursor++;
+      const cell = row[ci];
+      const cs = Math.max(1, cell.colspan);
+      const rs = Math.max(1, Math.min(rowCount - r, cell.rowspan));
+      cell.rowspan = rs;
+      const entry = {
+        cell,
+        rowIdx: r,
+        cellIdx: ci,
+        r0: r,
+        c0: cCursor,
+        r1: r + rs - 1,
+        c1: cCursor + cs - 1
+      };
+      entries.push(entry);
+      for (let rr = r; rr <= entry.r1; rr++) {
+        for (let cc = cCursor; cc <= entry.c1; cc++) {
+          grid[rr][cc] = entry;
+        }
+      }
+      if (entry.c1 + 1 > maxCols) maxCols = entry.c1 + 1;
+      cCursor += cs;
+    }
+  }
+  return { grid, rowCount, colCount: Math.max(1, maxCols), entries };
+}
+
+function tableHasNoWrapCell(table) {
+  if (!table || !Array.isArray(table.rows)) return false;
+  for (let r = 0; r < table.rows.length; r++) {
+    const row = table.rows[r];
+    for (let c = 0; c < row.length; c++) {
+      if (row[c] && row[c].wrap === false) return true;
+    }
+  }
+  return false;
+}
+
+function docHasTables(doc) {
+  return Boolean(doc && Array.isArray(doc.items) && doc.items.some(it => it && it.type === "table"));
+}
+
+function normalizeDocItem(raw) {
+  if (raw && raw.type === "table") {
+    return normalizeTableItem(raw);
+  }
+  const cleanText = String(raw && typeof raw.text === "string" ? raw.text : "").replace(/\r\n?/g, "\n").replace(/\n/g, " ");
+  const meta = normalizeBlockMeta(raw);
+  const runs = normalizeRichRuns(raw && raw.runs, cleanText.length);
+  return { type: "p", text: cleanText, ...meta, runs };
+}
+
+function computeItemsOffsetMap(items) {
+  const parts = [];
+  const pRanges = [];
+  const cellRanges = [];
+  const globalRuns = [];
+  let offset = 0;
+
+  for (let ii = 0; ii < items.length; ii++) {
+    const it = items[ii];
+    if (ii > 0) {
+      parts.push("\n");
+      offset += 1;
+    }
+    if (it.type === "table") {
+      const tblStart = offset;
+      for (let ri = 0; ri < it.rows.length; ri++) {
+        if (ri > 0) {
+          parts.push("\n");
+          offset += 1;
+        }
+        const row = it.rows[ri];
+        for (let ci = 0; ci < row.length; ci++) {
+          if (ci > 0) {
+            parts.push("\t");
+            offset += 1;
+          }
+          const cell = row[ci];
+          const cStart = offset;
+          parts.push(cell.text);
+          offset += cell.text.length;
+          cellRanges.push({ itemIdx: ii, rowIdx: ri, cellIdx: ci, start: cStart, end: offset, cell });
+          if (cell.runs && cell.runs.length) {
+            for (let k = 0; k < cell.runs.length; k++) {
+              const r = cell.runs[k];
+              globalRuns.push({
+                start: cStart + r.start,
+                end: cStart + r.end,
+                bold: r.bold,
+                italic: r.italic,
+                underline: r.underline,
+                size: r.size
+              });
+            }
+          }
+        }
+      }
+      pRanges.push({ itemIdx: ii, type: "table", start: tblStart, end: offset, item: it });
+    } else {
+      const pStart = offset;
+      parts.push(it.text);
+      offset += it.text.length;
+      pRanges.push({ itemIdx: ii, type: "p", start: pStart, end: offset, item: it });
+      if (it.runs && it.runs.length) {
+        for (let k = 0; k < it.runs.length; k++) {
+          const r = it.runs[k];
+          globalRuns.push({
+            start: pStart + r.start,
+            end: pStart + r.end,
+            bold: r.bold,
+            italic: r.italic,
+            underline: r.underline,
+            size: r.size
+          });
+        }
+      }
+    }
+  }
+  const text = parts.join("");
+  return { text, pRanges, cellRanges, runs: normalizeRichRuns(globalRuns, text.length) };
+}
+
+function docToItems(doc) {
+  if (doc && Array.isArray(doc.items) && doc.items.length) {
+    return doc.items.map(it => it && it.type === "table" ? cloneTableItem(it) : normalizeDocItem(it));
+  }
+  const norm = normalizeRichDoc(doc);
+  const paraRanges = getParagraphRanges(norm.text);
+  const items = [];
+  for (let p = 0; p < paraRanges.length; p++) {
+    const pr = paraRanges[p];
+    const blk = normalizeBlockMeta(norm.blocks[p]);
+    const localRuns = [];
+    for (let i = 0; i < norm.runs.length; i++) {
+      const r = norm.runs[i];
+      if (r.end <= pr.start) continue;
+      if (r.start >= pr.end) break;
+      const rs = Math.max(0, r.start - pr.start);
+      const reIdx = Math.min(pr.text.length, r.end - pr.start);
+      if (reIdx > rs) {
+        localRuns.push({ start: rs, end: reIdx, bold: r.bold, italic: r.italic, underline: r.underline, size: r.size });
+      }
+    }
+    items.push({ type: "p", text: pr.text, ...blk, runs: normalizeRichRuns(localRuns, pr.text.length) });
+  }
+  return items.length ? items : [{ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] }];
+}
+
+function itemsToDoc(rawItems, margins = DEFAULT_MARGINS_PT) {
+  const items = (Array.isArray(rawItems) && rawItems.length)
+    ? rawItems.map(it => normalizeDocItem(it))
+    : [{ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] }];
+  const normMargins = normalizeDocMargins(margins);
+  const hasTbl = items.some(it => it.type === "table");
+  const map = computeItemsOffsetMap(items);
+
+  if (!hasTbl) {
+    const blocks = items.map(it => normalizeBlockMeta(it));
+    return { text: map.text, blocks, runs: map.runs, margins: normMargins };
+  }
+
+  const lineCount = map.text.split("\n").length;
+  const blocks = new Array(lineCount);
+  let lineIdx = 0;
+  for (let ii = 0; ii < items.length && lineIdx < lineCount; ii++) {
+    const it = items[ii];
+    if (it.type === "table") {
+      for (let ri = 0; ri < it.rows.length && lineIdx < lineCount; ri++) {
+        let extraNls = 0;
+        for (let ci = 0; ci < it.rows[ri].length; ci++) {
+          const cTxt = it.rows[ri][ci].text;
+          for (let k = 0; k < cTxt.length; k++) if (cTxt.charCodeAt(k) === 10) extraNls++;
+        }
+        const spanLines = 1 + extraNls;
+        for (let s = 0; s < spanLines && lineIdx < lineCount; s++) {
+          blocks[lineIdx++] = normalizeBlockMeta(null);
+        }
+      }
+    } else {
+      blocks[lineIdx++] = normalizeBlockMeta(it);
+    }
+  }
+  while (lineIdx < lineCount) blocks[lineIdx++] = normalizeBlockMeta(null);
+  return { text: map.text, blocks, runs: map.runs, margins: normMargins, items };
+}
+
 function createPlainRichDoc(text, margins = DEFAULT_MARGINS_PT) {
   const clean = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
   const paraCount = clean.split("\n").length;
@@ -3638,6 +3916,12 @@ function createPlainRichDoc(text, margins = DEFAULT_MARGINS_PT) {
 }
 
 function normalizeRichDoc(doc, textOverride) {
+  if (doc && Array.isArray(doc.items) && doc.items.length) {
+    const built = itemsToDoc(doc.items, doc.margins);
+    if (textOverride === undefined || built.text === String(textOverride).replace(/\r\n?/g, "\n")) {
+      return built;
+    }
+  }
   const rawText = textOverride !== undefined ? textOverride : (doc && typeof doc.text === "string" ? doc.text : "");
   const clean = String(rawText).replace(/\r\n?/g, "\n");
   const paraCount = clean.split("\n").length;
@@ -3653,6 +3937,9 @@ function normalizeRichDoc(doc, textOverride) {
 
 function cloneRichDoc(doc) {
   if (!doc) return createPlainRichDoc("");
+  if (docHasTables(doc)) {
+    return itemsToDoc(docToItems(doc), doc.margins);
+  }
   return {
     text: doc.text || "",
     blocks: (doc.blocks || []).map(b => normalizeBlockMeta(b)),
@@ -3670,6 +3957,7 @@ function cloneRichDoc(doc) {
 
 function hasRichFormatting(doc) {
   if (!doc) return false;
+  if (docHasTables(doc)) return true;
   if (doc.runs && doc.runs.length > 0) return true;
   if (doc.margins && !areDefaultMargins(doc.margins)) return true;
   if (doc.blocks) {
@@ -3700,7 +3988,23 @@ function serializeRichDocKey(doc) {
     if (i > 0) rStr += ";";
     rStr += `${r.start}:${r.end}:${r.bold ? 1 : 0}${r.italic ? 1 : 0}${r.underline || ""}:${r.size ?? ""}`;
   }
-  return bStr + "|" + rStr + "|" + serializeMarginsKey(doc.margins);
+  let tStr = "";
+  if (docHasTables(doc)) {
+    const parts = [];
+    for (let ii = 0; ii < doc.items.length; ii++) {
+      const it = doc.items[ii];
+      if (it.type !== "table") {
+        parts.push(`p:${it.align}:${it.rule || ""}:${it.text.length}`);
+      } else {
+        const rParts = it.rows.map(row => row.map(c =>
+          `${c.colspan}x${c.rowspan}:${c.align}:${c.valign}:${c.wrap ? 1 : 0}:${c.text.length}:${c.runs.map(r => `${r.start}-${r.end}-${r.bold?1:0}${r.italic?1:0}${r.underline||""}${r.size||""}`).join(".")}`
+        ).join(","));
+        parts.push(`T[${it.wrap ? 1 : 0}](${rParts.join("/")})`);
+      }
+    }
+    tStr = "|" + parts.join("~");
+  }
+  return bStr + "|" + rStr + "|" + serializeMarginsKey(doc.margins) + tStr;
 }
 
 function getParagraphRanges(text) {
@@ -3819,17 +4123,35 @@ function isTrailingBrInBlock(brNode, blockEl) {
   return true;
 }
 
+function readCellValign(el) {
+  if (!el) return "top";
+  if (el.dataset && VALID_VALIGNS.has(el.dataset.valign)) return el.dataset.valign;
+  if (el.style && VALID_VALIGNS.has(el.style.verticalAlign)) return el.style.verticalAlign;
+  return "top";
+}
+
+function readCellWrap(el) {
+  if (!el) return true;
+  if (el.dataset && el.dataset.wrap === "0") return false;
+  if (el.dataset && el.dataset.wrap === "1") return true;
+  if (el.style && el.style.whiteSpace === "pre") return false;
+  return true;
+}
+
 function collectEditorBlockEntries() {
   const ed = $("fullEditor");
-  if (!ed) return [{ el: null, align: "left", segments: [], start: 0, end: 0 }];
+  if (!ed) return [{ kind: "p", itemIdx: 0, el: null, align: "left", segments: [], start: 0, end: 0, sep: "" }];
 
   const BLOCK_TAGS = new Set(["DIV", "P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "PRE"]);
-  const blocks = [];
-  let curBlock = null;
+  const entries = [];
+  let curEntry = null;
+  let nextItemIdx = 0;
 
-  const startBlock = (align, el, rule = null, pos = null) => {
+  const startParaEntry = (align, el, rule = null, pos = null) => {
     const p = pos || { indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 };
-    curBlock = {
+    curEntry = {
+      kind: "p",
+      itemIdx: nextItemIdx++,
       el: el || ed,
       align: align || "left",
       rule: VALID_RULES.has(rule) ? rule : null,
@@ -3837,30 +4159,129 @@ function collectEditorBlockEntries() {
       firstIndent: p.firstIndent || 0,
       indentRight: p.indentRight || 0,
       spaceBefore: p.spaceBefore || 0,
-      segments: []
+      segments: [],
+      sep: "\n"
     };
-    blocks.push(curBlock);
+    entries.push(curEntry);
+  };
+
+  const walkCellElement = (tdEl, tblIdx, ri, ci, isLastCellInRow) => {
+    const cAlign = readBlockAlign(tdEl);
+    const cValign = readCellValign(tdEl);
+    const cWrap = readCellWrap(tdEl);
+    const colspan = Math.max(1, Math.min(12, parseInt(tdEl.getAttribute("colspan") || "1", 10) || 1));
+    const rowspan = Math.max(1, Math.min(30, parseInt(tdEl.getAttribute("rowspan") || "1", 10) || 1));
+    const cellLines = [];
+    let curLine = null;
+
+    const startCellLine = lineEl => {
+      curLine = {
+        kind: "cell-line",
+        itemIdx: tblIdx,
+        rowIdx: ri,
+        cellIdx: ci,
+        tdEl,
+        el: lineEl || tdEl,
+        align: cAlign,
+        valign: cValign,
+        wrap: cWrap,
+        colspan,
+        rowspan,
+        segments: [],
+        sep: "\n"
+      };
+      cellLines.push(curLine);
+    };
+
+    const walkCellNode = (node, inhStyle, lineRoot) => {
+      if (node.nodeType === 3) {
+        const raw = (node.nodeValue || "").replace(/\r\n?/g, "\n").replace(/\u200B/g, "").replace(/\u00A0/g, " ").replace(/\t/g, "    ");
+        if (!raw) return;
+        if (!curLine) startCellLine(lineRoot || tdEl);
+        curLine.segments.push({ node, text: raw, style: { ...inhStyle } });
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName.toUpperCase();
+      if (tag === "BR") {
+        if (!curLine) {
+          startCellLine(lineRoot || tdEl);
+          return;
+        }
+        if (!isTrailingBrInBlock(node, lineRoot || tdEl)) {
+          startCellLine(lineRoot || tdEl);
+        }
+        return;
+      }
+      if (BLOCK_TAGS.has(tag)) {
+        const nextSt = readElementInlineStyle(node, inhStyle);
+        startCellLine(node);
+        for (let c = node.firstChild; c; c = c.nextSibling) {
+          walkCellNode(c, nextSt, node);
+        }
+        curLine = null;
+        return;
+      }
+      const nextSt = readElementInlineStyle(node, inhStyle);
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        walkCellNode(c, nextSt, lineRoot);
+      }
+    };
+
+    const baseSt = { bold: false, italic: false, underline: null, size: null };
+    for (let c = tdEl.firstChild; c; c = c.nextSibling) {
+      walkCellNode(c, baseSt, tdEl);
+    }
+    if (!cellLines.length) {
+      startCellLine(tdEl);
+    }
+    for (let k = 0; k < cellLines.length; k++) {
+      cellLines[k].sep = (k < cellLines.length - 1) ? "\n" : (isLastCellInRow ? "\n" : "\t");
+      entries.push(cellLines[k]);
+    }
+  };
+
+  const walkTableElement = tableEl => {
+    curEntry = null;
+    const tblIdx = nextItemIdx++;
+    const trs = tableEl.querySelectorAll(":scope > tbody > tr, :scope > tr");
+    for (let ri = 0; ri < trs.length; ri++) {
+      const tds = trs[ri].querySelectorAll(":scope > td, :scope > th");
+      for (let ci = 0; ci < tds.length; ci++) {
+        walkCellElement(tds[ci], tblIdx, ri, ci, ci === tds.length - 1);
+      }
+    }
   };
 
   const walkNode = (node, inheritedStyle, blockEl) => {
     if (node.nodeType === 3) {
       const raw = (node.nodeValue || "").replace(/\r\n?/g, "\n").replace(/\u200B/g, "").replace(/\u00A0/g, " ");
       if (!raw) return;
-      if (!curBlock) startBlock("left", blockEl || ed);
-      curBlock.segments.push({ node, text: raw, style: { ...inheritedStyle } });
+      if (!curEntry) startParaEntry("left", blockEl || ed);
+      curEntry.segments.push({ node, text: raw, style: { ...inheritedStyle } });
       return;
     }
     if (node.nodeType !== 1) return;
     const tag = node.tagName.toUpperCase();
-    if (tag === "BR") {
-      if (!curBlock) {
-        startBlock("left", blockEl || ed);
+    if (tag === "TABLE") {
+      walkTableElement(node);
+      return;
+    }
+    if (node.classList && node.classList.contains("ed-table-wrap")) {
+      const tbl = node.querySelector("table");
+      if (tbl) {
+        walkTableElement(tbl);
         return;
       }
-      // Check if any visible text or another <br> follows this <br> within the same block (even across nested <span>s)
+    }
+    if (tag === "BR") {
+      if (!curEntry) {
+        startParaEntry("left", blockEl || ed);
+        return;
+      }
       const isTrailing = isTrailingBrInBlock(node, blockEl || ed);
       if (!isTrailing) {
-        startBlock(curBlock.align, blockEl || ed);
+        startParaEntry(curEntry.align, blockEl || ed);
       }
       return;
     }
@@ -3869,11 +4290,11 @@ function collectEditorBlockEntries() {
       const rule = readBlockRule(node);
       const pos = readBlockPosMeta(node);
       const nextStyle = readElementInlineStyle(node, inheritedStyle);
-      startBlock(align, node, rule, pos);
+      startParaEntry(align, node, rule, pos);
       for (let c = node.firstChild; c; c = c.nextSibling) {
         walkNode(c, nextStyle, node);
       }
-      curBlock = null;
+      curEntry = null;
       return;
     }
     const nextStyle = readElementInlineStyle(node, inheritedStyle);
@@ -3887,13 +4308,13 @@ function collectEditorBlockEntries() {
     walkNode(c, baseStyle, ed);
   }
 
-  if (!blocks.length) {
-    blocks.push({ el: ed, align: "left", segments: [] });
+  if (!entries.length) {
+    entries.push({ kind: "p", itemIdx: 0, el: ed, align: "left", segments: [], sep: "" });
   }
 
   let offset = 0;
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
+  for (let i = 0; i < entries.length; i++) {
+    const b = entries[i];
     b.start = offset;
     for (let j = 0; j < b.segments.length; j++) {
       const seg = b.segments[j];
@@ -3902,55 +4323,173 @@ function collectEditorBlockEntries() {
       seg.end = offset;
     }
     b.end = offset;
-    if (i < blocks.length - 1) offset += 1; // newline between blocks
+    if (i < entries.length - 1) {
+      offset += 1;
+    } else {
+      b.sep = "";
+    }
   }
-  return blocks;
+  return entries;
 }
 
 function extractEditorRichDoc() {
   const entries = collectEditorBlockEntries();
-  const textParts = [];
-  const blocks = [];
-  const rawRuns = [];
+  let hasTable = false;
   for (let i = 0; i < entries.length; i++) {
-    const b = entries[i];
-    let pText = "";
-    for (let j = 0; j < b.segments.length; j++) {
-      const seg = b.segments[j];
-      pText += seg.text;
-      if (!isDefaultRunStyle(seg.style)) {
-        rawRuns.push({
-          start: seg.start,
-          end: seg.end,
-          bold: seg.style.bold,
-          italic: seg.style.italic,
-          underline: seg.style.underline,
-          size: seg.style.size
+    if (entries[i].kind === "cell-line") {
+      hasTable = true;
+      break;
+    }
+  }
+
+  if (!hasTable) {
+    const textParts = [];
+    const blocks = [];
+    const rawRuns = [];
+    for (let i = 0; i < entries.length; i++) {
+      const b = entries[i];
+      let pText = "";
+      for (let j = 0; j < b.segments.length; j++) {
+        const seg = b.segments[j];
+        pText += seg.text;
+        if (!isDefaultRunStyle(seg.style)) {
+          rawRuns.push({
+            start: seg.start,
+            end: seg.end,
+            bold: seg.style.bold,
+            italic: seg.style.italic,
+            underline: seg.style.underline,
+            size: seg.style.size
+          });
+        }
+      }
+      textParts.push(pText);
+      blocks.push(normalizeBlockMeta(b));
+    }
+    const text = textParts.join("\n");
+    return {
+      text,
+      blocks,
+      runs: normalizeRichRuns(rawRuns, text.length),
+      margins: normalizeDocMargins(editorMargins)
+    };
+  }
+
+  // Group entries into structured items (paragraphs + tables)
+  const items = [];
+  let i = 0;
+  while (i < entries.length) {
+    const e = entries[i];
+    if (e.kind !== "cell-line") {
+      let pText = "";
+      const localRuns = [];
+      let localOff = 0;
+      for (let j = 0; j < e.segments.length; j++) {
+        const seg = e.segments[j];
+        pText += seg.text;
+        if (!isDefaultRunStyle(seg.style)) {
+          localRuns.push({
+            start: localOff,
+            end: localOff + seg.text.length,
+            bold: seg.style.bold,
+            italic: seg.style.italic,
+            underline: seg.style.underline,
+            size: seg.style.size
+          });
+        }
+        localOff += seg.text.length;
+      }
+      items.push({
+        type: "p",
+        text: pText,
+        ...normalizeBlockMeta(e),
+        runs: normalizeRichRuns(localRuns, pText.length)
+      });
+      i++;
+      continue;
+    }
+
+    // Collect all cell-lines belonging to this table (same e.itemIdx)
+    const tblId = e.itemIdx;
+    const rowsMap = new Map();
+    let anyWrapFalse = false;
+    while (i < entries.length && entries[i].kind === "cell-line" && entries[i].itemIdx === tblId) {
+      const ce = entries[i];
+      if (!rowsMap.has(ce.rowIdx)) rowsMap.set(ce.rowIdx, new Map());
+      const rMap = rowsMap.get(ce.rowIdx);
+      if (!rMap.has(ce.cellIdx)) {
+        rMap.set(ce.cellIdx, {
+          lines: [],
+          align: ce.align,
+          valign: ce.valign,
+          wrap: ce.wrap,
+          colspan: ce.colspan,
+          rowspan: ce.rowspan
         });
       }
+      if (ce.wrap === false) anyWrapFalse = true;
+      rMap.get(ce.cellIdx).lines.push(ce);
+      i++;
     }
-    textParts.push(pText);
-    blocks.push(normalizeBlockMeta(b));
+    const rowKeys = Array.from(rowsMap.keys()).sort((a, b) => a - b);
+    const rows = [];
+    for (let rk = 0; rk < rowKeys.length; rk++) {
+      const rMap = rowsMap.get(rowKeys[rk]);
+      const cellKeys = Array.from(rMap.keys()).sort((a, b) => a - b);
+      const rowCells = [];
+      for (let ck = 0; ck < cellKeys.length; ck++) {
+        const info = rMap.get(cellKeys[ck]);
+        let cText = "";
+        const cRuns = [];
+        let cOff = 0;
+        for (let li = 0; li < info.lines.length; li++) {
+          if (li > 0) {
+            cText += "\n";
+            cOff += 1;
+          }
+          const segs = info.lines[li].segments;
+          for (let s = 0; s < segs.length; s++) {
+            const seg = segs[s];
+            cText += seg.text;
+            if (!isDefaultRunStyle(seg.style)) {
+              cRuns.push({
+                start: cOff,
+                end: cOff + seg.text.length,
+                bold: seg.style.bold,
+                italic: seg.style.italic,
+                underline: seg.style.underline,
+                size: seg.style.size
+              });
+            }
+            cOff += seg.text.length;
+          }
+        }
+        rowCells.push(normalizeTableCell({
+          text: cText,
+          align: info.align,
+          valign: info.valign,
+          wrap: info.wrap,
+          colspan: info.colspan,
+          rowspan: info.rowspan,
+          runs: cRuns
+        }));
+      }
+      rows.push(rowCells);
+    }
+    items.push({ type: "table", wrap: !anyWrapFalse, rows });
   }
-  const text = textParts.join("\n");
-  return {
-    text,
-    blocks,
-    runs: normalizeRichRuns(rawRuns, text.length),
-    margins: normalizeDocMargins(editorMargins)
-  };
+  return itemsToDoc(items, editorMargins);
 }
 
 function getEditorText() {
   const entries = collectEditorBlockEntries();
-  const parts = new Array(entries.length);
+  let out = "";
   for (let i = 0; i < entries.length; i++) {
-    let s = "";
     const segs = entries[i].segments;
-    for (let j = 0; j < segs.length; j++) s += segs[j].text;
-    parts[i] = s;
+    for (let j = 0; j < segs.length; j++) out += segs[j].text;
+    if (i < entries.length - 1) out += entries[i].sep || "\n";
   }
-  return parts.join("\n");
+  return out;
 }
 
 function domPositionToEditorOffset(entries, container, offset) {
@@ -3963,7 +4502,9 @@ function domPositionToEditorOffset(entries, container, offset) {
     if (offset >= ed.childNodes.length) return totalLen;
     const child = ed.childNodes[offset];
     for (let i = 0; i < entries.length; i++) {
-      if (entries[i].el === child) return entries[i].start;
+      if (entries[i].el === child || (child.contains && entries[i].el && child.contains(entries[i].el))) {
+        return entries[i].start;
+      }
     }
     return totalLen;
   }
@@ -3981,7 +4522,23 @@ function domPositionToEditorOffset(entries, container, offset) {
     }
   }
 
-  // Element container inside a block
+  // Element container is a <td> with multiple .ed-cell-line children
+  if (container.nodeType === 1 && (container.tagName === "TD" || container.tagName === "TH")) {
+    const cellEntries = entries.filter(b => b.tdEl === container);
+    if (cellEntries.length) {
+      if (offset <= 0) return cellEntries[0].start;
+      if (offset >= container.childNodes.length) return cellEntries[cellEntries.length - 1].end;
+      const targetChild = container.childNodes[offset];
+      for (let k = 0; k < cellEntries.length; k++) {
+        if (cellEntries[k].el === targetChild || (targetChild.contains && targetChild.contains(cellEntries[k].el))) {
+          return cellEntries[k].start;
+        }
+      }
+      return cellEntries[cellEntries.length - 1].end;
+    }
+  }
+
+  // Element container inside a block or cell line
   for (let i = 0; i < entries.length; i++) {
     const b = entries[i];
     if (b.el === container) {
@@ -4193,14 +4750,75 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
   const spans = isLegacy
     ? normalizeLatinSpans(latinSpans !== null ? latinSpans : editorLatinSpans, norm.text.length)
     : [];
-  const paraRanges = getParagraphRanges(norm.text);
+  const items = docToItems(norm);
+  const map = computeItemsOffsetMap(items);
   const frag = document.createDocumentFragment();
 
-  for (let p = 0; p < paraRanges.length; p++) {
-    const pr = paraRanges[p];
-    const blk = normalizeBlockMeta(norm.blocks[p]);
+  let cellMapIdx = 0;
+  for (let ii = 0; ii < items.length; ii++) {
+    const it = items[ii];
+    if (it.type === "table") {
+      const wrapDiv = document.createElement("div");
+      wrapDiv.className = "ed-table-wrap";
+      wrapDiv.dataset.tbl = "1";
+      wrapDiv.dataset.ii = String(ii);
+
+      const tbl = document.createElement("table");
+      tbl.className = "ed-table";
+      if (tableHasNoWrapCell(it)) tbl.dataset.hasNowrap = "1";
+
+      const tbody = document.createElement("tbody");
+      for (let ri = 0; ri < it.rows.length; ri++) {
+        const tr = document.createElement("tr");
+        const row = it.rows[ri];
+        for (let ci = 0; ci < row.length; ci++) {
+          const cell = row[ci];
+          const cMap = map.cellRanges[cellMapIdx++];
+          const cGlobalStart = cMap ? cMap.start : 0;
+          const td = document.createElement("td");
+          td.className = "ed-td";
+          td.dataset.ii = String(ii);
+          td.dataset.ri = String(ri);
+          td.dataset.ci = String(ci);
+          td.dataset.align = cell.align;
+          td.dataset.valign = cell.valign;
+          td.dataset.wrap = cell.wrap ? "1" : "0";
+          if (cell.colspan > 1) td.setAttribute("colspan", String(cell.colspan));
+          if (cell.rowspan > 1) td.setAttribute("rowspan", String(cell.rowspan));
+
+          const cLines = cell.text.split("\n");
+          let localOff = 0;
+          for (let li = 0; li < cLines.length; li++) {
+            const lineTxt = cLines[li];
+            const lineDiv = document.createElement("div");
+            lineDiv.className = "ed-cell-line";
+            if (lineTxt.length === 0) {
+              lineDiv.appendChild(document.createElement("br"));
+            } else {
+              const segs = splitParagraphIntoStyledRuns(lineTxt, cGlobalStart + localOff, map.runs, spans);
+              for (let k = 0; k < segs.length; k++) {
+                lineDiv.appendChild(buildStyledSpanEl(segs[k].text, segs[k].style, segs[k].isLatin));
+              }
+            }
+            td.appendChild(lineDiv);
+            localOff += lineTxt.length + 1;
+          }
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      wrapDiv.appendChild(tbl);
+      frag.appendChild(wrapDiv);
+      continue;
+    }
+
+    const pInfo = map.pRanges[ii];
+    const pStart = pInfo ? pInfo.start : 0;
+    const blk = normalizeBlockMeta(it);
     const div = document.createElement("div");
     div.className = "ed-p";
+    div.dataset.ii = String(ii);
     div.dataset.align = blk.align;
     if (blk.rule) div.dataset.rule = blk.rule;
     if (blk.indentLeft) {
@@ -4219,10 +4837,10 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       div.dataset.sb = String(blk.spaceBefore);
       div.style.marginTop = `calc(var(--ed-pt-scale, 1.3333px) * ${blk.spaceBefore})`;
     }
-    if (pr.text.length === 0) {
+    if (it.text.length === 0) {
       div.appendChild(document.createElement("br"));
     } else {
-      const segs = splitParagraphIntoStyledRuns(pr.text, pr.start, norm.runs, spans);
+      const segs = splitParagraphIntoStyledRuns(it.text, pStart, map.runs, spans);
       for (let k = 0; k < segs.length; k++) {
         div.appendChild(buildStyledSpanEl(segs[k].text, segs[k].style, segs[k].isLatin));
       }
@@ -4232,8 +4850,31 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
 
   ed.textContent = "";
   ed.appendChild(frag);
-  ed.classList.toggle("is-empty", norm.text.length === 0);
+  ed.classList.toggle("is-empty", norm.text.length === 0 && !docHasTables(norm));
+  applyActiveTableCellVisuals();
   scheduleEditorRulerSync();
+}
+
+function spliceLocalTextAndRuns(text, runs, localS, localE, rep, explicitStyle = null) {
+  const s = Math.max(0, Math.min(text.length, localS));
+  const e = Math.max(s, Math.min(text.length, localE));
+  const nextText = text.slice(0, s) + rep + text.slice(e);
+  const delta = rep.length - (e - s);
+  const inh = explicitStyle ? normalizeRunStyle(explicitStyle) : getStyleAtOffset(runs, s, text.length);
+  const nextRuns = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (r.end <= s) nextRuns.push({ ...r });
+    else if (r.start >= e) nextRuns.push({ ...r, start: r.start + delta, end: r.end + delta });
+    else {
+      if (r.start < s) nextRuns.push({ ...r, start: r.start, end: s });
+      if (r.end > e) nextRuns.push({ ...r, start: e + delta, end: r.end + delta });
+    }
+  }
+  if (rep.length > 0 && !isDefaultRunStyle(inh)) {
+    nextRuns.push({ start: s, end: s + rep.length, bold: inh.bold, italic: inh.italic, underline: inh.underline, size: inh.size });
+  }
+  return { text: nextText, runs: normalizeRichRuns(nextRuns, nextText.length) };
 }
 
 function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = null) {
@@ -4241,6 +4882,72 @@ function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = n
   const s = Math.max(0, Math.min(norm.text.length, start));
   const e = Math.max(s, Math.min(norm.text.length, end));
   const rep = String(replacement == null ? "" : replacement).replace(/\r\n?/g, "\n");
+
+  if (docHasTables(norm)) {
+    if (s === 0 && e === norm.text.length) {
+      return createPlainRichDoc(rep, norm.margins);
+    }
+    const items = docToItems(norm);
+    const map = computeItemsOffsetMap(items);
+
+    // Check if [s, e] falls cleanly inside a single table cell
+    for (let k = 0; k < map.cellRanges.length; k++) {
+      const cr = map.cellRanges[k];
+      if (s >= cr.start && e <= cr.end) {
+        const cellRep = rep.replace(/\t/g, "    ");
+        const spliced = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, s - cr.start, e - cr.start, cellRep, explicitStyle);
+        cr.cell.text = spliced.text;
+        cr.cell.runs = spliced.runs;
+        return itemsToDoc(items, norm.margins);
+      }
+    }
+
+    // Check if [s, e] falls cleanly inside a single paragraph item
+    for (let ii = 0; ii < map.pRanges.length; ii++) {
+      const pr = map.pRanges[ii];
+      if (pr.type !== "p") continue;
+      if (s >= pr.start && e <= pr.end) {
+        const spliced = spliceLocalTextAndRuns(pr.item.text, pr.item.runs, s - pr.start, e - pr.start, rep, explicitStyle);
+        const lines = spliced.text.split("\n");
+        if (lines.length === 1) {
+          pr.item.text = spliced.text;
+          pr.item.runs = spliced.runs;
+        } else {
+          const baseMeta = normalizeBlockMeta(pr.item);
+          const newPs = [];
+          let lOff = 0;
+          for (let li = 0; li < lines.length; li++) {
+            const lt = lines[li];
+            const lRuns = [];
+            for (let r = 0; r < spliced.runs.length; r++) {
+              const rn = spliced.runs[r];
+              const rs = Math.max(lOff, rn.start) - lOff;
+              const reIdx = Math.min(lOff + lt.length, rn.end) - lOff;
+              if (reIdx > rs) lRuns.push({ start: rs, end: reIdx, bold: rn.bold, italic: rn.italic, underline: rn.underline, size: rn.size });
+            }
+            newPs.push({
+              type: "p",
+              text: lt,
+              align: baseMeta.align,
+              rule: li === 0 ? baseMeta.rule : null,
+              indentLeft: baseMeta.indentLeft,
+              firstIndent: baseMeta.firstIndent,
+              indentRight: baseMeta.indentRight,
+              spaceBefore: li === 0 ? baseMeta.spaceBefore : 0,
+              runs: normalizeRichRuns(lRuns, lt.length)
+            });
+            lOff += lt.length + 1;
+          }
+          items.splice(ii, 1, ...newPs);
+        }
+        return itemsToDoc(items, norm.margins);
+      }
+    }
+
+    // Cross-boundary fallback
+    return createPlainRichDoc(norm.text.slice(0, s) + rep + norm.text.slice(e), norm.margins);
+  }
+
   const nextText = norm.text.slice(0, s) + rep + norm.text.slice(e);
   const delta = rep.length - (e - s);
 
@@ -4317,34 +5024,25 @@ function replaceEditorRange(start, end, replacement, selectMode = "end", explici
   return nextDoc.text;
 }
 
-function applyRunMutationToRange(doc, start, end, mutator) {
-  const norm = normalizeRichDoc(doc);
-  const s = Math.max(0, Math.min(norm.text.length, start));
-  const e = Math.max(s, Math.min(norm.text.length, end));
-  if (e <= s) return norm;
-
-  // Build atomic segments over [0, text.length]
-  const pts = new Set([0, norm.text.length, s, e]);
-  for (let i = 0; i < norm.runs.length; i++) {
-    pts.add(norm.runs[i].start);
-    pts.add(norm.runs[i].end);
+function mutateLocalRunsInRange(textLen, runs, localS, localE, mutator) {
+  const s = Math.max(0, Math.min(textLen, localS));
+  const e = Math.max(s, Math.min(textLen, localE));
+  if (e <= s) return normalizeRichRuns(runs, textLen);
+  const pts = new Set([0, textLen, s, e]);
+  for (let i = 0; i < runs.length; i++) {
+    pts.add(runs[i].start);
+    pts.add(runs[i].end);
   }
   const sorted = Array.from(pts).sort((a, b) => a - b);
   const nextRuns = [];
-
   for (let i = 0; i < sorted.length - 1; i++) {
     const segS = sorted[i];
     const segE = sorted[i + 1];
     if (segE <= segS) continue;
     let st = { bold: false, italic: false, underline: null, size: null };
-    for (let j = 0; j < norm.runs.length; j++) {
-      if (norm.runs[j].start <= segS && norm.runs[j].end >= segE) {
-        st = {
-          bold: norm.runs[j].bold,
-          italic: norm.runs[j].italic,
-          underline: norm.runs[j].underline,
-          size: norm.runs[j].size
-        };
+    for (let j = 0; j < runs.length; j++) {
+      if (runs[j].start <= segS && runs[j].end >= segE) {
+        st = { bold: runs[j].bold, italic: runs[j].italic, underline: runs[j].underline, size: runs[j].size };
         break;
       }
     }
@@ -4355,7 +5053,33 @@ function applyRunMutationToRange(doc, start, end, mutator) {
       nextRuns.push({ start: segS, end: segE, bold: st.bold, italic: st.italic, underline: st.underline, size: st.size });
     }
   }
+  return normalizeRichRuns(nextRuns, textLen);
+}
 
+function applyRunMutationToRange(doc, start, end, mutator) {
+  const norm = normalizeRichDoc(doc);
+  const s = Math.max(0, Math.min(norm.text.length, start));
+  const e = Math.max(s, Math.min(norm.text.length, end));
+  if (e <= s) return norm;
+
+  if (docHasTables(norm)) {
+    const items = docToItems(norm);
+    const map = computeItemsOffsetMap(items);
+    for (let ii = 0; ii < map.pRanges.length; ii++) {
+      const pr = map.pRanges[ii];
+      if (pr.type !== "p") continue;
+      if (pr.end <= s || pr.start >= e) continue;
+      pr.item.runs = mutateLocalRunsInRange(pr.item.text.length, pr.item.runs, s - pr.start, e - pr.start, mutator);
+    }
+    for (let k = 0; k < map.cellRanges.length; k++) {
+      const cr = map.cellRanges[k];
+      if (cr.end <= s || cr.start >= e) continue;
+      cr.cell.runs = mutateLocalRunsInRange(cr.cell.text.length, cr.cell.runs, s - cr.start, e - cr.start, mutator);
+    }
+    return itemsToDoc(items, norm.margins);
+  }
+
+  const nextRuns = mutateLocalRunsInRange(norm.text.length, norm.runs, s, e, mutator);
   return normalizeRichDoc({ text: norm.text, blocks: norm.blocks, runs: nextRuns, margins: norm.margins }, norm.text);
 }
 
@@ -4363,6 +5087,71 @@ function inspectSelectionStyle(doc, start, end) {
   const norm = normalizeRichDoc(doc);
   const s = Math.max(0, Math.min(norm.text.length, start));
   const e = Math.max(s, Math.min(norm.text.length, end));
+
+  // If inside a table cell (or multi-cell selection), inspect active/selected cell alignment & style
+  const tblCtx = getActiveTableContext(norm);
+  if (tblCtx && tblCtx.selectedEntries.length) {
+    const selEntries = tblCtx.selectedEntries;
+    let firstAlign = selEntries[0].cell.align;
+    let mixedAlign = false;
+    for (let i = 1; i < selEntries.length; i++) {
+      if (selEntries[i].cell.align !== firstAlign) mixedAlign = true;
+    }
+    const cellAlign = mixedAlign ? null : firstAlign;
+
+    if (selEntries.length > 1) {
+      let allBold = true, allItalic = true, allSingleU = true, allDoubleU = true;
+      let commonSize = undefined, mixedSize = false, sawContent = false;
+      for (let k = 0; k < selEntries.length; k++) {
+        const c = selEntries[k].cell;
+        if (!c.text.replace(/\n/g, "")) continue;
+        const pts = new Set([0, c.text.length]);
+        c.runs.forEach(r => { pts.add(r.start); pts.add(r.end); });
+        const sorted = Array.from(pts).sort((a, b) => a - b);
+        for (let i = 0; i < sorted.length - 1; i++) {
+          const ss = sorted[i], se = sorted[i + 1];
+          if (!c.text.slice(ss, se).replace(/\n/g, "")) continue;
+          sawContent = true;
+          let st = { bold: false, italic: false, underline: null, size: null };
+          for (let j = 0; j < c.runs.length; j++) {
+            if (c.runs[j].start <= ss && c.runs[j].end >= se) { st = c.runs[j]; break; }
+          }
+          if (!st.bold) allBold = false;
+          if (!st.italic) allItalic = false;
+          if (st.underline !== "single") allSingleU = false;
+          if (st.underline !== "double") allDoubleU = false;
+          const sz = st.size ?? DEFAULT_DOC_SIZE_PT;
+          if (commonSize === undefined) commonSize = sz;
+          else if (commonSize !== sz) mixedSize = true;
+        }
+      }
+      return {
+        bold: sawContent && allBold,
+        italic: sawContent && allItalic,
+        underline: sawContent ? (allDoubleU ? "double" : (allSingleU ? "single" : null)) : null,
+        size: mixedSize ? null : (commonSize ?? DEFAULT_DOC_SIZE_PT),
+        mixedSize,
+        align: cellAlign,
+        rule: null
+      };
+    }
+
+    // Single cell active -> inspect inline runs over [s, e] with cell's align
+    if (e <= s) {
+      const base = (editorTypingFormat && editorTypingFormat.offset === s)
+        ? editorTypingFormat
+        : getStyleAtOffset(norm.runs, s, norm.text.length);
+      return {
+        bold: Boolean(base.bold),
+        italic: Boolean(base.italic),
+        underline: base.underline || null,
+        size: base.size ?? DEFAULT_DOC_SIZE_PT,
+        mixedSize: false,
+        align: cellAlign,
+        rule: null
+      };
+    }
+  }
 
   // Paragraph alignment across selection
   const paraRanges = getParagraphRanges(norm.text);
@@ -4384,8 +5173,8 @@ function inspectSelectionStyle(doc, start, end) {
       else if (firstRule !== rl) mixedRule = true;
     }
   }
-  const align = mixedAlign ? null : (firstAlign || "left");
-  const rule = mixedRule ? null : (firstRule ?? null);
+  const align = (tblCtx && tblCtx.activeEntry) ? tblCtx.activeEntry.cell.align : (mixedAlign ? null : (firstAlign || "left"));
+  const rule = (tblCtx && tblCtx.activeEntry) ? null : (mixedRule ? null : (firstRule ?? null));
 
   if (e <= s) {
     const base = (editorTypingFormat && editorTypingFormat.offset === s)
@@ -4423,7 +5212,7 @@ function inspectSelectionStyle(doc, start, end) {
     const segE = sorted[i + 1];
     if (segE <= segS) continue;
     const slice = norm.text.slice(segS, segE);
-    if (!slice.replace(/\n/g, "")) continue;
+    if (!slice.replace(/[\n\t]/g, "")) continue;
     sawContent = true;
     let st = { bold: false, italic: false, underline: null, size: null };
     for (let j = 0; j < norm.runs.length; j++) {
@@ -4511,6 +5300,728 @@ function getEffectiveFormatSelection() {
   return { start: offs.start, end: offs.end };
 }
 
+// =========================================================================
+// Rich Editor Table Engine (Insert, Rows/Cols, Merge/Split, Align, Wrap)
+// =========================================================================
+function findTdElementFromNode(node) {
+  const ed = $("fullEditor");
+  if (!ed || !node) return null;
+  let cur = node.nodeType === 3 ? node.parentElement : node;
+  while (cur && cur !== ed) {
+    if (cur.tagName === "TD" || cur.tagName === "TH") return cur;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function readTdRef(tdEl) {
+  if (!tdEl || !tdEl.dataset) return null;
+  const ii = parseInt(tdEl.dataset.ii, 10);
+  const ri = parseInt(tdEl.dataset.ri, 10);
+  const ci = parseInt(tdEl.dataset.ci, 10);
+  if (!Number.isFinite(ii) || !Number.isFinite(ri) || !Number.isFinite(ci)) return null;
+  return { itemIdx: ii, rowIdx: ri, cellIdx: ci };
+}
+
+function clearTableSelection(clearActive = false) {
+  selectedTableRange = null;
+  tableDragAnchor = null;
+  if (clearActive) activeTableCellRef = null;
+  applyActiveTableCellVisuals();
+}
+
+function syncActiveTableCellFromSelection() {
+  const ed = $("fullEditor");
+  if (!ed) return null;
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || sel.rangeCount === 0) return activeTableCellRef;
+  const range = sel.getRangeAt(0);
+  if (!ed.contains(range.startContainer)) return activeTableCellRef;
+  const tdStart = findTdElementFromNode(range.startContainer);
+  const tdEnd = findTdElementFromNode(range.endContainer);
+  if (tdStart) {
+    const refStart = readTdRef(tdStart);
+    activeTableCellRef = refStart;
+    if (tdEnd && tdEnd !== tdStart) {
+      const refEnd = readTdRef(tdEnd);
+      if (refStart && refEnd && refStart.itemIdx === refEnd.itemIdx) {
+        const items = docToItems(extractEditorRichDoc());
+        const tbl = items[refStart.itemIdx];
+        if (tbl && tbl.type === "table") {
+          const g = buildTableGrid(tbl);
+          const e1 = g.entries.find(en => en.rowIdx === refStart.rowIdx && en.cellIdx === refStart.cellIdx);
+          const e2 = g.entries.find(en => en.rowIdx === refEnd.rowIdx && en.cellIdx === refEnd.cellIdx);
+          if (e1 && e2) {
+            selectedTableRange = {
+              itemIdx: refStart.itemIdx,
+              r1: Math.min(e1.r0, e2.r0),
+              c1: Math.min(e1.c0, e2.c0),
+              r2: Math.max(e1.r1, e2.r1),
+              c2: Math.max(e1.c1, e2.c1)
+            };
+          }
+        }
+      }
+    }
+    applyActiveTableCellVisuals();
+    return activeTableCellRef;
+  }
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  applyActiveTableCellVisuals();
+  return null;
+}
+
+function expandTableSelectionRect(gridInfo, r1, c1, r2, c2) {
+  let nr1 = Math.max(0, Math.min(gridInfo.rowCount - 1, Math.min(r1, r2)));
+  let nr2 = Math.max(0, Math.min(gridInfo.rowCount - 1, Math.max(r1, r2)));
+  let nc1 = Math.max(0, Math.min(gridInfo.colCount - 1, Math.min(c1, c2)));
+  let nc2 = Math.max(0, Math.min(gridInfo.colCount - 1, Math.max(c1, c2)));
+  let changed = true;
+  let guard = 0;
+  while (changed && guard++ < 40) {
+    changed = false;
+    for (let i = 0; i < gridInfo.entries.length; i++) {
+      const en = gridInfo.entries[i];
+      if (en.r1 < nr1 || en.r0 > nr2 || en.c1 < nc1 || en.c0 > nc2) continue;
+      if (en.r0 < nr1) { nr1 = en.r0; changed = true; }
+      if (en.r1 > nr2) { nr2 = en.r1; changed = true; }
+      if (en.c0 < nc1) { nc1 = en.c0; changed = true; }
+      if (en.c1 > nc2) { nc2 = en.c1; changed = true; }
+    }
+  }
+  return { r1: nr1, c1: nc1, r2: nr2, c2: nc2 };
+}
+
+function getActiveTableContext(docOverride = null) {
+  const doc = docOverride || extractEditorRichDoc();
+  if (!docHasTables(doc) || !activeTableCellRef) return null;
+  const items = docToItems(doc);
+  const { itemIdx, rowIdx, cellIdx } = activeTableCellRef;
+  const tbl = items[itemIdx];
+  if (!tbl || tbl.type !== "table") return null;
+  const gridInfo = buildTableGrid(tbl);
+  let activeEntry = gridInfo.entries.find(e => e.rowIdx === rowIdx && e.cellIdx === cellIdx);
+  if (!activeEntry) activeEntry = gridInfo.entries[0] || null;
+  if (!activeEntry) return null;
+
+  let selectedEntries = [activeEntry];
+  let rect = { r1: activeEntry.r0, c1: activeEntry.c0, r2: activeEntry.r1, c2: activeEntry.c1 };
+  if (selectedTableRange && selectedTableRange.itemIdx === itemIdx) {
+    rect = expandTableSelectionRect(gridInfo, selectedTableRange.r1, selectedTableRange.c1, selectedTableRange.r2, selectedTableRange.c2);
+    const list = gridInfo.entries.filter(e => e.r0 >= rect.r1 && e.r1 <= rect.r2 && e.c0 >= rect.c1 && e.c1 <= rect.c2);
+    if (list.length) selectedEntries = list;
+  }
+  return { doc, items, itemIdx, table: tbl, gridInfo, activeEntry, selectedEntries, rect };
+}
+
+function applyActiveTableCellVisuals() {
+  const ed = $("fullEditor");
+  if (!ed) return;
+  ed.querySelectorAll(".ed-td-active, .ed-td-selected").forEach(el => {
+    el.classList.remove("ed-td-active", "ed-td-selected");
+  });
+  if (!activeTableCellRef) return;
+  const { itemIdx, rowIdx, cellIdx } = activeTableCellRef;
+  const activeTd = ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${rowIdx}"][data-ci="${cellIdx}"]`);
+  if (activeTd) activeTd.classList.add("ed-td-active");
+
+  if (selectedTableRange && selectedTableRange.itemIdx === itemIdx) {
+    const doc = extractEditorRichDoc();
+    if (!docHasTables(doc)) return;
+    const tbl = doc.items[itemIdx];
+    if (!tbl || tbl.type !== "table") return;
+    const g = buildTableGrid(tbl);
+    const rect = expandTableSelectionRect(g, selectedTableRange.r1, selectedTableRange.c1, selectedTableRange.r2, selectedTableRange.c2);
+    const selList = g.entries.filter(e => e.r0 >= rect.r1 && e.r1 <= rect.r2 && e.c0 >= rect.c1 && e.c1 <= rect.c2);
+    if (selList.length > 1) {
+      selList.forEach(en => {
+        const td = ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${en.rowIdx}"][data-ci="${en.cellIdx}"]`);
+        if (td) td.classList.add("ed-td-selected");
+      });
+    }
+  }
+}
+
+function focusTableCell(itemIdx, rowIdx, cellIdx, atEnd = false, shouldFocus = true) {
+  const ed = $("fullEditor");
+  if (!ed) return;
+  activeTableCellRef = { itemIdx, rowIdx, cellIdx };
+  const td = ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${rowIdx}"][data-ci="${cellIdx}"]`);
+  if (!td) return;
+  const entries = collectEditorBlockEntries();
+  const cellLines = entries.filter(e => e.tdEl === td);
+  if (cellLines.length) {
+    const targetOff = atEnd ? cellLines[cellLines.length - 1].end : cellLines[0].start;
+    lastEditorSel = { start: targetOff, end: targetOff };
+    if (shouldFocus) {
+      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+      setEditorSelectionOffsets(targetOff, targetOff);
+    }
+  }
+  applyActiveTableCellVisuals();
+  syncFormatToolbarState();
+}
+
+function syncTableToolbarState(docOverride = null) {
+  const ctx = getActiveTableContext(docOverride);
+  const inTbl = Boolean(ctx);
+  const setDis = (id, dis) => { const el = $(id); if (el) el.disabled = Boolean(dis); };
+  const setAct = (id, on) => {
+    const el = $(id);
+    if (!el) return;
+    el.classList.toggle("active", Boolean(on));
+    el.setAttribute("aria-pressed", String(Boolean(on)));
+  };
+
+  setDis("tblRowAbove", !inTbl);
+  setDis("tblRowBelow", !inTbl);
+  setDis("tblRowDel", !inTbl || ctx.gridInfo.rowCount <= 1);
+  setDis("tblColLeft", !inTbl);
+  setDis("tblColRight", !inTbl);
+  setDis("tblColDel", !inTbl || ctx.gridInfo.colCount <= 1);
+  setDis("tblDelete", !inTbl);
+
+  const canMergeRight = Boolean(inTbl && ctx.activeEntry.c1 + 1 < ctx.gridInfo.colCount);
+  const canMergeDown = Boolean(inTbl && ctx.activeEntry.r1 + 1 < ctx.gridInfo.rowCount);
+  const canMergeSel = Boolean(inTbl && ctx.selectedEntries.length > 1);
+  const canSplit = Boolean(inTbl && (ctx.activeEntry.cell.colspan > 1 || ctx.activeEntry.cell.rowspan > 1));
+
+  setDis("tblMergeRight", !canMergeRight);
+  setDis("tblMergeDown", !canMergeDown);
+  setDis("tblMergeSel", !canMergeSel);
+  setDis("tblSplitCell", !canSplit);
+
+  ["tblAlignLeft", "tblAlignCenter", "tblAlignRight", "tblAlignJustify"].forEach(id => setDis(id, !inTbl));
+  ["tblValignTop", "tblValignMiddle", "tblValignBottom"].forEach(id => setDis(id, !inTbl));
+  setDis("tblWrapCell", !inTbl);
+  setDis("tblWrapAll", !inTbl);
+
+  if (!inTbl) {
+    ["tblAlignLeft", "tblAlignCenter", "tblAlignRight", "tblAlignJustify", "tblValignTop", "tblValignMiddle", "tblValignBottom"].forEach(id => setAct(id, false));
+    setAct("tblWrapCell", false);
+    setAct("tblWrapAll", false);
+    if ($("tblWrapCell")) $("tblWrapCell").textContent = "Wrap Cell: On";
+    return;
+  }
+
+  const selCells = ctx.selectedEntries.map(e => e.cell);
+  const commonAlign = selCells.every(c => c.align === selCells[0].align) ? selCells[0].align : null;
+  const commonValign = selCells.every(c => c.valign === selCells[0].valign) ? selCells[0].valign : null;
+  const allWrap = selCells.every(c => c.wrap !== false);
+  const tableAllWrap = !tableHasNoWrapCell(ctx.table);
+
+  setAct("tblAlignLeft", commonAlign === "left");
+  setAct("tblAlignCenter", commonAlign === "center");
+  setAct("tblAlignRight", commonAlign === "right");
+  setAct("tblAlignJustify", commonAlign === "justify");
+  setAct("tblValignTop", commonValign === "top");
+  setAct("tblValignMiddle", commonValign === "middle");
+  setAct("tblValignBottom", commonValign === "bottom");
+  setAct("tblWrapCell", allWrap);
+  setAct("tblWrapAll", tableAllWrap);
+  if ($("tblWrapCell")) $("tblWrapCell").textContent = allWrap ? "Wrap Cell: On" : "Wrap Cell: Off";
+}
+
+function insertTableInEditor(rowCount = 3, colCount = 3) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const ed = $("fullEditor");
+  if (!ed) return;
+
+  const rN = Math.max(1, Math.min(30, Math.floor(Number(rowCount) || 3)));
+  const cN = Math.max(1, Math.min(12, Math.floor(Number(colCount) || 3)));
+
+  editorHistory.flush(() => captureEditorState());
+  const doc = extractEditorRichDoc();
+  const items = docToItems(doc);
+  const sel = getEffectiveFormatSelection();
+  clearPendingFormatSel();
+  const map = computeItemsOffsetMap(items);
+
+  // Determine insertion index in items
+  let insertAt = items.length;
+  for (let ii = 0; ii < map.pRanges.length; ii++) {
+    const pr = map.pRanges[ii];
+    if (sel.start >= pr.start && sel.start <= pr.end) {
+      if (pr.type === "p" && pr.item.text === "") {
+        insertAt = ii;
+        items.splice(ii, 1); // replace empty current paragraph with table
+      } else {
+        insertAt = ii + 1;
+      }
+      break;
+    }
+  }
+
+  const newTable = createTableItem(rN, cN, true);
+  items.splice(insertAt, 0, newTable);
+
+  // Always guarantee an editable paragraph after the table so the user can type below it
+  if (insertAt + 1 >= items.length || items[insertAt + 1].type === "table") {
+    items.splice(insertAt + 1, 0, { type: "p", text: "", ...normalizeBlockMeta(null), runs: [] });
+  }
+
+  const nextDoc = itemsToDoc(items, doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  selectedTableRange = null;
+  activeTableCellRef = { itemIdx: insertAt, rowIdx: 0, cellIdx: 0 };
+  editorTypingFormat = null;
+
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    focusTableCell(insertAt, 0, 0, false, true);
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  flash(`Inserted ${rN}×${cN} table`);
+}
+
+function mergeTableCellsInRect(table, r1, c1, r2, c2) {
+  const g = buildTableGrid(table);
+  const rect = expandTableSelectionRect(g, r1, c1, r2, c2);
+  const toMerge = g.entries.filter(e => e.r0 >= rect.r1 && e.r1 <= rect.r2 && e.c0 >= rect.c1 && e.c1 <= rect.c2);
+  if (toMerge.length <= 1) return null;
+
+  toMerge.sort((a, b) => a.r0 - b.r0 || a.c0 - b.c0);
+  const primary = toMerge[0];
+  const mergedParts = [];
+  const mergedRuns = [];
+  let accLen = 0;
+
+  for (let i = 0; i < toMerge.length; i++) {
+    const c = toMerge[i].cell;
+    if (!c.text) continue;
+    if (mergedParts.length > 0) {
+      mergedParts.push("\n");
+      accLen += 1;
+    }
+    mergedParts.push(c.text);
+    for (let k = 0; k < c.runs.length; k++) {
+      const r = c.runs[k];
+      mergedRuns.push({ start: accLen + r.start, end: accLen + r.end, bold: r.bold, italic: r.italic, underline: r.underline, size: r.size });
+    }
+    accLen += c.text.length;
+  }
+
+  primary.cell.text = mergedParts.join("");
+  primary.cell.runs = normalizeRichRuns(mergedRuns, primary.cell.text.length);
+  primary.cell.rowspan = rect.r2 - rect.r1 + 1;
+  primary.cell.colspan = rect.c2 - rect.c1 + 1;
+
+  const absorbedSet = new Set(toMerge.slice(1).map(e => e.cell));
+  for (let r = 0; r < table.rows.length; r++) {
+    table.rows[r] = table.rows[r].filter(c => !absorbedSet.has(c));
+  }
+  // Remove any completely empty rows only if they have zero cells AND zero cells spanning through them
+  const g2 = buildTableGrid(table);
+  const primAfter = g2.entries.find(e => e.cell === primary.cell);
+  return primAfter ? { rowIdx: primAfter.rowIdx, cellIdx: primAfter.cellIdx } : { rowIdx: 0, cellIdx: 0 };
+}
+
+function modifyTableStructure(op) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  flushPendingEditorCompositionUpgrade();
+  const ctx = getActiveTableContext();
+  if (!ctx) {
+    flash("Tap inside a table cell first");
+    return;
+  }
+
+  editorHistory.flush(() => captureEditorState());
+  const { doc, items, itemIdx, table, gridInfo, activeEntry } = ctx;
+  let nextRef = { itemIdx, rowIdx: activeEntry.rowIdx, cellIdx: activeEntry.cellIdx };
+  let toastMsg = "";
+
+  if (op === "deleteTable") {
+    items.splice(itemIdx, 1);
+    if (!items.length) items.push({ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] });
+    const nextDoc = itemsToDoc(items, doc.margins);
+    activeTableCellRef = null;
+    selectedTableRange = null;
+    const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
+    isProgrammaticEdit = true;
+    try {
+      renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+      if (scroller) scroller.scrollTop = savedScroll;
+      syncKnownEditorState();
+      editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    flash("Table deleted", {
+      actionLabel: "Undo",
+      onAction: () => { hideToast(); performEditorUndo(false); },
+      duration: 4200
+    });
+    return;
+  }
+
+  if (op === "rowAbove" || op === "rowBelow") {
+    const insertR = op === "rowAbove" ? activeEntry.r0 : (activeEntry.r1 + 1);
+    const spannedCols = new Set();
+    for (let i = 0; i < gridInfo.entries.length; i++) {
+      const en = gridInfo.entries[i];
+      if (en.r0 < insertR && en.r1 >= insertR) {
+        en.cell.rowspan += 1;
+        for (let c = en.c0; c <= en.c1; c++) spannedCols.add(c);
+      }
+    }
+    const newRow = [];
+    for (let c = 0; c < gridInfo.colCount; c++) {
+      if (!spannedCols.has(c)) newRow.push(createEmptyTableCell(table.wrap));
+    }
+    table.rows.splice(insertR, 0, newRow);
+    nextRef = { itemIdx, rowIdx: insertR, cellIdx: 0 };
+    toastMsg = op === "rowAbove" ? "Row added above" : "Row added below";
+  } else if (op === "rowDel") {
+    if (gridInfo.rowCount <= 1) return;
+    const delR = activeEntry.r0;
+    const promoted = [];
+    for (let i = 0; i < gridInfo.entries.length; i++) {
+      const en = gridInfo.entries[i];
+      if (en.r0 < delR && en.r1 >= delR) {
+        en.cell.rowspan = Math.max(1, en.cell.rowspan - 1);
+      } else if (en.r0 === delR && en.r1 > delR) {
+        en.cell.rowspan -= 1;
+        promoted.push({ c0: en.c0, cell: en.cell });
+      }
+    }
+    if (promoted.length && delR + 1 < table.rows.length) {
+      const nextRowGrid = [];
+      for (let c = 0; c < gridInfo.colCount; c++) {
+        const gNext = gridInfo.grid[delR + 1][c];
+        if (gNext && gNext.r0 === delR + 1 && gNext.c0 === c) {
+          nextRowGrid.push({ c0: c, cell: gNext.cell });
+        }
+      }
+      promoted.forEach(p => nextRowGrid.push(p));
+      nextRowGrid.sort((a, b) => a.c0 - b.c0);
+      table.rows[delR + 1] = nextRowGrid.map(x => x.cell);
+    }
+    table.rows.splice(delR, 1);
+    const targetR = Math.min(delR, table.rows.length - 1);
+    nextRef = { itemIdx, rowIdx: targetR, cellIdx: 0 };
+    toastMsg = "Row deleted";
+  } else if (op === "colLeft" || op === "colRight") {
+    const insertC = op === "colLeft" ? activeEntry.c0 : (activeEntry.c1 + 1);
+    const spannedRows = new Set();
+    for (let i = 0; i < gridInfo.entries.length; i++) {
+      const en = gridInfo.entries[i];
+      if (en.c0 < insertC && en.c1 >= insertC) {
+        en.cell.colspan += 1;
+        for (let r = en.r0; r <= en.r1; r++) spannedRows.add(r);
+      }
+    }
+    for (let r = 0; r < table.rows.length; r++) {
+      if (spannedRows.has(r)) continue;
+      let insertIdx = 0;
+      const row = table.rows[r];
+      for (let ci = 0; ci < row.length; ci++) {
+        const en = gridInfo.entries.find(e => e.rowIdx === r && e.cellIdx === ci);
+        if (en && en.c0 < insertC) insertIdx = ci + 1;
+      }
+      row.splice(insertIdx, 0, createEmptyTableCell(table.wrap));
+    }
+    const gAfter = buildTableGrid(table);
+    const landed = gAfter.grid[activeEntry.r0] && gAfter.grid[activeEntry.r0][insertC];
+    nextRef = landed ? { itemIdx, rowIdx: landed.rowIdx, cellIdx: landed.cellIdx } : { itemIdx, rowIdx: 0, cellIdx: 0 };
+    toastMsg = op === "colLeft" ? "Column added left" : "Column added right";
+  } else if (op === "colDel") {
+    if (gridInfo.colCount <= 1) return;
+    const delC = activeEntry.c0;
+    const toRemove = new Set();
+    for (let i = 0; i < gridInfo.entries.length; i++) {
+      const en = gridInfo.entries[i];
+      if (en.c0 <= delC && en.c1 >= delC) {
+        if (en.cell.colspan > 1) {
+          en.cell.colspan -= 1;
+        } else {
+          toRemove.add(en.cell);
+        }
+      }
+    }
+    for (let r = 0; r < table.rows.length; r++) {
+      table.rows[r] = table.rows[r].filter(c => !toRemove.has(c));
+    }
+    nextRef = { itemIdx, rowIdx: Math.min(activeEntry.r0, table.rows.length - 1), cellIdx: 0 };
+    toastMsg = "Column deleted";
+  } else if (op === "mergeRight") {
+    if (activeEntry.c1 + 1 >= gridInfo.colCount) {
+      flash("No cell to the right");
+      return;
+    }
+    const res = mergeTableCellsInRect(table, activeEntry.r0, activeEntry.c0, activeEntry.r1, activeEntry.c1 + 1);
+    if (!res) return;
+    nextRef = { itemIdx, rowIdx: res.rowIdx, cellIdx: res.cellIdx };
+    toastMsg = "Merged cell right";
+  } else if (op === "mergeDown") {
+    if (activeEntry.r1 + 1 >= gridInfo.rowCount) {
+      flash("No cell below");
+      return;
+    }
+    const res = mergeTableCellsInRect(table, activeEntry.r0, activeEntry.c0, activeEntry.r1 + 1, activeEntry.c1);
+    if (!res) return;
+    nextRef = { itemIdx, rowIdx: res.rowIdx, cellIdx: res.cellIdx };
+    toastMsg = "Merged cell down";
+  } else if (op === "mergeSel") {
+    if (ctx.selectedEntries.length <= 1) {
+      flash("Select 2+ cells (Shift+click or drag) first");
+      return;
+    }
+    const res = mergeTableCellsInRect(table, ctx.rect.r1, ctx.rect.c1, ctx.rect.r2, ctx.rect.c2);
+    if (!res) return;
+    nextRef = { itemIdx, rowIdx: res.rowIdx, cellIdx: res.cellIdx };
+    toastMsg = "Cells merged";
+  } else if (op === "splitCell") {
+    if (activeEntry.cell.colspan <= 1 && activeEntry.cell.rowspan <= 1) {
+      flash("Cell is not merged");
+      return;
+    }
+    const { r0, c0, r1, c1, cell } = activeEntry;
+    const cellWrap = cell.wrap;
+    cell.colspan = 1;
+    cell.rowspan = 1;
+    for (let r = r0; r <= r1; r++) {
+      // Rebuild row in column order by inserting new 1x1 cells at every newly uncovered slot
+      const rowSlots = [];
+      for (let c = 0; c < gridInfo.colCount; c++) {
+        const gCell = gridInfo.grid[r][c];
+        if (gCell === activeEntry) {
+          if (r === r0 && c === c0) {
+            rowSlots.push({ c0: c, cell });
+          } else {
+            rowSlots.push({ c0: c, cell: createEmptyTableCell(cellWrap) });
+          }
+        } else if (gCell && gCell.r0 === r && gCell.c0 === c) {
+          rowSlots.push({ c0: c, cell: gCell.cell });
+        }
+      }
+      rowSlots.sort((a, b) => a.c0 - b.c0);
+      table.rows[r] = rowSlots.map(x => x.cell);
+    }
+    const gAfter = buildTableGrid(table);
+    const origAfter = gAfter.entries.find(e => e.cell === cell);
+    nextRef = origAfter ? { itemIdx, rowIdx: origAfter.rowIdx, cellIdx: origAfter.cellIdx } : { itemIdx, rowIdx: r0, cellIdx: 0 };
+    toastMsg = "Cell split";
+  } else {
+    return;
+  }
+
+  const nextDoc = itemsToDoc(items, doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  selectedTableRange = null;
+  activeTableCellRef = nextRef;
+
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    const keepQuiet = Boolean(activeRibbonTab && isTouchDevice());
+    focusTableCell(nextRef.itemIdx, nextRef.rowIdx, nextRef.cellIdx, false, !keepQuiet);
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  if (toastMsg) flash(toastMsg);
+}
+
+function applyTableCellAlignment(align) {
+  if (!VALID_ALIGNS.has(align)) return;
+  const ctx = getActiveTableContext();
+  if (!ctx) return;
+  let changed = false;
+  ctx.selectedEntries.forEach(en => {
+    if (en.cell.align !== align) {
+      en.cell.align = align;
+      changed = true;
+    }
+  });
+  if (!changed) {
+    syncFormatToolbarState();
+    return;
+  }
+  editorHistory.flush(() => captureEditorState());
+  const sel = getEffectiveFormatSelection();
+  const nextDoc = itemsToDoc(ctx.items, ctx.doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    if (!keepMenuQuiet && ctx.selectedEntries.length === 1) {
+      const ed = $("fullEditor");
+      if (ed) { try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); } }
+      setEditorSelectionOffsets(sel.start, sel.end);
+    }
+    syncKnownEditorState();
+    editorCount();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+}
+
+function applyTableCellValign(valign) {
+  if (!VALID_VALIGNS.has(valign)) return;
+  const ctx = getActiveTableContext();
+  if (!ctx) return;
+  let changed = false;
+  ctx.selectedEntries.forEach(en => {
+    if (en.cell.valign !== valign) {
+      en.cell.valign = valign;
+      changed = true;
+    }
+  });
+  if (!changed) {
+    syncFormatToolbarState();
+    return;
+  }
+  editorHistory.flush(() => captureEditorState());
+  const sel = getEffectiveFormatSelection();
+  const nextDoc = itemsToDoc(ctx.items, ctx.doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    if (!keepMenuQuiet && ctx.selectedEntries.length === 1) {
+      const ed = $("fullEditor");
+      if (ed) { try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); } }
+      setEditorSelectionOffsets(sel.start, sel.end);
+    }
+    syncKnownEditorState();
+    editorCount();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+}
+
+function toggleTableTextWrap(scope = "cell") {
+  const ctx = getActiveTableContext();
+  if (!ctx) return;
+  editorHistory.flush(() => captureEditorState());
+  let nextWrap;
+  if (scope === "table") {
+    const currentlyAllWrap = !tableHasNoWrapCell(ctx.table);
+    nextWrap = !currentlyAllWrap;
+    ctx.table.wrap = nextWrap;
+    for (let r = 0; r < ctx.table.rows.length; r++) {
+      for (let c = 0; c < ctx.table.rows[r].length; c++) {
+        ctx.table.rows[r][c].wrap = nextWrap;
+      }
+    }
+  } else {
+    const selCells = ctx.selectedEntries.map(e => e.cell);
+    const currentlyWrap = selCells.every(c => c.wrap !== false);
+    nextWrap = !currentlyWrap;
+    selCells.forEach(c => { c.wrap = nextWrap; });
+    ctx.table.wrap = !tableHasNoWrapCell(ctx.table);
+  }
+  const sel = getEffectiveFormatSelection();
+  const nextDoc = itemsToDoc(ctx.items, ctx.doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    if (!keepMenuQuiet && ctx.selectedEntries.length === 1) {
+      const ed = $("fullEditor");
+      if (ed) { try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); } }
+      setEditorSelectionOffsets(sel.start, sel.end);
+    }
+    syncKnownEditorState();
+    editorCount();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+  flash(scope === "table"
+    ? (nextWrap ? "Table text wrap: On" : "Table text wrap: Off")
+    : (nextWrap ? "Cell text wrap: On" : "Cell text wrap: Off"));
+}
+
+function handleTableKeydown(event) {
+  const ed = $("fullEditor");
+  if (!ed) return false;
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || sel.rangeCount === 0) return false;
+  const range = sel.getRangeAt(0);
+  const td = findTdElementFromNode(range.startContainer);
+  if (!td) return false;
+  const ref = readTdRef(td);
+  if (!ref) return false;
+  activeTableCellRef = ref;
+
+  if (event.key === "Tab") {
+    event.preventDefault();
+    const doc = extractEditorRichDoc();
+    const items = docToItems(doc);
+    const tbl = items[ref.itemIdx];
+    if (!tbl || tbl.type !== "table") return true;
+    const g = buildTableGrid(tbl);
+    const idx = g.entries.findIndex(e => e.rowIdx === ref.rowIdx && e.cellIdx === ref.cellIdx);
+    if (idx === -1) return true;
+    if (event.shiftKey) {
+      if (idx > 0) {
+        const prev = g.entries[idx - 1];
+        selectedTableRange = null;
+        focusTableCell(ref.itemIdx, prev.rowIdx, prev.cellIdx, true, true);
+      }
+    } else if (idx + 1 < g.entries.length) {
+      const next = g.entries[idx + 1];
+      selectedTableRange = null;
+      focusTableCell(ref.itemIdx, next.rowIdx, next.cellIdx, false, true);
+    } else {
+      // Tab on very last cell appends a new row below (MS Word behavior)
+      modifyTableStructure("rowBelow");
+    }
+    return true;
+  }
+
+  // Prevent Backspace at cell start or Delete at cell end from destroying table cells
+  if (range.collapsed && (event.key === "Backspace" || event.key === "Delete")) {
+    const entries = collectEditorBlockEntries();
+    const cellLines = entries.filter(e => e.tdEl === td);
+    if (cellLines.length) {
+      const off = domPositionToEditorOffset(entries, range.startContainer, range.startOffset);
+      if (event.key === "Backspace" && off <= cellLines[0].start) {
+        event.preventDefault();
+        return true;
+      }
+      if (event.key === "Delete" && off >= cellLines[cellLines.length - 1].end) {
+        event.preventDefault();
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function syncFormatToolbarState() {
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
   const doc = extractEditorRichDoc();
@@ -4545,6 +6056,7 @@ function syncFormatToolbarState() {
       selEl.value = String(nearest);
     }
   }
+  syncTableToolbarState(doc);
   syncActiveRulerMarkers();
 }
 
@@ -4557,6 +6069,45 @@ function applyEditorInlineFormat(prop, explicitValue) {
   clearPendingFormatSel();
   const doc = extractEditorRichDoc();
   const curInfo = inspectSelectionStyle(doc, sel.start, sel.end);
+
+  // Multi-cell table selection: format all text inside all selected cells
+  const tblCtx = getActiveTableContext(doc);
+  if (tblCtx && tblCtx.selectedEntries.length > 1) {
+    editorHistory.flush(() => captureEditorState());
+    let nextVal = explicitValue;
+    if (prop === "bold") nextVal = !curInfo.bold;
+    else if (prop === "italic") nextVal = !curInfo.italic;
+    else if (prop === "underline") nextVal = curInfo.underline === explicitValue ? null : explicitValue;
+    else if (prop === "size") {
+      const n = Number(explicitValue);
+      nextVal = (Number.isFinite(n) && n !== DEFAULT_DOC_SIZE_PT) ? Math.round(n) : null;
+    }
+    tblCtx.selectedEntries.forEach(en => {
+      if (en.cell.text.length > 0) {
+        en.cell.runs = mutateLocalRunsInRange(en.cell.text.length, en.cell.runs, 0, en.cell.text.length, st => ({
+          ...st,
+          [prop]: nextVal
+        }));
+      }
+    });
+    const nextDoc = itemsToDoc(tblCtx.items, doc.margins);
+    const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
+    editorTypingFormat = null;
+    isProgrammaticEdit = true;
+    try {
+      renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+      if (scroller) scroller.scrollTop = savedScroll;
+      syncKnownEditorState();
+      editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    syncFormatToolbarState();
+    return;
+  }
 
   if (sel.end > sel.start) {
     editorHistory.flush(() => captureEditorState());
@@ -4644,19 +6195,28 @@ function applyEditorAlignment(align) {
   flushPendingEditorCompositionUpgrade();
   const ed = $("fullEditor");
   if (!ed) return;
+
+  // If cursor is inside a table cell (or multi-cell selection), align the cell(s)
+  if (getActiveTableContext()) {
+    applyTableCellAlignment(align);
+    return;
+  }
+
   const sel = getEffectiveFormatSelection();
   clearPendingFormatSel();
   const doc = extractEditorRichDoc();
-  const paraRanges = getParagraphRanges(doc.text);
+  const items = docToItems(doc);
+  const map = computeItemsOffsetMap(items);
   let changed = false;
 
-  for (let p = 0; p < paraRanges.length; p++) {
-    const pr = paraRanges[p];
+  for (let ii = 0; ii < map.pRanges.length; ii++) {
+    const pr = map.pRanges[ii];
+    if (pr.type !== "p") continue;
     const intersects = (sel.end === sel.start)
       ? (sel.start >= pr.start && sel.start <= pr.end)
       : (pr.end >= sel.start && pr.start <= sel.end && !(pr.end === sel.start && pr.end < doc.text.length) && !(pr.start === sel.end));
-    if (intersects && doc.blocks[p].align !== align) {
-      doc.blocks[p].align = align;
+    if (intersects && pr.item.align !== align) {
+      pr.item.align = align;
       changed = true;
     }
   }
@@ -4669,12 +6229,13 @@ function applyEditorAlignment(align) {
   }
 
   editorHistory.flush(() => captureEditorState());
+  const nextDoc = itemsToDoc(items, doc.margins);
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
   const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
   isProgrammaticEdit = true;
   try {
-    renderEditorRichDoc(doc);
+    renderEditorRichDoc(nextDoc);
     if (scroller) scroller.scrollTop = savedScroll;
     if (keepMenuQuiet) {
       pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
@@ -4700,34 +6261,41 @@ function applyEditorLineRule(ruleKind) {
   flushPendingEditorCompositionUpgrade();
   const ed = $("fullEditor");
   if (!ed) return;
+  if (getActiveTableContext()) {
+    flash("Full-line rules apply to paragraphs outside tables");
+    return;
+  }
   const sel = getEffectiveFormatSelection();
   clearPendingFormatSel();
   const doc = extractEditorRichDoc();
-  const paraRanges = getParagraphRanges(doc.text);
+  const items = docToItems(doc);
+  const map = computeItemsOffsetMap(items);
   const touched = [];
 
-  for (let p = 0; p < paraRanges.length; p++) {
-    const pr = paraRanges[p];
+  for (let ii = 0; ii < map.pRanges.length; ii++) {
+    const pr = map.pRanges[ii];
+    if (pr.type !== "p") continue;
     const intersects = (sel.end === sel.start)
       ? (sel.start >= pr.start && sel.start <= pr.end)
       : (pr.end >= sel.start && pr.start <= sel.end && !(pr.end === sel.start && pr.end < doc.text.length) && !(pr.start === sel.end));
-    if (intersects) touched.push(p);
+    if (intersects) touched.push(pr.item);
   }
   if (!touched.length) return;
 
-  const allSame = touched.every(p => doc.blocks[p].rule === ruleKind);
+  const allSame = touched.every(it => it.rule === ruleKind);
   const nextRule = allSame ? null : ruleKind;
   for (let i = 0; i < touched.length; i++) {
-    doc.blocks[touched[i]].rule = nextRule;
+    touched[i].rule = nextRule;
   }
 
   editorHistory.flush(() => captureEditorState());
+  const nextDoc = itemsToDoc(items, doc.margins);
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
   const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
   isProgrammaticEdit = true;
   try {
-    renderEditorRichDoc(doc);
+    renderEditorRichDoc(nextDoc);
     if (scroller) scroller.scrollTop = savedScroll;
     if (keepMenuQuiet) {
       pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
@@ -4757,18 +6325,39 @@ function clearEditorSelectionFormat() {
   const doc = extractEditorRichDoc();
   editorTypingFormat = null;
 
-  const paraRanges = getParagraphRanges(doc.text);
-  for (let p = 0; p < paraRanges.length; p++) {
-    const pr = paraRanges[p];
-    const intersects = (sel.end === sel.start)
-      ? (sel.start >= pr.start && sel.start <= pr.end)
-      : (pr.end >= sel.start && pr.start <= sel.end && !(pr.end === sel.start && pr.end < doc.text.length) && !(pr.start === sel.end));
-    if (intersects) { doc.blocks[p] = normalizeBlockMeta(null); }
+  let nextDoc;
+  const tblCtx = getActiveTableContext(doc);
+  if (tblCtx && tblCtx.selectedEntries.length) {
+    if (tblCtx.selectedEntries.length > 1 || sel.end <= sel.start) {
+      tblCtx.selectedEntries.forEach(en => {
+        en.cell.align = "left";
+        en.cell.valign = "top";
+        en.cell.runs = [];
+      });
+      nextDoc = itemsToDoc(tblCtx.items, doc.margins);
+    } else {
+      tblCtx.activeEntry.cell.align = "left";
+      tblCtx.activeEntry.cell.valign = "top";
+      nextDoc = applyRunMutationToRange(itemsToDoc(tblCtx.items, doc.margins), sel.start, sel.end, () => ({ bold: false, italic: false, underline: null, size: null }));
+    }
+  } else {
+    const items = docToItems(doc);
+    const map = computeItemsOffsetMap(items);
+    for (let ii = 0; ii < map.pRanges.length; ii++) {
+      const pr = map.pRanges[ii];
+      if (pr.type !== "p") continue;
+      const intersects = (sel.end === sel.start)
+        ? (sel.start >= pr.start && sel.start <= pr.end)
+        : (pr.end >= sel.start && pr.start <= sel.end && !(pr.end === sel.start && pr.end < doc.text.length) && !(pr.start === sel.end));
+      if (intersects) {
+        Object.assign(pr.item, normalizeBlockMeta(null));
+      }
+    }
+    const baseDoc = itemsToDoc(items, doc.margins);
+    nextDoc = sel.end > sel.start
+      ? applyRunMutationToRange(baseDoc, sel.start, sel.end, () => ({ bold: false, italic: false, underline: null, size: null }))
+      : baseDoc;
   }
-
-  const nextDoc = sel.end > sel.start
-    ? applyRunMutationToRange(doc, sel.start, sel.end, () => ({ bold: false, italic: false, underline: null, size: null }))
-    : doc;
 
   editorHistory.flush(() => captureEditorState());
   const scroller = getEditorScroller();
@@ -4790,10 +6379,167 @@ function clearEditorSelectionFormat() {
   flash("Formatting cleared");
 }
 
+function convertTextChunkWithRuns(text, runs, fromField, localLatin) {
+  if (!text) return { text: "", runs: [], latin: [] };
+  const cleanRuns = normalizeRichRuns(runs, text.length);
+  const srcLat = fromField === "legacy_text" ? normalizeLatinSpans(localLatin, text.length) : [];
+  const outRuns = [];
+  const outLat = [];
+
+  const canBySegments = cleanRuns.length > 0 && cleanRuns.every(r => {
+    const sSafe = r.start === 0 || /\s/.test(text[r.start - 1]) || /\s/.test(text[r.start]);
+    const eSafe = r.end === text.length || /\s/.test(text[r.end - 1]) || /\s/.test(text[r.end]);
+    return sSafe && eSafe;
+  });
+
+  if (canBySegments) {
+    const pts = new Set([0, text.length]);
+    for (let i = 0; i < cleanRuns.length; i++) {
+      pts.add(cleanRuns[i].start);
+      pts.add(cleanRuns[i].end);
+    }
+    const sortedPts = Array.from(pts).sort((a, b) => a - b);
+    const segParts = [];
+    let segOutCursor = 0;
+    for (let i = 0; i < sortedPts.length - 1; i++) {
+      const segS = sortedPts[i];
+      const segE = sortedPts[i + 1];
+      if (segE <= segS) continue;
+      const segText = text.slice(segS, segE);
+      let segRun = null;
+      for (let j = 0; j < cleanRuns.length; j++) {
+        if (cleanRuns[j].start <= segS && cleanRuns[j].end >= segE) {
+          segRun = cleanRuns[j];
+          break;
+        }
+      }
+      let convSeg = "";
+      if (/^[ \t\n]+$/.test(segText)) {
+        convSeg = segText;
+      } else if (fromField === "legacy_text") {
+        const segLat = [];
+        for (let j = 0; j < srcLat.length; j++) {
+          if (srcLat[j][1] <= segS) continue;
+          if (srcLat[j][0] >= segE) break;
+          segLat.push([Math.max(0, srcLat[j][0] - segS), Math.min(segText.length, srcLat[j][1] - segS)]);
+        }
+        convSeg = convertDevlysToUnicodeWithSpans(segText, segLat);
+      } else {
+        const res = convertUnicodeToDevlysWithSpans(segText);
+        convSeg = res.text;
+        for (let j = 0; j < res.spans.length; j++) {
+          outLat.push([segOutCursor + res.spans[j][0], segOutCursor + res.spans[j][1]]);
+        }
+      }
+      if (segRun && convSeg.length > 0) {
+        outRuns.push({
+          start: segOutCursor,
+          end: segOutCursor + convSeg.length,
+          bold: segRun.bold,
+          italic: segRun.italic,
+          underline: segRun.underline,
+          size: segRun.size
+        });
+      }
+      segParts.push(convSeg);
+      segOutCursor += convSeg.length;
+    }
+    const outText = segParts.join("");
+    return { text: outText, runs: normalizeRichRuns(outRuns, outText.length), latin: normalizeLatinSpans(outLat, outText.length) };
+  }
+
+  let convText = "";
+  if (fromField === "legacy_text") {
+    convText = convertDevlysToUnicodeWithSpans(text, srcLat);
+  } else {
+    const res = convertUnicodeToDevlysWithSpans(text);
+    convText = res.text;
+    for (let i = 0; i < res.spans.length; i++) outLat.push(res.spans[i]);
+  }
+  if (cleanRuns.length > 0 && text.length > 0 && convText.length > 0) {
+    const ratio = convText.length / text.length;
+    for (let i = 0; i < cleanRuns.length; i++) {
+      const r = cleanRuns[i];
+      const ms = Math.max(0, Math.min(convText.length, Math.round(r.start * ratio)));
+      const me = Math.max(ms, Math.min(convText.length, Math.round(r.end * ratio)));
+      if (me > ms) {
+        outRuns.push({ start: ms, end: me, bold: r.bold, italic: r.italic, underline: r.underline, size: r.size });
+      }
+    }
+  }
+  return { text: convText, runs: normalizeRichRuns(outRuns, convText.length), latin: normalizeLatinSpans(outLat, convText.length) };
+}
+
 function convertRichDocScript(doc, fromField, latinSpans) {
   const norm = normalizeRichDoc(doc);
-  const paraRanges = getParagraphRanges(norm.text);
   const srcLatin = fromField === "legacy_text" ? normalizeLatinSpans(latinSpans, norm.text.length) : [];
+
+  if (docHasTables(norm)) {
+    const items = docToItems(norm);
+    const map = computeItemsOffsetMap(items);
+    const outItems = [];
+    const outLatinSpans = [];
+    let outOffset = 0;
+    let cellMapCursor = 0;
+
+    const extractLocalLatin = (gStart, gEnd) => {
+      const loc = [];
+      for (let i = 0; i < srcLatin.length; i++) {
+        if (srcLatin[i][1] <= gStart) continue;
+        if (srcLatin[i][0] >= gEnd) break;
+        loc.push([Math.max(0, srcLatin[i][0] - gStart), Math.min(gEnd - gStart, srcLatin[i][1] - gStart)]);
+      }
+      return loc;
+    };
+
+    for (let ii = 0; ii < items.length; ii++) {
+      if (ii > 0) outOffset += 1;
+      const it = items[ii];
+      if (it.type === "table") {
+        const outRows = [];
+        for (let ri = 0; ri < it.rows.length; ri++) {
+          if (ri > 0) outOffset += 1;
+          const row = it.rows[ri];
+          const outRow = [];
+          for (let ci = 0; ci < row.length; ci++) {
+            if (ci > 0) outOffset += 1;
+            const cell = row[ci];
+            const cMap = map.cellRanges[cellMapCursor++];
+            const locLat = cMap ? extractLocalLatin(cMap.start, cMap.end) : [];
+            const conv = convertTextChunkWithRuns(cell.text, cell.runs, fromField, locLat);
+            for (let k = 0; k < conv.latin.length; k++) {
+              outLatinSpans.push([outOffset + conv.latin[k][0], outOffset + conv.latin[k][1]]);
+            }
+            outRow.push({
+              ...cell,
+              text: conv.text,
+              runs: conv.runs
+            });
+            outOffset += conv.text.length;
+          }
+          outRows.push(outRow);
+        }
+        outItems.push({ type: "table", wrap: it.wrap, rows: outRows });
+      } else {
+        const pr = map.pRanges[ii];
+        const locLat = pr ? extractLocalLatin(pr.start, pr.end) : [];
+        const conv = convertTextChunkWithRuns(it.text, it.runs, fromField, locLat);
+        for (let k = 0; k < conv.latin.length; k++) {
+          outLatinSpans.push([outOffset + conv.latin[k][0], outOffset + conv.latin[k][1]]);
+        }
+        outItems.push({ ...it, text: conv.text, runs: conv.runs });
+        outOffset += conv.text.length;
+      }
+    }
+
+    const outDoc = itemsToDoc(outItems, norm.margins);
+    return {
+      doc: outDoc,
+      latinSpans: normalizeLatinSpans(outLatinSpans, outDoc.text.length)
+    };
+  }
+
+  const paraRanges = getParagraphRanges(norm.text);
   const outParas = [];
   const outBlocks = [];
   const outRuns = [];
@@ -4810,7 +6556,6 @@ function convertRichDocScript(doc, fromField, latinSpans) {
       continue;
     }
 
-    // Collect runs belonging to this paragraph
     const paraRuns = [];
     for (let i = 0; i < norm.runs.length; i++) {
       const r = norm.runs[i];
@@ -4826,7 +6571,6 @@ function convertRichDocScript(doc, fromField, latinSpans) {
       });
     }
 
-    // Collect paragraph-local latinSpans if converting from legacy
     const paraLatin = [];
     for (let i = 0; i < srcLatin.length; i++) {
       const s = srcLatin[i][0];
@@ -4836,110 +6580,23 @@ function convertRichDocScript(doc, fromField, latinSpans) {
       paraLatin.push([Math.max(0, s - pr.start), Math.min(pr.text.length, e - pr.start)]);
     }
 
-    // Check whether all inline run boundaries sit safely at paragraph edges or whitespace
-    const canConvertBySegments = paraRuns.length > 0 && paraRuns.every(r => {
-      const sSafe = r.start === 0 || /\s/.test(pr.text[r.start - 1]) || /\s/.test(pr.text[r.start]);
-      const eSafe = r.end === pr.text.length || /\s/.test(pr.text[r.end - 1]) || /\s/.test(pr.text[r.end]);
-      return sSafe && eSafe;
-    });
-
-    let convPara = "";
-    if (canConvertBySegments) {
-      // Exact segment-by-segment conversion preserves bold/italic/underline/font-size with zero offset drift
-      const pts = new Set([0, pr.text.length]);
-      for (let i = 0; i < paraRuns.length; i++) {
-        pts.add(paraRuns[i].start);
-        pts.add(paraRuns[i].end);
-      }
-      const sortedPts = Array.from(pts).sort((a, b) => a - b);
-      const segParts = [];
-      let segOutCursor = 0;
-
-      for (let i = 0; i < sortedPts.length - 1; i++) {
-        const segS = sortedPts[i];
-        const segE = sortedPts[i + 1];
-        if (segE <= segS) continue;
-        const segText = pr.text.slice(segS, segE);
-
-        let segRun = null;
-        for (let j = 0; j < paraRuns.length; j++) {
-          if (paraRuns[j].start <= segS && paraRuns[j].end >= segE) {
-            segRun = paraRuns[j];
-            break;
-          }
-        }
-
-        let convSeg = "";
-        if (/^[ \t]+$/.test(segText)) {
-          convSeg = segText;
-        } else if (fromField === "legacy_text") {
-          const segLatin = [];
-          for (let j = 0; j < paraLatin.length; j++) {
-            const ls = paraLatin[j][0];
-            const le = paraLatin[j][1];
-            if (le <= segS) continue;
-            if (ls >= segE) break;
-            segLatin.push([Math.max(0, ls - segS), Math.min(segText.length, le - segS)]);
-          }
-          convSeg = convertDevlysToUnicodeWithSpans(segText, segLatin);
-        } else {
-          const res = convertUnicodeToDevlysWithSpans(segText);
-          convSeg = res.text;
-          for (let j = 0; j < res.spans.length; j++) {
-            outLatinSpans.push([outOffset + segOutCursor + res.spans[j][0], outOffset + segOutCursor + res.spans[j][1]]);
-          }
-        }
-
-        if (segRun && convSeg.length > 0) {
-          outRuns.push({
-            start: outOffset + segOutCursor,
-            end: outOffset + segOutCursor + convSeg.length,
-            bold: segRun.bold,
-            italic: segRun.italic,
-            underline: segRun.underline,
-            size: segRun.size
-          });
-        }
-        segParts.push(convSeg);
-        segOutCursor += convSeg.length;
-      }
-      convPara = segParts.join("");
-    } else {
-      let convParaLatin = [];
-      if (fromField === "legacy_text") {
-        convPara = convertDevlysToUnicodeWithSpans(pr.text, paraLatin);
-      } else {
-        const res = convertUnicodeToDevlysWithSpans(pr.text);
-        convPara = res.text;
-        convParaLatin = res.spans;
-      }
-
-      for (let i = 0; i < convParaLatin.length; i++) {
-        outLatinSpans.push([outOffset + convParaLatin[i][0], outOffset + convParaLatin[i][1]]);
-      }
-
-      if (paraRuns.length > 0 && pr.text.length > 0 && convPara.length > 0) {
-        const ratio = convPara.length / pr.text.length;
-        for (let i = 0; i < paraRuns.length; i++) {
-          const r = paraRuns[i];
-          const ms = Math.max(0, Math.min(convPara.length, Math.round(r.start * ratio)));
-          const me = Math.max(ms, Math.min(convPara.length, Math.round(r.end * ratio)));
-          if (me > ms) {
-            outRuns.push({
-              start: outOffset + ms,
-              end: outOffset + me,
-              bold: r.bold,
-              italic: r.italic,
-              underline: r.underline,
-              size: r.size
-            });
-          }
-        }
-      }
+    const conv = convertTextChunkWithRuns(pr.text, paraRuns, fromField, paraLatin);
+    for (let i = 0; i < conv.latin.length; i++) {
+      outLatinSpans.push([outOffset + conv.latin[i][0], outOffset + conv.latin[i][1]]);
     }
-
-    outParas.push(convPara);
-    outOffset += convPara.length + 1;
+    for (let i = 0; i < conv.runs.length; i++) {
+      const r = conv.runs[i];
+      outRuns.push({
+        start: outOffset + r.start,
+        end: outOffset + r.end,
+        bold: r.bold,
+        italic: r.italic,
+        underline: r.underline,
+        size: r.size
+      });
+    }
+    outParas.push(conv.text);
+    outOffset += conv.text.length + 1;
   }
 
   const outText = outParas.join("\n");
@@ -4947,6 +6604,24 @@ function convertRichDocScript(doc, fromField, latinSpans) {
     doc: normalizeRichDoc({ text: outText, blocks: outBlocks, runs: outRuns, margins: norm.margins }, outText),
     latinSpans: normalizeLatinSpans(outLatinSpans, outText.length)
   };
+}
+
+function serializeRunsForPdf(text, globalStart, runs, cleanLatin) {
+  const segs = splitParagraphIntoStyledRuns(text, globalStart, runs, cleanLatin);
+  const out = [];
+  for (let k = 0; k < segs.length; k++) {
+    const seg = segs[k];
+    const st = seg.style;
+    if (isDefaultRunStyle(st) && !seg.isLatin) continue;
+    const item = { s: seg.start, e: seg.end };
+    if (st.bold) item.b = true;
+    if (st.italic) item.i = true;
+    if (st.underline) item.u = st.underline;
+    if (st.size != null) item.sz = st.size;
+    if (seg.isLatin) item.lat = true;
+    out.push(item);
+  }
+  return out;
 }
 
 function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
@@ -4960,20 +6635,7 @@ function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
   for (let p = 0; p < paraRanges.length; p++) {
     const pr = paraRanges[p];
     const blk = normalizeBlockMeta(doc.blocks[p]);
-    const segs = splitParagraphIntoStyledRuns(pr.text, pr.start, doc.runs, cleanLatin);
-    const runs = [];
-    for (let k = 0; k < segs.length; k++) {
-      const seg = segs[k];
-      const st = seg.style;
-      if (isDefaultRunStyle(st) && !seg.isLatin) continue;
-      const item = { s: seg.start, e: seg.end };
-      if (st.bold) item.b = true;
-      if (st.italic) item.i = true;
-      if (st.underline) item.u = st.underline;
-      if (st.size != null) item.sz = st.size;
-      if (seg.isLatin) item.lat = true;
-      runs.push(item);
-    }
+    const runs = serializeRunsForPdf(pr.text, pr.start, doc.runs, cleanLatin);
     const obj = { text: pr.text, align: blk.align, runs };
     if (blk.rule) obj.rule = blk.rule;
     if (blk.indentLeft) obj.il = blk.indentLeft;
@@ -4982,7 +6644,64 @@ function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
     if (blk.spaceBefore) obj.sb = blk.spaceBefore;
     blocks[p] = obj;
   }
-  return { baseSizePt: DEFAULT_DOC_SIZE_PT, devlysOptical: devlysOpticalScale, margins: normalizeDocMargins(doc.margins), blocks };
+
+  const payload = {
+    baseSizePt: DEFAULT_DOC_SIZE_PT,
+    devlysOptical: devlysOpticalScale,
+    margins: normalizeDocMargins(doc.margins),
+    blocks
+  };
+
+  if (docHasTables(doc)) {
+    const items = docToItems(doc);
+    const map = computeItemsOffsetMap(items);
+    const pdfItems = [];
+    let cellIdx = 0;
+    for (let ii = 0; ii < items.length; ii++) {
+      const it = items[ii];
+      if (it.type === "table") {
+        const rows = [];
+        for (let ri = 0; ri < it.rows.length; ri++) {
+          const row = it.rows[ri];
+          const pdfRow = [];
+          for (let ci = 0; ci < row.length; ci++) {
+            const cell = row[ci];
+            const cMap = map.cellRanges[cellIdx++];
+            const cGlobalStart = cMap ? cMap.start : 0;
+            pdfRow.push({
+              text: cell.text,
+              align: cell.align,
+              valign: cell.valign,
+              wrap: cell.wrap,
+              colspan: cell.colspan,
+              rowspan: cell.rowspan,
+              runs: serializeRunsForPdf(cell.text, cGlobalStart, map.runs, cleanLatin)
+            });
+          }
+          rows.push(pdfRow);
+        }
+        pdfItems.push({ type: "table", wrap: it.wrap, hasNowrap: tableHasNoWrapCell(it), rows });
+      } else {
+        const pr = map.pRanges[ii];
+        const blk = normalizeBlockMeta(it);
+        const obj = {
+          type: "p",
+          text: it.text,
+          align: blk.align,
+          runs: serializeRunsForPdf(it.text, pr ? pr.start : 0, map.runs, cleanLatin)
+        };
+        if (blk.rule) obj.rule = blk.rule;
+        if (blk.indentLeft) obj.il = blk.indentLeft;
+        if (blk.firstIndent) obj.fi = blk.firstIndent;
+        if (blk.indentRight) obj.ir = blk.indentRight;
+        if (blk.spaceBefore) obj.sb = blk.spaceBefore;
+        pdfItems.push(obj);
+      }
+    }
+    payload.items = pdfItems;
+  }
+
+  return payload;
 }
 
 function sliceRichDoc(doc, start, end, latinSpans = []) {
@@ -5048,13 +6767,10 @@ function sliceRichDoc(doc, start, end, latinSpans = []) {
 
 function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans, options = {}) {
   const norm = normalizeRichDoc(doc);
-  if (!norm.text) return null;
+  if (!norm.text && !docHasTables(norm)) return null;
   const cleanLatin = isLegacy ? normalizeLatinSpans(latinSpans, norm.text.length) : [];
   const forceRich = Boolean(options && options.forceRich);
   if (!forceRich && !hasRichFormatting(norm) && !cleanLatin.length) return null;
-
-  const paraRanges = getParagraphRanges(norm.text);
-  const isInlineFrag = Boolean(options && options.inlineFragment && paraRanges.length === 1);
 
   const renderRunHtml = (seg, isLineStart) => {
     const styles = [];
@@ -5079,6 +6795,91 @@ function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans, options = {}) {
     if (seg.style.bold) chunk = `<b>${chunk}</b>`;
     return `<span style="${styles.join(";")};" data-sz="${pt}"${seg.style.underline ? ` data-u="${seg.style.underline}"` : ""}>${chunk}</span>`;
   };
+
+  if (docHasTables(norm)) {
+    const items = docToItems(norm);
+    const map = computeItemsOffsetMap(items);
+    const htmlParts = [];
+    let cellIdx = 0;
+
+    for (let ii = 0; ii < items.length; ii++) {
+      const it = items[ii];
+      if (it.type === "table") {
+        const hasNoWrap = tableHasNoWrapCell(it);
+        const tLayout = hasNoWrap ? "auto" : "fixed";
+        const rowHtmls = [];
+        for (let ri = 0; ri < it.rows.length; ri++) {
+          const row = it.rows[ri];
+          const tdHtmls = [];
+          for (let ci = 0; ci < row.length; ci++) {
+            const cell = row[ci];
+            const cMap = map.cellRanges[cellIdx++];
+            const cGlobalStart = cMap ? cMap.start : 0;
+            const cLines = cell.text.split("\n");
+            let locOff = 0;
+            const lineHtmls = [];
+            for (let li = 0; li < cLines.length; li++) {
+              const lt = cLines[li];
+              let inner = "";
+              if (lt.length > 0) {
+                const segs = splitParagraphIntoStyledRuns(lt, cGlobalStart + locOff, map.runs, cleanLatin);
+                for (let k = 0; k < segs.length; k++) inner += renderRunHtml(segs[k], k === 0);
+              }
+              lineHtmls.push(inner || "&nbsp;");
+              locOff += lt.length + 1;
+            }
+            const tdStyles = [
+              "border:0.75pt solid #000000",
+              "padding:3.5pt 5pt",
+              `text-align:${cell.align}`,
+              `vertical-align:${cell.valign}`,
+              `white-space:${cell.wrap ? "pre-wrap" : "pre"}`,
+              cell.wrap ? "overflow-wrap:break-word" : "overflow-wrap:normal"
+            ];
+            const tdAttrs = [
+              `style="${tdStyles.join(";")};"`,
+              `data-align="${cell.align}"`,
+              `data-valign="${cell.valign}"`,
+              `data-wrap="${cell.wrap ? "1" : "0"}"`
+            ];
+            if (cell.colspan > 1) tdAttrs.push(`colspan="${cell.colspan}"`);
+            if (cell.rowspan > 1) tdAttrs.push(`rowspan="${cell.rowspan}"`);
+            tdHtmls.push(`<td ${tdAttrs.join(" ")}>${lineHtmls.join("<br>")}</td>`);
+          }
+          rowHtmls.push(`<tr>${tdHtmls.join("")}</tr>`);
+        }
+        htmlParts.push(`<table style="width:100%;border-collapse:collapse;table-layout:${tLayout};margin:4pt 0;" data-wrap="${it.wrap ? "1" : "0"}"><tbody>${rowHtmls.join("")}</tbody></table>`);
+        continue;
+      }
+
+      const pr = map.pRanges[ii];
+      const pStart = pr ? pr.start : 0;
+      const blk = normalizeBlockMeta(it);
+      const segs = splitParagraphIntoStyledRuns(it.text, pStart, map.runs, cleanLatin);
+      let inner = "";
+      for (let k = 0; k < segs.length; k++) inner += renderRunHtml(segs[k], k === 0);
+      const mTop = blk.spaceBefore ? `${blk.spaceBefore}pt` : "0";
+      const mRight = blk.indentRight ? `${blk.indentRight}pt` : "0";
+      const mBottom = blk.rule ? "3.2pt" : "0";
+      const mLeft = blk.indentLeft ? `${blk.indentLeft}pt` : "0";
+      const pStyles = [`margin:${mTop} ${mRight} ${mBottom} ${mLeft}`, `text-align:${blk.align}`];
+      if (blk.firstIndent) pStyles.push(`text-indent:${blk.firstIndent}pt`);
+      if (blk.rule === "double") pStyles.push("line-height:1.22", "padding-bottom:0.5pt", "border-bottom:2.6pt double #000000");
+      else if (blk.rule === "single") pStyles.push("line-height:1.22", "padding-bottom:0.5pt", "border-bottom:0.85pt solid #000000");
+      else pStyles.push(`line-height:${isLegacy ? +(UNICODE_EDITOR_LINE_HEIGHT / devlysOpticalScale).toFixed(3) : UNICODE_EDITOR_LINE_HEIGHT}`);
+      const attrs = [`style="${pStyles.join(";")};"`, `data-align="${blk.align}"`];
+      if (blk.rule) attrs.push(`data-rule="${blk.rule}"`);
+      if (blk.indentLeft) attrs.push(`data-il="${blk.indentLeft}"`);
+      if (blk.firstIndent) attrs.push(`data-fi="${blk.firstIndent}"`);
+      if (blk.indentRight) attrs.push(`data-ir="${blk.indentRight}"`);
+      if (blk.spaceBefore) attrs.push(`data-sb="${blk.spaceBefore}"`);
+      htmlParts.push(`<p ${attrs.join(" ")}>${inner || "&nbsp;"}</p>`);
+    }
+    return `<!--StartFragment-->${htmlParts.join("")}<!--EndFragment-->`;
+  }
+
+  const paraRanges = getParagraphRanges(norm.text);
+  const isInlineFrag = Boolean(options && options.inlineFragment && paraRanges.length === 1);
 
   if (isInlineFrag) {
     const pr = paraRanges[0];
@@ -5157,15 +6958,6 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
   const BLOCK_TAGS = new Set(["DIV", "P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "PRE"]);
   const SKIP_TAGS = new Set(["STYLE", "SCRIPT", "META", "LINK", "TITLE", "HEAD", "NOSCRIPT"]);
 
-  const blocks = [];
-  let curBlock = null;
-  let hasExplicitBlocks = false;
-
-  const startBlk = meta => {
-    curBlock = { meta: normalizeBlockMeta(meta), segments: [] };
-    blocks.push(curBlock);
-  };
-
   const readHtmlBlockMeta = el => {
     const align = readBlockAlign(el);
     let rule = readBlockRule(el);
@@ -5198,6 +6990,103 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
     return st;
   };
 
+  const parseHtmlTableNode = tableEl => {
+    const trs = tableEl.querySelectorAll(":scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr");
+    const rows = [];
+    let anyNoWrap = false;
+    for (let ri = 0; ri < trs.length; ri++) {
+      const tds = trs[ri].querySelectorAll(":scope > td, :scope > th");
+      if (!tds.length) continue;
+      const rowCells = [];
+      for (let ci = 0; ci < tds.length; ci++) {
+        const td = tds[ci];
+        const align = readBlockAlign(td);
+        const valign = readCellValign(td);
+        const wrap = readCellWrap(td);
+        if (!wrap) anyNoWrap = true;
+        const colspan = Math.max(1, Math.min(12, parseInt(td.getAttribute("colspan") || "1", 10) || 1));
+        const rowspan = Math.max(1, Math.min(30, parseInt(td.getAttribute("rowspan") || "1", 10) || 1));
+        const cellLines = [];
+        let curL = null;
+        const startL = () => { curL = []; cellLines.push(curL); };
+        const walkCell = (n, inh) => {
+          if (n.nodeType === 3) {
+            const t = (n.nodeValue || "").replace(/\r\n?/g, "\n").replace(/\u200B/g, "").replace(/\u00A0/g, " ").replace(/\t/g, "    ");
+            if (!t) return;
+            if (!curL) startL();
+            curL.push({ text: t, style: { ...inh } });
+            return;
+          }
+          if (n.nodeType !== 1) return;
+          const tg = n.tagName.toUpperCase();
+          if (SKIP_TAGS.has(tg)) return;
+          if (tg === "BR") { startL(); return; }
+          const nSt = readHtmlInlineStyle(n, inh);
+          if (BLOCK_TAGS.has(tg)) {
+            startL();
+            for (let c = n.firstChild; c; c = c.nextSibling) walkCell(c, nSt);
+            curL = null;
+            return;
+          }
+          for (let c = n.firstChild; c; c = c.nextSibling) walkCell(c, nSt);
+        };
+        const tdBase = readHtmlInlineStyle(td, { bold: td.tagName.toUpperCase() === "TH", italic: false, underline: null, size: null });
+        for (let c = td.firstChild; c; c = c.nextSibling) walkCell(c, tdBase);
+        const lTexts = [];
+        const cRuns = [];
+        let cOff = 0;
+        for (let li = 0; li < cellLines.length; li++) {
+          let lt = "";
+          const segs = cellLines[li];
+          for (let s = 0; s < segs.length; s++) {
+            const st = cOff;
+            lt += segs[s].text;
+            cOff += segs[s].text.length;
+            if (!isDefaultRunStyle(segs[s].style)) {
+              cRuns.push({ start: st, end: cOff, bold: segs[s].style.bold, italic: segs[s].style.italic, underline: segs[s].style.underline, size: segs[s].style.size });
+            }
+          }
+          if (lt === " " && segs.length === 1 && !cRuns.length) { lt = ""; cOff -= 1; }
+          lTexts.push(lt);
+          if (li < cellLines.length - 1) cOff += 1;
+        }
+        const cellText = lTexts.join("\n");
+        rowCells.push(normalizeTableCell({ text: cellText, align, valign, wrap, colspan, rowspan, runs: cRuns }));
+      }
+      if (rowCells.length) rows.push(rowCells);
+    }
+    if (!rows.length) return null;
+    return { type: "table", wrap: !anyNoWrap, rows };
+  };
+
+  const outItems = [];
+  let curBlock = null;
+  let hasExplicitBlocks = false;
+
+  const flushCurBlock = () => {
+    if (!curBlock) return;
+    let pTxt = "";
+    const pRuns = [];
+    let off = 0;
+    for (let j = 0; j < curBlock.segments.length; j++) {
+      const seg = curBlock.segments[j];
+      const segStart = off;
+      pTxt += seg.text;
+      off += seg.text.length;
+      if (!isDefaultRunStyle(seg.style)) {
+        pRuns.push({ start: segStart, end: off, bold: seg.style.bold, italic: seg.style.italic, underline: seg.style.underline, size: seg.style.size });
+      }
+    }
+    if (pTxt === " " && curBlock.segments.length === 1 && !pRuns.length) pTxt = "";
+    outItems.push({ type: "p", text: pTxt, ...curBlock.meta, runs: normalizeRichRuns(pRuns, pTxt.length) });
+    curBlock = null;
+  };
+
+  const startBlk = meta => {
+    flushCurBlock();
+    curBlock = { meta: normalizeBlockMeta(meta), segments: [] };
+  };
+
   const walk = (node, inhStyle) => {
     if (node.nodeType === 3) {
       const txt = (node.nodeValue || "").replace(/\r\n?/g, "\n").replace(/\u200B/g, "").replace(/\u00A0/g, " ");
@@ -5209,9 +7098,15 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
     if (node.nodeType !== 1) return;
     const tag = node.tagName.toUpperCase();
     if (SKIP_TAGS.has(tag)) return;
+    if (tag === "TABLE") {
+      flushCurBlock();
+      hasExplicitBlocks = true;
+      const tbl = parseHtmlTableNode(node);
+      if (tbl) outItems.push(tbl);
+      return;
+    }
     if (tag === "BR") {
-      if (!curBlock) startBlk(null);
-      else startBlk(curBlock.meta);
+      startBlk(curBlock ? curBlock.meta : null);
       return;
     }
     if (BLOCK_TAGS.has(tag)) {
@@ -5220,7 +7115,7 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
       const nextSt = readHtmlInlineStyle(node, inhStyle);
       startBlk(meta);
       for (let c = node.firstChild; c; c = c.nextSibling) walk(c, nextSt);
-      curBlock = null;
+      flushCurBlock();
       return;
     }
     const nextSt = readHtmlInlineStyle(node, inhStyle);
@@ -5229,44 +7124,11 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
 
   const baseSt = { bold: false, italic: false, underline: null, size: null };
   for (let c = root.firstChild; c; c = c.nextSibling) walk(c, baseSt);
-  if (!blocks.length) return null;
+  flushCurBlock();
+  if (!outItems.length) return null;
 
-  const textParts = [];
-  const outBlocks = [];
-  const rawRuns = [];
-  let off = 0;
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
-    let pTxt = "";
-    for (let j = 0; j < b.segments.length; j++) {
-      const seg = b.segments[j];
-      const segStart = off;
-      pTxt += seg.text;
-      off += seg.text.length;
-      if (!isDefaultRunStyle(seg.style)) {
-        rawRuns.push({
-          start: segStart,
-          end: off,
-          bold: seg.style.bold,
-          italic: seg.style.italic,
-          underline: seg.style.underline,
-          size: seg.style.size
-        });
-      }
-    }
-    // Single nbsp placeholder from empty <p>&nbsp;</p> -> empty line
-    if (pTxt === " " && b.segments.length === 1 && !rawRuns.length) {
-      pTxt = "";
-      off -= 1;
-    }
-    textParts.push(pTxt);
-    outBlocks.push(b.meta);
-    if (i < blocks.length - 1) off += 1;
-  }
-
-  const text = textParts.join("\n");
-  if (!text) return null;
-  const doc = normalizeRichDoc({ text, blocks: outBlocks, runs: rawRuns }, text);
+  const doc = itemsToDoc(outItems);
+  if (!doc.text && !docHasTables(doc)) return null;
   if (!hasRichFormatting(doc)) return null;
   return { doc, hasExplicitBlocks };
 }
@@ -5276,6 +7138,52 @@ function insertRichDocIntoEditor(baseDoc, start, end, pastedDoc, applyBlockMeta 
   const normIns = normalizeRichDoc(pastedDoc);
   const s = Math.max(0, Math.min(normBase.text.length, start));
   const e = Math.max(s, Math.min(normBase.text.length, end));
+
+  // If either base or pasted doc contains tables, splice at the structured items level
+  if (docHasTables(normBase) || docHasTables(normIns)) {
+    const baseItems = docToItems(normBase);
+    const insItems = docToItems(normIns);
+    const map = computeItemsOffsetMap(baseItems);
+
+    // Pasting plain/inline rich text inside a single table cell
+    if (!docHasTables(normIns)) {
+      for (let k = 0; k < map.cellRanges.length; k++) {
+        const cr = map.cellRanges[k];
+        if (s >= cr.start && e <= cr.end) {
+          const repTxt = normIns.text.replace(/\t/g, "    ");
+          const spliced = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, s - cr.start, e - cr.start, repTxt);
+          const mergedRuns = spliced.runs.slice();
+          for (let r = 0; r < normIns.runs.length; r++) {
+            const rn = normIns.runs[r];
+            mergedRuns.push({ start: (s - cr.start) + rn.start, end: (s - cr.start) + rn.end, bold: rn.bold, italic: rn.italic, underline: rn.underline, size: rn.size });
+          }
+          cr.cell.text = spliced.text;
+          cr.cell.runs = normalizeRichRuns(mergedRuns, spliced.text.length);
+          return itemsToDoc(baseItems, normBase.margins);
+        }
+      }
+    }
+
+    // Splice items (tables + paragraphs) at paragraph insertion point
+    let insertAt = baseItems.length;
+    for (let ii = 0; ii < map.pRanges.length; ii++) {
+      const pr = map.pRanges[ii];
+      if (s >= pr.start && s <= pr.end) {
+        if (pr.type === "p" && pr.item.text === "" && s === pr.start && e === pr.end) {
+          baseItems.splice(ii, 1, ...insItems);
+          insertAt = -1;
+        } else {
+          insertAt = ii + 1;
+        }
+        break;
+      }
+    }
+    if (insertAt !== -1) {
+      baseItems.splice(insertAt, 0, ...insItems);
+    }
+    return itemsToDoc(baseItems, normBase.margins);
+  }
+
   const nextText = normBase.text.slice(0, s) + normIns.text + normBase.text.slice(e);
   const delta = normIns.text.length - (e - s);
 
@@ -5684,7 +7592,8 @@ function setRibbonTab(tabName) {
     file:   { tab: $("ribbonTabFile"),   panel: $("ribbonPanelFile") },
     edit:   { tab: $("ribbonTabEdit"),   panel: $("ribbonPanelEdit") },
     font:   { tab: $("ribbonTabFont"),   panel: $("ribbonPanelFont") },
-    para:   { tab: $("ribbonTabPara"),   panel: $("ribbonPanelPara") },
+    para:      { tab: $("ribbonTabPara"),      panel: $("ribbonPanelPara") },
+    table:     { tab: $("ribbonTabTable"),     panel: $("ribbonPanelTable") },
     layout:    { tab: $("ribbonTabLayout"),    panel: $("ribbonPanelLayout") },
     view:      { tab: $("ribbonTabView"),      panel: $("ribbonPanelView") },
     templates: { tab: $("ribbonTabTemplates"), panel: $("ribbonPanelTemplates") }
@@ -5720,7 +7629,7 @@ function setRibbonTab(tabName) {
       syncMarginControlsUI();
       syncActiveRulerMarkers();
     }
-    if (next === "font" || next === "para") {
+    if (next === "font" || next === "para" || next === "table") {
       syncFormatToolbarState();
     }
     if (next === "templates") {
@@ -6891,6 +8800,9 @@ function applyEditorSnapshot(snap, message, fromKeyboard = false) {
   const shouldFocus = shouldRestoreFocusOnUndo(true, fromKeyboard);
   preComposeEditorState = null;
   editorTypingFormat = null;
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  tableDragAnchor = null;
   isProgrammaticEdit = true;
   try {
     const fullEditor = $("fullEditor");
@@ -7679,7 +9591,7 @@ function openSaveModal(context = "main") {
   if (!overlay) return;
   if (context === "editor") {
     flushPendingEditorCompositionUpgrade();
-    if (!$("fullEditor") || !getEditorText().trim()) {
+    if (!$("fullEditor") || (!getEditorText().trim() && !$("fullEditor").querySelector(".ed-table"))) {
       flash("Nothing to save");
       return;
     }
@@ -7794,6 +9706,39 @@ function applyDynamicPrintMarginsCSS(marginsPt) {
     ` html.printing-pdf #printSurface { width: ${contentWmm}mm !important; padding: ${iosT}mm ${iosR}mm 0 ${iosL}mm !important; } }`;
 }
 
+function appendPdfStyledText(container, text, runs, isLegacy) {
+  if (!text) {
+    container.appendChild(document.createTextNode("\u00A0"));
+    return;
+  }
+  const runList = runs || [];
+  let cursor = 0;
+  for (let i = 0; i < runList.length; i++) {
+    const r = runList[i];
+    if (r.s > cursor) {
+      container.appendChild(document.createTextNode(text.slice(cursor, r.s)));
+    }
+    const span = document.createElement("span");
+    span.className = r.lat ? "pdf-run latin-run" : "pdf-run";
+    if (r.b) span.dataset.b = "1";
+    if (r.i) span.dataset.i = "1";
+    if (r.u === "single" || r.u === "double") span.dataset.u = r.u;
+    const pt = r.sz != null ? r.sz : DEFAULT_DOC_SIZE_PT;
+    if (r.sz != null || r.lat) {
+      const effPt = (isLegacy && !r.lat)
+        ? (Math.round(pt * devlysOpticalScale * 10) / 10)
+        : pt;
+      span.style.fontSize = `${effPt}pt`;
+    }
+    span.textContent = text.slice(r.s, r.e);
+    container.appendChild(span);
+    cursor = r.e;
+  }
+  if (cursor < text.length) {
+    container.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+}
+
 function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
   const surface = $("printSurface");
   if (!surface) return false;
@@ -7803,10 +9748,77 @@ function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
   surface.lang = isLegacy ? "" : "hi";
 
   const frag = document.createDocumentFragment();
+
+  if (Array.isArray(payload.items) && payload.items.length) {
+    for (let ii = 0; ii < payload.items.length; ii++) {
+      const it = payload.items[ii];
+      if (it.type === "table") {
+        const tbl = document.createElement("table");
+        tbl.className = "pdf-table";
+        if (it.hasNowrap) tbl.dataset.hasNowrap = "1";
+        const tbody = document.createElement("tbody");
+        for (let ri = 0; ri < it.rows.length; ri++) {
+          const tr = document.createElement("tr");
+          const row = it.rows[ri];
+          for (let ci = 0; ci < row.length; ci++) {
+            const cell = row[ci];
+            const td = document.createElement("td");
+            td.className = "pdf-td";
+            td.dataset.align = VALID_ALIGNS.has(cell.align) ? cell.align : "left";
+            td.dataset.valign = VALID_VALIGNS.has(cell.valign) ? cell.valign : "top";
+            td.dataset.wrap = cell.wrap === false ? "0" : "1";
+            if (cell.colspan > 1) td.setAttribute("colspan", String(cell.colspan));
+            if (cell.rowspan > 1) td.setAttribute("rowspan", String(cell.rowspan));
+
+            const cLines = String(cell.text || "").split("\n");
+            let off = 0;
+            for (let li = 0; li < cLines.length; li++) {
+              const lt = cLines[li];
+              const lineDiv = document.createElement("div");
+              lineDiv.className = "pdf-cell-line";
+              const lineRuns = [];
+              const cRuns = cell.runs || [];
+              for (let k = 0; k < cRuns.length; k++) {
+                const r = cRuns[k];
+                if (r.e <= off || r.s >= off + lt.length) continue;
+                lineRuns.push({
+                  ...r,
+                  s: Math.max(0, r.s - off),
+                  e: Math.min(lt.length, r.e - off)
+                });
+              }
+              appendPdfStyledText(lineDiv, lt, lineRuns, isLegacy);
+              td.appendChild(lineDiv);
+              off += lt.length + 1;
+            }
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+        }
+        tbl.appendChild(tbody);
+        frag.appendChild(tbl);
+        continue;
+      }
+
+      const pDiv = document.createElement("div");
+      pDiv.className = "pdf-p";
+      pDiv.dataset.align = VALID_ALIGNS.has(it.align) ? it.align : "left";
+      if (VALID_RULES.has(it.rule)) pDiv.dataset.rule = it.rule;
+      if (it.il) pDiv.style.marginLeft = `${it.il}pt`;
+      if (it.fi) pDiv.style.textIndent = `${it.fi}pt`;
+      if (it.ir) pDiv.style.marginRight = `${it.ir}pt`;
+      if (it.sb) pDiv.style.marginTop = `${it.sb}pt`;
+      appendPdfStyledText(pDiv, it.text || "", it.runs, isLegacy);
+      frag.appendChild(pDiv);
+    }
+    surface.textContent = "";
+    surface.appendChild(frag);
+    return true;
+  }
+
   for (let p = 0; p < payload.blocks.length; p++) {
     const blk = payload.blocks[p];
     const align = VALID_ALIGNS.has(blk.align) ? blk.align : "left";
-    const pText = blk.text || "";
     const pDiv = document.createElement("div");
     pDiv.className = "pdf-p";
     pDiv.dataset.align = align;
@@ -7815,39 +9827,7 @@ function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
     if (blk.fi) pDiv.style.textIndent = `${blk.fi}pt`;
     if (blk.ir) pDiv.style.marginRight = `${blk.ir}pt`;
     if (blk.sb) pDiv.style.marginTop = `${blk.sb}pt`;
-
-    if (!pText) {
-      pDiv.appendChild(document.createTextNode("\u00A0"));
-      frag.appendChild(pDiv);
-      continue;
-    }
-
-    const runs = blk.runs || [];
-    let cursor = 0;
-    for (let i = 0; i < runs.length; i++) {
-      const r = runs[i];
-      if (r.s > cursor) {
-        pDiv.appendChild(document.createTextNode(pText.slice(cursor, r.s)));
-      }
-      const span = document.createElement("span");
-      span.className = r.lat ? "pdf-run latin-run" : "pdf-run";
-      if (r.b) span.dataset.b = "1";
-      if (r.i) span.dataset.i = "1";
-      if (r.u === "single" || r.u === "double") span.dataset.u = r.u;
-      const pt = r.sz != null ? r.sz : DEFAULT_DOC_SIZE_PT;
-      if (r.sz != null || r.lat) {
-        const effPt = (isLegacy && !r.lat)
-          ? (Math.round(pt * devlysOpticalScale * 10) / 10)
-          : pt;
-        span.style.fontSize = `${effPt}pt`;
-      }
-      span.textContent = pText.slice(r.s, r.e);
-      pDiv.appendChild(span);
-      cursor = r.e;
-    }
-    if (cursor < pText.length) {
-      pDiv.appendChild(document.createTextNode(pText.slice(cursor)));
-    }
+    appendPdfStyledText(pDiv, blk.text || "", blk.runs, isLegacy);
     frag.appendChild(pDiv);
   }
 
@@ -8096,6 +10076,9 @@ function applyStandardTemplateInEditor(templateId = "official_order", options = 
 
   preComposeEditorState = null;
   editorTypingFormat = null;
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  tableDragAnchor = null;
   clearPendingFormatSel();
   isProgrammaticEdit = true;
   try {
@@ -8285,6 +10268,9 @@ function applyCustomTemplateInEditor(tpl) {
 
   preComposeEditorState = null;
   editorTypingFormat = null;
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  tableDragAnchor = null;
   clearPendingFormatSel();
   isProgrammaticEdit = true;
   try {
@@ -8424,7 +10410,8 @@ function openTemplateSaveModal() {
   if (!overlay) return;
   flushPendingEditorCompositionUpgrade();
   const text = getEditorText();
-  if (!text.trim()) {
+  const hasTbl = Boolean($("fullEditor") && $("fullEditor").querySelector(".ed-table"));
+  if (!text.trim() && !hasTbl) {
     flash("Nothing to save as template");
     return;
   }
@@ -8474,7 +10461,8 @@ function closeTemplateSaveModal(restoreFocus = true) {
 async function confirmSaveCustomTemplate() {
   if (isSavingTemplate) return;
   const text = getEditorText();
-  if (!text.trim()) {
+  const hasTbl = Boolean($("fullEditor") && $("fullEditor").querySelector(".ed-table"));
+  if (!text.trim() && !hasTbl) {
     flash("Nothing to save as template");
     return;
   }
@@ -8591,6 +10579,9 @@ function openEditor(id) {
   editorMargins = normalizeDocMargins(initDoc.margins);
   editorSnapshotBeforeOpen.richDocKey = serializeRichDocKey(initDoc);
   editorTypingFormat = null;
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  tableDragAnchor = null;
   document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
@@ -9189,6 +11180,9 @@ function hideEditorOverlay(restoreFocus = true) {
   activeField = null;
   editorLatinSpans = [];
   editorTypingFormat = null;
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  tableDragAnchor = null;
   editorAutoSwitched = false;
   editorHeaderKind = "editor";
   editorSnapshotBeforeOpen = null;
@@ -9397,6 +11391,9 @@ function convertFromEditor() {
     : (detected === "legacy" ? "legacy_text" : activeField);
   const wasAutoDetected = Boolean(mixedUpgraded || (detected && (sourceField !== activeField || editorAutoSwitched)));
   editorTypingFormat = null;
+  activeTableCellRef = null;
+  selectedTableRange = null;
+  tableDragAnchor = null;
 
   const dismissKeyboardAfterConvert = () => {
     // Do NOT call sel.addRange() inside contenteditable (that triggers virtual keyboard on iOS/Android)
@@ -9955,7 +11952,8 @@ function clearTextarea(textarea) {
     return;
   }
   const curVal = isFullEd ? getEditorText() : textarea.value;
-  if (!curVal) return;
+  const hasEdTbl = isFullEd && Boolean(textarea.querySelector(".ed-table"));
+  if (!curVal && !hasEdTbl) return;
 
   const beforeSnap = isFullEd
     ? null
@@ -9980,6 +11978,9 @@ function clearTextarea(textarea) {
       editorLatinSpans = [];
       editorTypingFormat = null;
       preComposeEditorState = null;
+      activeTableCellRef = null;
+      selectedTableRange = null;
+      tableDragAnchor = null;
       renderEditorRichDoc(createPlainRichDoc(""), activeField === "legacy_text", []);
       setEditorSelectionOffsets(0, 0);
       handleEditorScriptSync(lastKnownEditorState, false);
@@ -10011,6 +12012,7 @@ function clearTextarea(textarea) {
 
 function enableTabAsSpaces(textarea) {
   textarea.addEventListener("keydown", function (event) {
+    if (this.id === "fullEditor" && handleTableKeydown(event)) return;
     // Allow Shift+Tab to move focus normally for keyboard accessibility (WCAG 2.1.2)
     if (event.key !== "Tab" || event.shiftKey) return;
     event.preventDefault();
@@ -10301,9 +12303,94 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fullEditor").addEventListener("focus", () => {
     scheduleEditorCaretVisible({ center: true, delayed: true });
   });
+  $("fullEditor").addEventListener("pointerdown", e => {
+    const td = findTdElementFromNode(e.target);
+    if (!td) {
+      if (activeTableCellRef || selectedTableRange) clearTableSelection(true);
+      tableDragAnchor = null;
+      return;
+    }
+    const ref = readTdRef(td);
+    if (!ref) return;
+    const doc = extractEditorRichDoc();
+    const tbl = docHasTables(doc) ? doc.items[ref.itemIdx] : null;
+    if (!tbl || tbl.type !== "table") return;
+    const g = buildTableGrid(tbl);
+    const curEn = g.entries.find(en => en.rowIdx === ref.rowIdx && en.cellIdx === ref.cellIdx);
+    if (!curEn) return;
+
+    if (e.shiftKey && activeTableCellRef && activeTableCellRef.itemIdx === ref.itemIdx) {
+      const prevEn = g.entries.find(en => en.rowIdx === activeTableCellRef.rowIdx && en.cellIdx === activeTableCellRef.cellIdx);
+      if (prevEn) {
+        e.preventDefault();
+        selectedTableRange = {
+          itemIdx: ref.itemIdx,
+          r1: Math.min(prevEn.r0, curEn.r0),
+          c1: Math.min(prevEn.c0, curEn.c0),
+          r2: Math.max(prevEn.r1, curEn.r1),
+          c2: Math.max(prevEn.c1, curEn.c1)
+        };
+        applyActiveTableCellVisuals();
+        syncFormatToolbarState();
+        return;
+      }
+    }
+
+    activeTableCellRef = ref;
+    selectedTableRange = null;
+    tableDragAnchor = { itemIdx: ref.itemIdx, r0: curEn.r0, c0: curEn.c0, r1: curEn.r1, c1: curEn.c1, pointerId: e.pointerId };
+    applyActiveTableCellVisuals();
+  });
+
+  $("fullEditor").addEventListener("pointermove", e => {
+    if (!tableDragAnchor || (e.pointerType === "mouse" && e.buttons !== 1)) return;
+    const targetEl = e.pointerType === "mouse"
+      ? e.target
+      : (document.elementFromPoint ? document.elementFromPoint(e.clientX, e.clientY) : e.target);
+    const td = findTdElementFromNode(targetEl);
+    if (!td) return;
+    const ref = readTdRef(td);
+    if (!ref || ref.itemIdx !== tableDragAnchor.itemIdx) return;
+    const doc = extractEditorRichDoc();
+    const tbl = docHasTables(doc) ? doc.items[ref.itemIdx] : null;
+    if (!tbl || tbl.type !== "table") return;
+    const g = buildTableGrid(tbl);
+    const curEn = g.entries.find(en => en.rowIdx === ref.rowIdx && en.cellIdx === ref.cellIdx);
+    if (!curEn) return;
+
+    const sameCell = curEn.r0 === tableDragAnchor.r0 && curEn.c0 === tableDragAnchor.c0 && curEn.r1 === tableDragAnchor.r1 && curEn.c1 === tableDragAnchor.c1;
+    if (sameCell) {
+      if (selectedTableRange) {
+        selectedTableRange = null;
+        applyActiveTableCellVisuals();
+        syncTableToolbarState(doc);
+      }
+      return;
+    }
+    selectedTableRange = {
+      itemIdx: ref.itemIdx,
+      r1: Math.min(tableDragAnchor.r0, curEn.r0),
+      c1: Math.min(tableDragAnchor.c0, curEn.c0),
+      r2: Math.max(tableDragAnchor.r1, curEn.r1),
+      c2: Math.max(tableDragAnchor.c1, curEn.c1)
+    };
+    applyActiveTableCellVisuals();
+    syncTableToolbarState(doc);
+  });
+
+  document.addEventListener("pointerup", () => {
+    if (tableDragAnchor) {
+      tableDragAnchor = null;
+      if (selectedTableRange) {
+        syncFormatToolbarState();
+      }
+    }
+  });
+
   $("fullEditor").addEventListener("click", () => {
     clearPendingFormatSel();
     if (!preComposeEditorState) {
+      syncActiveTableCellFromSelection();
       syncKnownEditorState();
       if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
         editorTypingFormat = null;
@@ -10315,6 +12402,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fullEditor").addEventListener("keyup", e => {
     if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
       clearPendingFormatSel();
+      selectedTableRange = null;
+      syncActiveTableCellFromSelection();
       syncKnownEditorState();
       if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
         editorTypingFormat = null;
@@ -10322,6 +12411,7 @@ document.addEventListener("DOMContentLoaded", () => {
       syncFormatToolbarState();
       scheduleEditorCaretVisible({ center: false });
     } else if (e.key === "Enter" || e.key === "Backspace") {
+      syncActiveTableCellFromSelection();
       scheduleEditorCaretVisible({ center: false });
     }
   });
@@ -10491,6 +12581,43 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("#editorFormatBar [data-align]").forEach(btn => {
     btn.addEventListener("click", () => applyEditorAlignment(btn.dataset.align));
   });
+
+  // Table menu controls (Insert, Rows/Cols, Merge/Split, Cell Align, Cell VAlign, Text Wrap, Delete)
+  const triggerInsertTable = () => {
+    const r = $("tblRowsInput") ? $("tblRowsInput").value : 3;
+    const c = $("tblColsInput") ? $("tblColsInput").value : 3;
+    insertTableInEditor(r, c);
+  };
+  if ($("tblInsertBtn")) $("tblInsertBtn").addEventListener("click", triggerInsertTable);
+  [$("tblRowsInput"), $("tblColsInput")].forEach(inp => {
+    if (!inp) return;
+    inp.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        closeRibbonDropdown();
+        triggerInsertTable();
+      }
+    });
+  });
+  if ($("tblRowAbove")) $("tblRowAbove").addEventListener("click", () => modifyTableStructure("rowAbove"));
+  if ($("tblRowBelow")) $("tblRowBelow").addEventListener("click", () => modifyTableStructure("rowBelow"));
+  if ($("tblRowDel")) $("tblRowDel").addEventListener("click", () => modifyTableStructure("rowDel"));
+  if ($("tblColLeft")) $("tblColLeft").addEventListener("click", () => modifyTableStructure("colLeft"));
+  if ($("tblColRight")) $("tblColRight").addEventListener("click", () => modifyTableStructure("colRight"));
+  if ($("tblColDel")) $("tblColDel").addEventListener("click", () => modifyTableStructure("colDel"));
+  if ($("tblMergeRight")) $("tblMergeRight").addEventListener("click", () => modifyTableStructure("mergeRight"));
+  if ($("tblMergeDown")) $("tblMergeDown").addEventListener("click", () => modifyTableStructure("mergeDown"));
+  if ($("tblMergeSel")) $("tblMergeSel").addEventListener("click", () => modifyTableStructure("mergeSel"));
+  if ($("tblSplitCell")) $("tblSplitCell").addEventListener("click", () => modifyTableStructure("splitCell"));
+  if ($("tblDelete")) $("tblDelete").addEventListener("click", () => modifyTableStructure("deleteTable"));
+  document.querySelectorAll("#ribbonPanelTable [data-tbl-align]").forEach(btn => {
+    btn.addEventListener("click", () => applyTableCellAlignment(btn.dataset.tblAlign));
+  });
+  document.querySelectorAll("#ribbonPanelTable [data-tbl-valign]").forEach(btn => {
+    btn.addEventListener("click", () => applyTableCellValign(btn.dataset.tblValign));
+  });
+  if ($("tblWrapCell")) $("tblWrapCell").addEventListener("click", () => toggleTableTextWrap("cell"));
+  if ($("tblWrapAll")) $("tblWrapAll").addEventListener("click", () => toggleTableTextWrap("table"));
 
   // Compact Dropdown Menu Bar tabs, outside-tap dismiss, auto-close action items & Editable Ruler handles
   const ribbonTabs = Array.from(document.querySelectorAll("#editorFormatBar .ribbon-tab"));
@@ -11326,6 +13453,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (isEditorFocused()) {
       if (!preComposeEditorState && !isProgrammaticEdit) {
+        syncActiveTableCellFromSelection();
         syncKnownEditorState();
         if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
           editorTypingFormat = null;
@@ -11479,4 +13607,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v95
+// v96
