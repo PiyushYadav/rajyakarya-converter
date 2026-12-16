@@ -1,0 +1,175 @@
+name: Build Play Store AAB & APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'index.html'
+      - 'app.css'
+      - 'app.js'
+      - 'converter.js'
+      - 'DevLys010.*'
+      - 'android-wrapper*.zip'
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-play-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Prepare Android project (AGP 8.9.1, API 36) & verify package config
+        run: |
+          set -euo pipefail
+          rm -rf _android_build
+          mkdir -p _android_build
+
+          # Prefer android-wrapper-playstore.zip if present, else any android-wrapper*.zip
+          if [ -f "android-wrapper-playstore.zip" ]; then
+            WRAPPER_ZIP="android-wrapper-playstore.zip"
+          else
+            WRAPPER_ZIP=$(ls -1 android-wrapper*.zip 2>/dev/null | head -n 1 || true)
+          fi
+
+          if [ -n "$WRAPPER_ZIP" ]; then
+            echo "Using wrapper zip: $WRAPPER_ZIP"
+            unzip -q "$WRAPPER_ZIP" -d _android_build
+          elif [ -d "android" ]; then
+            cp -R android _android_build/android
+          else
+            echo "::error::android-wrapper-playstore.zip was not found in repository root."
+            exit 1
+          fi
+
+          # Ensure AGP 8.9.1, compileSdk 36, targetSdk 36, Kotlin BOM 1.8.22, and verify MainActivity package alignment
+          python3 - <<'PY'
+          import glob, re, sys, xml.etree.ElementTree as ET
+          q = chr(34)
+
+          root_g = "_android_build/android/build.gradle"
+          rs = open(root_g, encoding="utf-8").read()
+          rs = re.sub(
+              r'id\s+["\x27]com\.android\.application["\x27]\s+version\s+["\x27][^"\x27]+["\x27]',
+              'id "com.android.application" version "8.9.1"',
+              rs,
+          )
+          open(root_g, "w", encoding="utf-8").write(rs)
+
+          app_g = "_android_build/android/app/build.gradle"
+          s = open(app_g, encoding="utf-8").read()
+          s = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk 36", s)
+          s = re.sub(r"targetSdk\s*=?\s*\d+", "targetSdk 36", s)
+          s = re.sub(r"\s*androidResources\s*\{[^}]*noCompress\s*\+=[^}]*\}\s*", "\n", s)
+          bom = "    implementation platform(" + q + "org.jetbrains.kotlin:kotlin-bom:1.8.22" + q + ")\n"
+          if "kotlin-bom" not in s:
+              s = s.replace("dependencies {\n", "dependencies {\n" + bom, 1)
+          open(app_g, "w", encoding="utf-8").write(s)
+
+          ns_m = re.search(r'namespace\s+["\x27]([^"\x27]+)["\x27]', s)
+          id_m = re.search(r'applicationId\s+["\x27]([^"\x27]+)["\x27]', s)
+          if not ns_m or not id_m:
+              sys.exit("ERROR: namespace or applicationId missing in app/build.gradle")
+          ns, app_id = ns_m.group(1), id_m.group(1)
+
+          java_files = glob.glob("_android_build/android/app/src/main/java/**/MainActivity.java", recursive=True)
+          if len(java_files) != 1:
+              sys.exit(f"ERROR: Expected exactly 1 MainActivity.java, found {java_files}")
+          java_f = java_files[0]
+          jsrc = open(java_f, encoding="utf-8").read().replace("Build.VERSION_CODES.VANILLA_ICE_CREAM", "35")
+          open(java_f, "w", encoding="utf-8").write(jsrc)
+
+          pkg_m = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)\s*;', jsrc, re.M)
+          if not pkg_m or pkg_m.group(1) != ns:
+              sys.exit(f"ERROR: MainActivity package ({pkg_m.group(1) if pkg_m else None}) != Gradle namespace ({ns})")
+
+          sxml = ET.parse("_android_build/android/app/src/main/res/values/strings.xml").getroot()
+          app_name = next((el.text for el in sxml.findall("string") if el.attrib.get("name") == "app_name"), "")
+          print(f"Verified Android config -> applicationId={app_id}, namespace={ns}, java={java_f}, app_name={app_name}")
+          PY
+
+          WWW_DIR="_android_build/android/app/src/main/assets/www"
+          mkdir -p "$WWW_DIR"
+
+          for req in index.html app.css app.js converter.js DevLys010.woff2; do
+            if [ ! -f "$req" ]; then
+              echo "::error::Required file missing from repository root: $req"
+              exit 1
+            fi
+            cp "$req" "$WWW_DIR/"
+          done
+
+          for opt in DevLys010.ttf manifest.webmanifest icon-192.png icon-180.png icon-maskable-512.png; do
+            if [ -f "$opt" ]; then
+              cp "$opt" "$WWW_DIR/"
+            fi
+          done
+
+          # Strip any legacy #passwordOverlay & #lockBtn safely and inject android-bridge.js
+          if [ -f "_android_build/android/prepare_www.py" ]; then
+            python3 _android_build/android/prepare_www.py "$WWW_DIR/index.html"
+          else
+            echo "::error::prepare_www.py missing from wrapper."
+            exit 1
+          fi
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Configure Play Store release signing keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/_android_build/release.keystore"
+            echo "SIGNING_KEYSTORE_PATH=$GITHUB_WORKSPACE/_android_build/release.keystore" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=RELEASE_KEY" >> "$GITHUB_ENV"
+            echo "Play Store upload keystore configured."
+          else
+            echo "SIGNING_MODE=DEBUG_KEY" >> "$GITHUB_ENV"
+            echo "::warning::SIGNING_KEYSTORE_BASE64 is not set. Building with debug key (fine for phone testing; add the 4 signing secrets before uploading .aab to Google Play)."
+          fi
+
+      - name: Build Play Store AAB and installable APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          gradle -p _android_build/android assembleRelease bundleRelease \
+            -PversionCode="${{ github.run_number }}" \
+            -PversionName="1.0.${{ github.run_number }}" \
+            --no-daemon --stacktrace
+          cp _android_build/android/app/build/outputs/apk/release/app-release.apk RajyaKaryaHindi.apk
+          cp _android_build/android/app/build/outputs/bundle/release/app-release.aab RajyaKaryaHindi.aab
+          echo "=== Build Summary (Signing: $SIGNING_MODE) ==="
+          ls -lh RajyaKaryaHindi.apk RajyaKaryaHindi.aab
+
+      - name: Upload RajyaKaryaHindi Play Store AAB & APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RajyaKaryaHindi-PlayStore-Release
+          path: |
+            RajyaKaryaHindi.aab
+            RajyaKaryaHindi.apk
+          retention-days: 90

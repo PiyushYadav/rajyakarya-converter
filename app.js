@@ -4099,7 +4099,7 @@ async function shareText(text) {
   }
   if (navigator.share) {
     try {
-      await navigator.share({ title: "RajyaKaryaHindi", text: clean });
+      await navigator.share({ title: "राज्यकार्य हिंदी", text: clean });
       flash("Shared");
       return;
     } catch (err) {

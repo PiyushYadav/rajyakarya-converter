@@ -1,0 +1,34 @@
+PROPRIETARY SOFTWARE LICENSE AND END-USER LICENSE AGREEMENT (EULA)
+राज्यकार्य: DevLys & Unicode (राज्यकार्य हिंदी / RajyaKaryaHindi)
+
+Copyright (c) 2026 Priyanka Meena. All Rights Reserved.
+
+1. OWNERSHIP & ALL RIGHTS RESERVED
+This software, including all source code, compiled binaries (.apk, .aab), user interface designs, graphics, icons, layouts, documentation, and branding ("Software"), is the proprietary, confidential property of Priyanka Meena ("Developer"). This Software is NOT open source. All rights not expressly granted in this License are strictly reserved by the Developer.
+
+2. END-USER LICENSE GRANT
+Subject to your compliance with this License, the Developer grants you a limited, non-exclusive, non-transferable, revocable license to download, install, and use the official compiled version of the Software distributed via Google Play or authorized channels for personal, educational, or internal office Hindi font conversion.
+
+3. RESTRICTIONS
+Except where expressly permitted in writing by the Developer or strictly required by applicable law, you may NOT:
+(a) Copy, reproduce, publish, redistribute, sublicense, sell, rent, lease, or make the Software or its source code available to any third party;
+(b) Modify, adapt, translate, or create derivative works based on the Software or its source code;
+(c) Reverse engineer, decompile, disassemble, or attempt to extract the source code, conversion tables, or proprietary logic from the compiled application;
+(d) Remove, obscure, or alter any copyright, trademark (राज्यकार्य हिंदी TM), or proprietary notices in the Software;
+(e) Re-upload, repackage, or distribute the Software on any app store, website, or software archive.
+
+4. THIRD-PARTY COMPONENTS
+The Software incorporates certain third-party components (such as AndroidX libraries licensed under the Apache License 2.0 and legacy Devanagari font resources) that remain the property of their respective copyright holders and are governed by their own applicable licenses. Nothing in this License claims ownership over third-party trademarks or fonts.
+
+5. DISCLAIMER OF WARRANTY
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY OF TEXT CONVERSION, OR NON-INFRINGEMENT. YOU ARE RESPONSIBLE FOR VERIFYING ALL CONVERTED TEXT BEFORE OFFICIAL, LEGAL, OR COMMERCIAL USE.
+
+6. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE DEVELOPER BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR ANY LOSS OF DATA, DOCUMENTS, OR PROFITS ARISING OUT OF OR RELATED TO YOUR USE OR INABILITY TO USE THE SOFTWARE.
+
+7. TERMINATION
+This License is effective until terminated. Your rights under this License terminate automatically without notice if you fail to comply with any term herein. Upon termination, you must cease all use of the Software and delete all copies in your possession.
+
+8. GOVERNING LAW & CONTACT
+This License is governed by and construed in accordance with the laws of India.
+For licensing inquiries or permissions, contact: Priyanka Meena — priyanka.meena.200394@gmail.com
