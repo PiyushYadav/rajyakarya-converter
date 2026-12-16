@@ -771,9 +771,9 @@ function editorCount() {
     }
   }
   if (sel) {
-    $("editorCount").textContent = `Selected: ${sel.words}w (${sel.chars}c) | Total: ${words}w · ${text.length}c`;
+    $("editorCount").textContent = `Sel: ${sel.words}w (${sel.chars}c) · ${words}w`;
   } else {
-    $("editorCount").textContent = `Words: ${words} | Characters: ${text.length}`;
+    $("editorCount").textContent = `Words: ${words} · Chars: ${text.length}`;
   }
   const hasText = Boolean(text);
   const hasTrimmed = Boolean(text.trim());
@@ -783,6 +783,7 @@ function editorCount() {
   if (edClear) edClear.disabled = !hasText;
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasTrimmed;
+  if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
   syncFormatToolbarState();
 }
@@ -2885,6 +2886,9 @@ function setAppHeight() {
     }
     if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
       applyEditorFontSize(null, false);
+      if (isEditorFocused()) {
+        scheduleEditorCaretVisible({ center: true, delayed: true });
+      }
     }
     if (isEditorFindOpen() && editorFindMatches.length > 0) {
       renderEditorFindHighlights();
@@ -4878,30 +4882,172 @@ function getEditorScroller() {
   return $("editorStage") || $("fullEditor");
 }
 
+let editorCaretScrollRaf = null;
+let editorCaretTimers = [];
+
+function getEditorCaretViewportRect() {
+  const ed = $("fullEditor");
+  if (!ed) return null;
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || sel.rangeCount === 0) return null;
+  const rawRange = sel.getRangeAt(0);
+  if (!ed.contains(rawRange.startContainer) || !ed.contains(rawRange.endContainer)) return null;
+
+  const r = rawRange.cloneRange();
+  r.collapse(false);
+
+  // 1. Direct collapsed caret rect (works on most non-empty text positions)
+  const rects = r.getClientRects ? r.getClientRects() : null;
+  if (rects && rects.length > 0 && rects[0].height > 0) {
+    return { top: rects[0].top, bottom: rects[0].bottom, height: rects[0].height };
+  }
+
+  // 2. Fallback for text node where collapsed getClientRects() returns empty
+  const node = r.startContainer;
+  const off = r.startOffset;
+  if (node && node.nodeType === 3) {
+    const len = node.nodeValue ? node.nodeValue.length : 0;
+    if (len > 0) {
+      try {
+        const probe = document.createRange();
+        const s = off > 0 ? off - 1 : 0;
+        const e = Math.min(len, s + 1);
+        probe.setStart(node, s);
+        probe.setEnd(node, e);
+        const pRects = probe.getClientRects();
+        const pr = (pRects && pRects.length > 0) ? pRects[pRects.length - 1] : probe.getBoundingClientRect();
+        if (pr && pr.height > 0) {
+          return { top: pr.top, bottom: pr.bottom, height: pr.height };
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 3. Fallback for empty line (<div class="ed-p"><br></div>) or element caret
+  let targetEl = null;
+  if (node && node.nodeType === 1) {
+    if (node === ed && ed.childNodes.length > 0) {
+      targetEl = ed.childNodes[Math.min(off, ed.childNodes.length - 1)];
+    } else if (node.childNodes && off < node.childNodes.length && node.childNodes[off].nodeType === 1) {
+      targetEl = node.childNodes[off];
+    } else {
+      targetEl = node;
+    }
+  } else if (node && node.parentElement) {
+    targetEl = node.parentElement;
+  }
+  while (targetEl && targetEl !== ed && !(targetEl.classList && targetEl.classList.contains("ed-p"))) {
+    const box = targetEl.getBoundingClientRect();
+    if (box && box.height > 0 && box.height < 120) {
+      return { top: box.top, bottom: box.bottom, height: box.height };
+    }
+    targetEl = targetEl.parentElement;
+  }
+  if (targetEl && targetEl !== ed && targetEl.getBoundingClientRect) {
+    const box = targetEl.getBoundingClientRect();
+    if (box && box.height > 0) {
+      return { top: box.top, bottom: box.bottom, height: box.height };
+    }
+  }
+  return null;
+}
+
+function ensureEditorCaretVisible(options = {}) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  if (!isEditorFocused()) return;
+  const scroller = getEditorScroller();
+  if (!scroller) return;
+
+  const caret = getEditorCaretViewportRect();
+  if (!caret) return;
+
+  const scRect = scroller.getBoundingClientRect();
+  if (scRect.height <= 40) return;
+
+  const rulerEl = editorShowRuler ? $("editorRulerH") : null;
+  const rulerH = (rulerEl && rulerEl.offsetHeight) ? rulerEl.offsetHeight : 0;
+  const topSafe = scRect.top + rulerH + 14;
+  const bottomPad = 42;
+  const bottomSafe = scRect.bottom - bottomPad;
+
+  if (caret.top >= topSafe && caret.bottom <= bottomSafe) return;
+
+  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  if (maxScroll <= 0) return;
+
+  const caretYInScroll = (caret.top - scRect.top) + scroller.scrollTop;
+  const caretH = Math.max(18, Math.min(80, caret.height));
+  const usableH = Math.max(40, scroller.clientHeight - rulerH);
+  let targetTop;
+
+  if (options.center || (caret.bottom - bottomSafe) > usableH * 0.45) {
+    // Keyboard popped up or caret jumped far below -> position comfortably in upper-middle safe area
+    targetTop = caretYInScroll - rulerH - Math.max(16, (usableH - caretH) * 0.42);
+  } else if (caret.bottom > bottomSafe) {
+    targetTop = caretYInScroll + caretH - scroller.clientHeight + bottomPad + 6;
+  } else {
+    targetTop = caretYInScroll - rulerH - 18;
+  }
+
+  const clamped = Math.max(0, Math.min(maxScroll, Math.round(targetTop)));
+  if (Math.abs(clamped - scroller.scrollTop) >= 2) {
+    animateElementScroll(scroller, clamped, { instant: Boolean(options.instant), follow: false });
+  }
+}
+
+function scheduleEditorCaretVisible(options = {}) {
+  for (let i = 0; i < editorCaretTimers.length; i++) {
+    clearTimeout(editorCaretTimers[i]);
+  }
+  editorCaretTimers = [];
+
+  if (typeof requestAnimationFrame === "function") {
+    if (editorCaretScrollRaf !== null) cancelAnimationFrame(editorCaretScrollRaf);
+    editorCaretScrollRaf = requestAnimationFrame(() => {
+      editorCaretScrollRaf = null;
+      ensureEditorCaretVisible(options);
+    });
+  } else {
+    ensureEditorCaretVisible(options);
+  }
+
+  if (options.delayed) {
+    // Re-check as mobile virtual keyboard finishes sliding up (iOS Safari / Android Chrome)
+    editorCaretTimers.push(setTimeout(() => ensureEditorCaretVisible({ center: true }), 140));
+    editorCaretTimers.push(setTimeout(() => ensureEditorCaretVisible({ center: true }), 320));
+  }
+}
+
 let editorRulerState = { paperW: 0, totalH: 0, ptScale: 1, rulerSize: 22, marginsKey: "" };
 let editorRulerRaf = null;
 
 function setRibbonTab(tabName) {
-  const next = tabName === "layout" ? "layout" : "home";
+  const tabMap = {
+    file:   { tab: $("ribbonTabFile"),   panel: $("ribbonPanelFile") },
+    home:   { tab: $("ribbonTabHome"),   panel: $("ribbonPanelHome") },
+    edit:   { tab: $("ribbonTabEdit"),   panel: $("ribbonPanelEdit") },
+    layout: { tab: $("ribbonTabLayout"), panel: $("ribbonPanelLayout") },
+    view:   { tab: $("ribbonTabView"),   panel: $("ribbonPanelView") }
+  };
+  const next = tabMap[tabName] ? tabName : "home";
   activeRibbonTab = next;
-  const homeTab = $("ribbonTabHome");
-  const layoutTab = $("ribbonTabLayout");
-  const homePanel = $("ribbonPanelHome");
-  const layoutPanel = $("ribbonPanelLayout");
-  if (homeTab) {
-    homeTab.classList.toggle("active", next === "home");
-    homeTab.setAttribute("aria-selected", String(next === "home"));
-    homeTab.tabIndex = next === "home" ? 0 : -1;
-  }
-  if (layoutTab) {
-    layoutTab.classList.toggle("active", next === "layout");
-    layoutTab.setAttribute("aria-selected", String(next === "layout"));
-    layoutTab.tabIndex = next === "layout" ? 0 : -1;
-  }
-  if (homePanel) homePanel.hidden = next !== "home";
-  if (layoutPanel) layoutPanel.hidden = next !== "layout";
-  if (next === "layout") {
+  Object.keys(tabMap).forEach(key => {
+    const entry = tabMap[key];
+    const isActive = key === next;
+    if (entry.tab) {
+      entry.tab.classList.toggle("active", isActive);
+      entry.tab.setAttribute("aria-selected", String(isActive));
+      entry.tab.tabIndex = isActive ? 0 : -1;
+    }
+    if (entry.panel) {
+      entry.panel.hidden = !isActive;
+    }
+  });
+  if (next === "layout" || next === "view") {
     syncMarginControlsUI();
+  }
+  if ($("editorOverlay") && $("editorOverlay").classList.contains("open") && isEditorFocused()) {
+    scheduleEditorCaretVisible({ center: false });
   }
 }
 
@@ -6108,10 +6254,10 @@ function saveEditorDraftSnapshot() {
     },
     duration: 3600
   });
-  const btn = $("editorSaveDraftBtn");
+  const btn = $("editorQuickSaveRecent");
   if (btn) {
     btn.classList.add("copied");
-    const lbl = btn.querySelector(".editor-btn-label");
+    const lbl = btn.querySelector("span");
     if (lbl) {
       if (!btn.dataset.origLabel) {
         btn.dataset.origLabel = lbl.textContent.trim() || "Save Draft";
@@ -6858,9 +7004,11 @@ function openEditor(id) {
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
   preComposeEditorState = null;
+  setRibbonTab("home");
   applyEditorFieldUI(id, "editor");
   renderEditorRichDoc(initDoc, id === "legacy_text", editorLatinSpans);
   syncEditorScriptOnOpen();
+  lastEditorSel = { start: initDoc.text.length, end: initDoc.text.length };
   syncKnownEditorState();
   editorHistory.init(captureEditorState());
   updateUndoButtons();
@@ -6876,8 +7024,10 @@ function openEditor(id) {
   setTimeout(() => {
     applyEditorFontSize(null, false);
     renderEditorRulers(true);
-    try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
-    setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
+    if (window.innerWidth >= 900) {
+      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
+      setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
+    }
     syncFormatToolbarState();
   }, 60);
 }
@@ -7427,6 +7577,7 @@ function closeEditorFind(restoreEditorFocus = true) {
 function hideEditorOverlay(restoreFocus = true) {
   closeEditorFind(false);
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
+  if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
   if ($("editorFindInput")) $("editorFindInput").value = "";
   if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
   findInputStates.editorFindInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
@@ -7646,12 +7797,26 @@ function convertFromEditor() {
   const wasAutoDetected = Boolean(mixedUpgraded || (detected && (sourceField !== activeField || editorAutoSwitched)));
   editorTypingFormat = null;
 
+  const dismissKeyboardAfterConvert = () => {
+    // Do NOT call sel.addRange() inside contenteditable (that triggers virtual keyboard on iOS/Android)
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && sel.rangeCount > 0 && fullEditor.contains(sel.getRangeAt(0).startContainer)) {
+        sel.removeAllRanges();
+      }
+    } catch (e) {}
+    if (isEditorFocused() && typeof fullEditor.blur === "function") {
+      fullEditor.blur();
+    }
+  };
+
   if (sourceField === "legacy_text") {
     const conv = convertRichDocScript(curDoc, "legacy_text", editorLatinSpans);
     editorLatinSpans = [];
     applyEditorFieldUI("unicode_text", "result");
     renderEditorRichDoc(conv.doc, false, []);
-    setEditorSelectionOffsets(conv.doc.text.length, conv.doc.text.length);
+    lastEditorSel = { start: conv.doc.text.length, end: conv.doc.text.length };
+    dismissKeyboardAfterConvert();
     syncKnownEditorState();
     editorCount();
     editorHistory.init(captureEditorState());
@@ -7670,7 +7835,8 @@ function convertFromEditor() {
     editorLatinSpans = conv.latinSpans;
     applyEditorFieldUI("legacy_text", "result");
     renderEditorRichDoc(conv.doc, true, editorLatinSpans);
-    setEditorSelectionOffsets(conv.doc.text.length, conv.doc.text.length);
+    lastEditorSel = { start: conv.doc.text.length, end: conv.doc.text.length };
+    dismissKeyboardAfterConvert();
     syncKnownEditorState();
     editorCount();
     editorHistory.init(captureEditorState());
@@ -8369,6 +8535,9 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fullEditor").addEventListener("compositionstart", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
+  $("fullEditor").addEventListener("focus", () => {
+    scheduleEditorCaretVisible({ center: true, delayed: true });
+  });
   $("fullEditor").addEventListener("click", () => {
     clearPendingFormatSel();
     if (!preComposeEditorState) {
@@ -8378,6 +8547,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       syncFormatToolbarState();
     }
+    scheduleEditorCaretVisible({ center: true, delayed: true });
   });
   $("fullEditor").addEventListener("keyup", e => {
     if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
@@ -8387,6 +8557,9 @@ document.addEventListener("DOMContentLoaded", () => {
         editorTypingFormat = null;
       }
       syncFormatToolbarState();
+      scheduleEditorCaretVisible({ center: false });
+    } else if (e.key === "Enter" || e.key === "Backspace") {
+      scheduleEditorCaretVisible({ center: false });
     }
   });
   $("fullEditor").addEventListener("input", e => {
@@ -8452,6 +8625,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncKnownEditorState();
     editorCount();
     scheduleEditorRulerSync(false);
+    scheduleEditorCaretVisible({ center: false });
     if (isEditorFindOpen()) updateEditorFindMatches(false);
     editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons, activeField === "legacy_text", prevSnap);
     updateUndoButtons();
@@ -8824,6 +8998,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("editorUndo").addEventListener("click", () => performEditorUndo(false));
   $("editorRedo").addEventListener("click", () => performEditorRedo(false));
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", () => openSaveModal("editor"));
+  if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText(getEditorText()));
   $("editorFindBtn").addEventListener("click", () => {
     if (isEditorFindOpen()) {
@@ -9208,6 +9383,7 @@ document.addEventListener("DOMContentLoaded", () => {
           editorTypingFormat = null;
         }
         editorCount();
+        scheduleEditorCaretVisible({ center: false });
       }
       return;
     }

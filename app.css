@@ -1360,29 +1360,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   overflow: hidden;
 }
 
-.editor-topbar {
-  width: 100%;
-  min-width: 0;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--divider);
-  background: var(--surface);
-  padding: 5px 14px;
-}
-
-.editor-topbar-inner {
-  max-width: 980px;
-  margin: 0 auto;
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-/* flex: 1 1 0 ensures title wrapper strictly absorbs leftover space and NEVER pushes right-side buttons */
 .editor-title-wrap {
-  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -1390,22 +1368,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   overflow: hidden;
 }
 
-.editor-topbar strong {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .editor-detect-badge {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--auto-on-bg);
   color: var(--auto-on-text);
@@ -1416,83 +1384,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .editor-detect-badge[hidden] {
   display: none;
-}
-
-.editor-top-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.editor-cancel-btn {
-  background: transparent;
-  color: var(--quiet-text);
-  min-height: 30px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 13px;
-}
-
-.editor-cancel-btn:hover {
-  background: var(--quiet-hover);
-  color: var(--text);
-}
-
-.editor-tool-btn {
-  background: var(--surface);
-  color: var(--quiet-text);
-  min-height: 28px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 12.5px;
-}
-
-.editor-history-seg {
-  padding: 2px;
-  border-radius: 8px;
-  gap: 2px;
-}
-
-.editor-history-seg .editor-tool-btn {
-  min-height: 26px;
-  box-shadow: var(--seg-btn-shadow);
-}
-
-.editor-history-seg .editor-tool-btn:disabled {
-  background: transparent;
-  box-shadow: none;
-}
-
-.editor-tool-btn.ghost-tool {
-  background: transparent;
-  min-height: 30px;
-  border: 1px solid var(--border);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .editor-history-seg .editor-tool-btn:hover:not(:disabled) {
-    background: var(--surface);
-    color: var(--primary-soft-text);
-    box-shadow: inset 0 0 0 1px var(--primary-soft-border), var(--seg-btn-shadow);
-  }
-}
-
-.editor-tool-btn.ghost-tool:hover:not(:disabled) {
-  background: var(--quiet-hover);
-  color: var(--text);
-}
-
-.editor-tool-btn.ghost-tool.copied,
-.editor-tool-btn.ghost-tool.copied:hover:not(:disabled) {
-  background: var(--copied-bg);
-  color: #ffffff;
-  border-color: transparent;
-}
-
-.editor-topbar .ic {
-  width: 15px;
-  height: 15px;
 }
 
 .icon-btn {
@@ -1509,34 +1400,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   color: var(--text);
 }
 
-.editor-done-btn {
-  background: var(--primary);
-  color: #ffffff;
-  min-height: 30px;
-  padding: 0 13px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 650;
-  box-shadow: var(--primary-shadow);
-}
-
-.editor-done-btn:hover {
-  background: var(--primary-hover);
-}
-
-#editorFindBtn[aria-expanded="true"] {
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-  border-color: var(--primary-soft-border);
-}
-
-#editorFindBtn[aria-expanded="true"]:hover:not(:disabled) {
-  background: var(--primary-soft-hover);
-  color: var(--primary-soft-text);
-}
-
-/* MS Word-style Compact Ribbon inside Fullscreen Editor (Home & Layout tabs + labeled groups) */
-.editor-format-bar.editor-ribbon {
+/* Single Unified MS Word-style Multi-Tab Header inside Fullscreen Editor */
+.editor-header.editor-ribbon {
   width: 100%;
   min-width: 0;
   flex-shrink: 0;
@@ -1549,7 +1414,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   width: 100%;
   background: var(--surface);
   border-bottom: 1px solid var(--divider);
-  padding: 0 14px;
+  padding: 3px 12px 0;
 }
 
 .ribbon-tabs-inner {
@@ -1560,24 +1425,54 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 27px;
+  gap: 6px;
+  min-height: 33px;
+}
+
+.editor-cancel-btn {
+  background: transparent;
+  color: var(--quiet-text);
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  margin-bottom: 3px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.editor-cancel-btn:hover {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.editor-cancel-btn .ic {
+  width: 16px;
+  height: 16px;
 }
 
 .ribbon-tab-list {
+  flex: 1 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: flex-end;
+  justify-content: center;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ribbon-tab-list::-webkit-scrollbar {
+  display: none;
 }
 
 .ribbon-tab {
   position: relative;
-  height: 27px;
-  padding: 0 12px;
-  border-radius: 6px 6px 0 0;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px 7px 0 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 650;
   letter-spacing: 0.01em;
 }
@@ -1593,48 +1488,26 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   box-shadow: inset 0 2px 0 0 var(--primary);
 }
 
-.ribbon-tab-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.editor-done-btn {
+  background: var(--primary);
+  color: #ffffff;
+  height: 27px;
+  padding: 0 12px;
+  margin-bottom: 3px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: var(--primary-shadow);
   flex-shrink: 0;
 }
 
-.ribbon-margin-badge {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.ribbon-ruler-btn {
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 5px;
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--quiet-text);
-  font-size: 11px;
-  font-weight: 650;
-  gap: 4px;
-}
-
-.ribbon-ruler-btn:hover {
-  background: var(--quiet-hover);
-  color: var(--text);
-}
-
-.ribbon-ruler-btn.active,
-.ribbon-ruler-btn[aria-pressed="true"] {
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-  border-color: var(--primary-soft-border);
+.editor-done-btn:hover {
+  background: var(--primary-hover);
 }
 
 .ribbon-panel {
   width: 100%;
-  padding: 4px 14px 3px;
+  padding: 5px 14px 4px;
 }
 
 .ribbon-panel[hidden] {
@@ -1665,7 +1538,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .ribbon-group-body {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-wrap: nowrap;
 }
 
@@ -1687,6 +1560,15 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   flex-shrink: 0;
 }
 
+.ribbon-margin-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
 .fmt-group {
   display: inline-flex;
   align-items: center;
@@ -1700,7 +1582,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .fmt-btn {
   min-width: 27px;
-  height: 25px;
+  height: 26px;
   padding: 0 5px;
   border-radius: 5px;
   background: transparent;
@@ -1716,16 +1598,32 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .fmt-btn.active,
-.fmt-btn[aria-pressed="true"] {
+.fmt-btn[aria-pressed="true"],
+.fmt-btn[aria-expanded="true"] {
   background: var(--primary-soft-bg);
   color: var(--primary-soft-text);
   border-color: var(--primary-soft-border);
 }
 
 .fmt-btn.active:hover:not(:disabled),
-.fmt-btn[aria-pressed="true"]:hover:not(:disabled) {
+.fmt-btn[aria-pressed="true"]:hover:not(:disabled),
+.fmt-btn[aria-expanded="true"]:hover:not(:disabled) {
   background: var(--primary-soft-hover);
   color: var(--primary-soft-text);
+}
+
+.fmt-btn.copied,
+.fmt-btn.copied:hover:not(:disabled) {
+  background: var(--copied-bg);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.fmt-labeled-btn {
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .fmt-glyph {
@@ -1760,13 +1658,13 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .fmt-step-btn {
   min-width: 23px;
-  height: 25px;
+  height: 26px;
   padding: 0;
   border-radius: 5px;
 }
 
 .fmt-size-select {
-  height: 25px;
+  height: 26px;
   min-width: 52px;
   padding: 0 2px;
   border: 0;
@@ -1790,8 +1688,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 7px;
-  height: 29px;
-  min-width: 29px;
+  height: 30px;
+  min-width: 30px;
   padding: 0 5px;
 }
 
@@ -1813,7 +1711,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 29px;
+  height: 30px;
   padding: 0 5px 0 7px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1849,7 +1747,13 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 @media (max-width: 640px) {
   .ribbon-tabs-row {
+    padding: 3px 6px 0;
+  }
+
+  .ribbon-tab {
     padding: 0 8px;
+    font-size: 12px;
+    height: 29px;
   }
 
   .ribbon-panel {
@@ -1872,25 +1776,31 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
   .fmt-btn {
     min-width: 26px;
-    height: 24px;
+    height: 25px;
     padding: 0 4px;
     font-size: 12px;
   }
 
+  .fmt-labeled-btn {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
   .fmt-step-btn {
     min-width: 22px;
-    height: 24px;
+    height: 25px;
   }
 
   .fmt-size-select {
-    height: 24px;
+    height: 25px;
     min-width: 48px;
     font-size: 11.5px;
   }
 
   .fmt-clear-btn {
-    height: 28px;
-    min-width: 28px;
+    height: 29px;
+    min-width: 29px;
   }
 
   .ribbon-preset-btn {
@@ -1899,7 +1809,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .margin-input-pill {
-    height: 27px;
+    height: 28px;
     padding: 0 4px 0 6px;
   }
 
@@ -1910,37 +1820,28 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 @media (max-width: 430px) {
-  .editor-topbar {
-    padding: 4px 6px;
-  }
-
-  .editor-topbar-inner {
+  .ribbon-tabs-inner {
     gap: 4px;
   }
 
-  .editor-top-actions {
-    gap: 3px;
+  .ribbon-tab {
+    padding: 0 6.5px;
+    font-size: 11.5px;
   }
 
-  .editor-history-seg .editor-tool-btn,
-  .editor-tool-btn.ghost-tool,
   .editor-cancel-btn {
-    width: 28px;
-    min-height: 28px;
+    width: 26px;
+    height: 26px;
   }
 
   .editor-done-btn {
-    min-height: 28px;
+    height: 26px;
     padding: 0 9px;
     font-size: 12px;
   }
 
-  .editor-detect-badge {
+  .fmt-opt-label {
     display: none;
-  }
-
-  .ribbon-margin-badge {
-    font-size: 10.5px;
   }
 }
 
@@ -2137,7 +2038,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-height: 0;
   min-width: 0;
   display: block;
-  padding: 0 6px 24px 0;
+  padding: 0 6px 56px 0;
   background: var(--bg);
   overflow: auto;
   overscroll-behavior: contain;
@@ -2381,12 +2282,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 @media (min-width: 900px) {
-  .editor-topbar {
-    padding: 6px 20px;
-  }
-
   .ribbon-tabs-row {
-    padding: 0 20px;
+    padding: 3px 20px 0;
   }
 
   .ribbon-panel {
@@ -2398,7 +2295,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-stage {
-    padding: 0 20px 32px 0;
+    padding: 0 20px 48px 0;
   }
 
   .editor-controls {
@@ -2556,9 +2453,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   margin: 0 auto;
   width: 100%;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
 }
 
 .editor-actions {
@@ -2567,92 +2461,44 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
-.editor-actions .btn-copy,
-.editor-actions .btn-convert-secondary {
-  min-height: 34px;
-  padding: 0 13px;
-  font-size: 13px;
-}
-
-.editor-actions button.quiet {
-  min-height: 32px;
-}
-
-.editor-meta {
-  width: 100%;
+.editor-status-left {
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 28px;
-  padding: 0 2px;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+}
+
+.editor-status-left strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .editor-count {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 500;
+  line-height: 1.2;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.size-control {
-  padding: 2px;
-  border-radius: 8px;
-  gap: 2px;
-}
-
-.size-control button {
-  min-height: 26px;
-  min-width: 34px;
-  padding: 0 7px;
-  background: transparent;
-  color: var(--quiet-text);
-  font-size: 11.5px;
-  font-weight: 700;
-  border-radius: 6px;
-}
-
-.size-control button:hover:not(.active) {
-  background: var(--quiet-hover);
-  color: var(--text);
-}
-
-.size-control button.active {
-  background: var(--surface);
-  color: var(--primary-soft-text);
-  box-shadow: var(--seg-btn-shadow);
-}
-
-/* Tablet / compact editor toolbar */
-@media (max-width: 760px) {
-  .editor-btn-label {
-    display: none;
-  }
-
-  .editor-history-seg .editor-tool-btn,
-  .editor-tool-btn.ghost-tool {
-    width: 30px;
-    padding: 0;
-  }
-
-  .editor-top-actions {
-    gap: 5px;
-  }
-
-  .editor-topbar {
-    padding: 4px 10px;
-  }
-
-  .editor-topbar-inner {
-    gap: 6px;
-  }
+.editor-actions .btn-copy,
+.editor-actions .btn-convert-secondary {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
 }
 
 /* Hide brand pill on narrower screens so title + header actions stay on one clean row */
@@ -2767,70 +2613,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-controls {
-    padding: 8px 10px max(8px, env(safe-area-inset-bottom));
-  }
-
-  .editor-controls-inner {
-    gap: 6px;
-  }
-
-  .size-control button {
-    min-height: 30px;
-    min-width: 32px;
-    padding: 0 7px;
+    padding: 6px 10px max(6px, env(safe-area-inset-bottom));
   }
 }
 
-/* Compact editor topbar on phones <= 500px */
+/* Compact editor find bar on phones <= 500px */
 @media (max-width: 500px) {
-  .cancel-label {
-    display: none;
-  }
-
-  .editor-cancel-btn {
-    width: 28px;
-    min-height: 28px;
-    padding: 0;
-  }
-
-  .editor-topbar {
-    padding: 4px 8px;
-  }
-
-  .editor-topbar-inner {
-    gap: 5px;
-  }
-
-  .editor-topbar strong {
-    font-size: 13.5px;
-  }
-
-  .editor-detect-badge {
-    font-size: 9.5px;
-    padding: 1px 5px;
-  }
-
-  .editor-top-actions {
-    gap: 4px;
-  }
-
-  .editor-history-seg {
-    padding: 2px;
-    gap: 2px;
-  }
-
-  .editor-history-seg .editor-tool-btn,
-  .editor-tool-btn.ghost-tool {
-    width: 28px;
-    min-height: 28px;
-  }
-
-  .editor-done-btn {
-    min-height: 28px;
-    padding: 0 10px;
-    font-size: 12.5px;
-  }
-
   .editor-find-bar {
     padding: 6px 8px;
   }
@@ -2962,34 +2750,19 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     gap: 4px;
   }
 
-  .editor-top-actions {
-    gap: 4px;
+  .editor-status-left strong {
+    font-size: 11.5px;
   }
 
-  .editor-history-seg .editor-tool-btn,
-  .editor-tool-btn.ghost-tool {
-    width: 32px;
-    min-height: 32px;
-  }
-
-  .editor-cancel-btn {
-    width: 32px;
-  }
-
-  .editor-done-btn {
-    padding: 0 10px;
-    font-size: 12.5px;
+  .editor-count {
+    font-size: 10.5px;
   }
 }
 
 /* Short viewport (mobile virtual keyboard open in fullscreen editor) */
 @media (max-height: 500px) {
-  .editor-meta {
-    display: none;
-  }
-
   .editor-find-bar {
-    padding: 5px 8px;
+    padding: 4px 8px;
   }
 
   .editor-find-inner {
@@ -3001,7 +2774,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-controls {
-    padding: 6px 10px max(5px, env(safe-area-inset-bottom));
+    padding: 5px 10px max(4px, env(safe-area-inset-bottom));
+  }
+
+  .editor-actions .btn-copy,
+  .editor-actions .btn-convert-secondary {
+    min-height: 32px;
+    padding: 0 11px;
+    font-size: 12.5px;
   }
 
   .ribbon-group-label {
@@ -3013,7 +2793,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-stage {
-    padding: 5px 4px 12px;
+    padding: 0 4px 64px 0;
   }
 }
 

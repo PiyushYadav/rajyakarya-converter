@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=84">
+  <link rel="stylesheet" href="app.css?v=85">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -197,67 +197,61 @@
 
 <div id="editorOverlay" class="editor-overlay" role="dialog" aria-modal="true" aria-labelledby="editorTitle" aria-hidden="true">
   <div class="editor-shell">
-    <div class="editor-topbar">
-      <div class="editor-topbar-inner">
-        <button type="button" id="editorBack" class="editor-cancel-btn" aria-label="Cancel and discard edits" title="Cancel (Esc)">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          <span class="cancel-label">Cancel</span>
-        </button>
-        <div class="editor-title-wrap">
-          <strong id="editorTitle">Editor</strong>
-          <span id="editorDetectBadge" class="editor-detect-badge" hidden>Auto</span>
-        </div>
-        <div class="editor-top-actions">
-          <div class="segmented editor-history-seg" role="group" aria-label="Editor history">
-            <button type="button" id="editorUndo" class="editor-tool-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-              <span class="editor-btn-label">Undo</span>
-            </button>
-            <button type="button" id="editorRedo" class="editor-tool-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-              <span class="editor-btn-label">Redo</span>
-            </button>
-          </div>
-          <button type="button" id="editorFindBtn" class="editor-tool-btn ghost-tool" title="Find & Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
-            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
-            <span class="editor-btn-label">Find</span>
-          </button>
-          <button type="button" id="editorSaveDraftBtn" class="editor-tool-btn ghost-tool" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
-            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-            <span class="editor-btn-label">Save</span>
-          </button>
-          <button type="button" id="editorShare" class="editor-tool-btn ghost-tool" title="Share or download text" aria-label="Share">
-            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            <span class="editor-btn-label">Share</span>
-          </button>
-          <button type="button" id="editorDone" class="editor-done-btn">Done</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="editorFormatBar" class="editor-format-bar editor-ribbon" role="region" aria-label="Editor ribbon">
+    <div id="editorFormatBar" class="editor-header editor-ribbon" role="region" aria-label="Editor toolbar">
       <div class="ribbon-tabs-row">
         <div class="ribbon-tabs-inner">
-          <div class="ribbon-tab-list" role="tablist" aria-label="Ribbon tabs">
+          <button type="button" id="editorBack" class="editor-cancel-btn" aria-label="Cancel and discard edits" title="Cancel (Esc)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+
+          <div class="ribbon-tab-list" role="tablist" aria-label="Editor tabs">
+            <button type="button" id="ribbonTabFile" class="ribbon-tab" role="tab" data-ribbon-tab="file" aria-controls="ribbonPanelFile" aria-selected="false" tabindex="-1">File</button>
             <button type="button" id="ribbonTabHome" class="ribbon-tab active" role="tab" data-ribbon-tab="home" aria-controls="ribbonPanelHome" aria-selected="true">Home</button>
+            <button type="button" id="ribbonTabEdit" class="ribbon-tab" role="tab" data-ribbon-tab="edit" aria-controls="ribbonPanelEdit" aria-selected="false" tabindex="-1">Edit</button>
             <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="tab" data-ribbon-tab="layout" aria-controls="ribbonPanelLayout" aria-selected="false" tabindex="-1">Layout</button>
+            <button type="button" id="ribbonTabView" class="ribbon-tab" role="tab" data-ribbon-tab="view" aria-controls="ribbonPanelView" aria-selected="false" tabindex="-1">View</button>
           </div>
-          <div class="ribbon-tab-meta">
-            <span id="ribbonMarginBadge" class="ribbon-margin-badge" title="Current page margins (drag ruler handles or open Layout tab to edit)">A4 · 2.5 cm</span>
-            <button type="button" id="fmtRulerToggle" class="ribbon-ruler-btn active" aria-pressed="true" title="Show or hide editable page ruler" aria-label="Toggle ruler">
-              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3" y="7" width="18" height="10" rx="1.5"/>
-                <line x1="7" y1="7" x2="7" y2="11.5"/>
-                <line x1="11" y1="7" x2="11" y2="10"/>
-                <line x1="15" y1="7" x2="15" y2="11.5"/>
-                <line x1="19" y1="7" x2="19" y2="10"/>
-              </svg>
-              <span>Ruler</span>
-            </button>
+
+          <button type="button" id="editorDone" class="editor-done-btn" title="Save edits back to workspace">Done</button>
+        </div>
+      </div>
+
+      <!-- Tab 1: File -->
+      <div id="ribbonPanelFile" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabFile" hidden>
+        <div class="editor-format-inner">
+          <div class="ribbon-group" role="group" aria-label="Export and share">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="editorSaveDraftBtn" class="fmt-btn fmt-labeled-btn" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save as TXT or PDF" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                  <span>Save TXT/PDF</span>
+                </button>
+                <button type="button" id="editorShare" class="fmt-btn fmt-labeled-btn" title="Share or download text" aria-label="Share" disabled>
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                  <span>Share</span>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Export</span>
+          </div>
+
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Draft snapshot">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="editorQuickSaveRecent" class="fmt-btn fmt-labeled-btn" title="Save a snapshot to Recent drafts" aria-label="Save to Recent drafts" disabled>
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                  <span>Save Draft</span>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Drafts</span>
           </div>
         </div>
       </div>
 
+      <!-- Tab 2: Home (Default active) -->
       <div id="ribbonPanelHome" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabHome">
         <div class="editor-format-inner">
           <div class="ribbon-group" role="group" aria-label="Font formatting">
@@ -383,6 +377,60 @@
         </div>
       </div>
 
+      <!-- Tab 3: Edit -->
+      <div id="ribbonPanelEdit" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabEdit" hidden>
+        <div class="editor-format-inner">
+          <div class="ribbon-group" role="group" aria-label="Undo and redo">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="editorUndo" class="fmt-btn fmt-labeled-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                  <span class="fmt-opt-label">Undo</span>
+                </button>
+                <button type="button" id="editorRedo" class="fmt-btn fmt-labeled-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+                  <span class="fmt-opt-label">Redo</span>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">History</span>
+          </div>
+
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Clipboard and clear">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" class="fmt-btn fmt-labeled-btn" data-paste="fullEditor" title="Paste from clipboard">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+                  <span>Paste</span>
+                </button>
+                <button type="button" class="fmt-btn fmt-labeled-btn danger" data-clear="fullEditor" title="Clear editor text" disabled>
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                  <span>Clear</span>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Clipboard</span>
+          </div>
+
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Find and replace">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="editorFindBtn" class="fmt-btn fmt-labeled-btn" title="Find &amp; Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+                  <span>Find</span>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Search</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Layout -->
       <div id="ribbonPanelLayout" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabLayout" hidden>
         <div class="editor-format-inner ribbon-layout-inner">
           <div class="ribbon-group" role="group" aria-label="Margin presets">
@@ -421,6 +469,44 @@
               </div>
             </div>
             <span class="ribbon-group-label" aria-hidden="true">Custom (cm) · Drag Ruler</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 5: View -->
+      <div id="ribbonPanelView" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabView" hidden>
+        <div class="editor-format-inner">
+          <div class="ribbon-group" role="group" aria-label="A4 page zoom">
+            <div class="ribbon-group-body">
+              <div class="fmt-group size-control" role="group" aria-label="A4 page zoom" title="A4 page zoom">
+                <button type="button" class="fmt-btn ribbon-preset-btn active" data-size="Fit">Fit</button>
+                <button type="button" class="fmt-btn ribbon-preset-btn" data-size="75">75%</button>
+                <button type="button" class="fmt-btn ribbon-preset-btn" data-size="100">100%</button>
+                <button type="button" class="fmt-btn ribbon-preset-btn" data-size="125">125%</button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Zoom</span>
+          </div>
+
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Ruler and page info">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="fmtRulerToggle" class="fmt-btn fmt-labeled-btn active" aria-pressed="true" title="Show or hide editable page ruler" aria-label="Toggle ruler">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="7" width="18" height="10" rx="1.5"/>
+                    <line x1="7" y1="7" x2="7" y2="11.5"/>
+                    <line x1="11" y1="7" x2="11" y2="10"/>
+                    <line x1="15" y1="7" x2="15" y2="11.5"/>
+                    <line x1="19" y1="7" x2="19" y2="10"/>
+                  </svg>
+                  <span>Ruler</span>
+                </button>
+              </div>
+              <span id="ribbonMarginBadge" class="ribbon-margin-badge" title="Current page margins">A4 · 2.5 cm</span>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Page Guides</span>
           </div>
         </div>
       </div>
@@ -494,9 +580,12 @@
     <div class="editor-controls">
       <div class="editor-controls-inner">
         <div class="editor-actions">
-          <div class="footer-left">
-            <button type="button" class="quiet danger" data-clear="fullEditor">Clear</button>
-            <button type="button" class="quiet" data-paste="fullEditor">Paste</button>
+          <div class="editor-status-left">
+            <div class="editor-title-wrap">
+              <strong id="editorTitle">Editor</strong>
+              <span id="editorDetectBadge" class="editor-detect-badge" hidden>Auto</span>
+            </div>
+            <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 · Chars: 0</span>
           </div>
           <div class="footer-right">
             <button type="button" id="editorConvert" class="btn-convert-secondary convert-btn" aria-label="Convert" disabled>
@@ -507,15 +596,6 @@
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               <span class="copy-label">Copy</span>
             </button>
-          </div>
-        </div>
-        <div class="editor-meta">
-          <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 | Characters: 0</span>
-          <div class="size-control segmented" role="group" aria-label="A4 page zoom" title="A4 page zoom">
-            <button type="button" data-size="Fit" class="active">Fit</button>
-            <button type="button" data-size="75">75%</button>
-            <button type="button" data-size="100">100%</button>
-            <button type="button" data-size="125">125%</button>
           </div>
         </div>
       </div>
@@ -735,7 +815,7 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=84"></script>
-<script src="app.js?v=84"></script>
+<script src="converter.js?v=85"></script>
+<script src="app.js?v=85"></script>
 </body>
 </html>
