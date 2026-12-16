@@ -7,6 +7,7 @@ const DRAFT_KEY = "rajyakaryahindi-draft";
 const RECENT_KEY = "rajyakaryahindi-recent";
 const SAVE_FORMAT_KEY = "rajyakaryahindi-save-format";
 const RULER_PREF_KEY = "rajyakaryahindi-editor-ruler";
+const EDITOR_VIEW_MODE_KEY = "rajyakaryahindi-editor-view-mode";
 const MAX_RECENT = 10;
 const MAX_HISTORY = 100;
 const TYPING_PAUSE_MS = 600;
@@ -73,6 +74,7 @@ let lastEditorSel = { start: 0, end: 0 };
 let pendingFormatSel = { start: 0, end: 0, ts: 0 };
 let editorMargins = { ...DEFAULT_MARGINS_PT };
 let editorShowRuler = true;
+let editorViewMode = window.innerWidth < 768 ? "mobile" : "print";
 let activeRibbonTab = null;
 let mismatchCheckTimer = null;
 let lastMismatchToast = { field: null, value: "" };
@@ -786,6 +788,7 @@ function editorCount() {
   if (edClear) edClear.disabled = !hasText;
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasTrimmed;
+  if ($("editorQatSave")) $("editorQatSave").disabled = !hasTrimmed;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
   syncFormatToolbarState();
@@ -4408,8 +4411,48 @@ function inspectSelectionStyle(doc, start, end) {
   };
 }
 
+function isTouchDevice() {
+  return Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+}
+
+function renderEditorGhostSelection(start, end) {
+  try {
+    if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
+    if (end <= start) {
+      CSS.highlights.delete("rk-sel");
+      return;
+    }
+    const r = buildEditorDomRange(start, end);
+    if (r) CSS.highlights.set("rk-sel", new Highlight(r));
+    else CSS.highlights.delete("rk-sel");
+  } catch (e) {}
+}
+
+function clearEditorGhostSelection() {
+  try {
+    if (typeof CSS !== "undefined" && CSS.highlights) {
+      CSS.highlights.delete("rk-sel");
+    }
+  } catch (e) {}
+}
+
+function dismissNativeSelectionForMenu() {
+  if (!isTouchDevice()) return;
+  const ed = $("fullEditor");
+  try {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel && sel.rangeCount > 0 && ed && ed.contains(sel.getRangeAt(0).startContainer)) {
+      sel.removeAllRanges();
+    }
+  } catch (e) {}
+  if (ed && isEditorFocused() && typeof ed.blur === "function") {
+    ed.blur();
+  }
+}
+
 function clearPendingFormatSel() {
   pendingFormatSel = { start: 0, end: 0, ts: 0 };
+  clearEditorGhostSelection();
 }
 
 function getEffectiveFormatSelection() {
@@ -4417,7 +4460,8 @@ function getEffectiveFormatSelection() {
   if (offs.inEditor && offs.end > offs.start) {
     return { start: offs.start, end: offs.end };
   }
-  if ((Date.now() - pendingFormatSel.ts) < 1500 && pendingFormatSel.end > pendingFormatSel.start) {
+  const withinWindow = activeRibbonTab !== null || (Date.now() - pendingFormatSel.ts) < 1500;
+  if (withinWindow && pendingFormatSel.end > pendingFormatSel.start) {
     const maxLen = getEditorText().length;
     const s = Math.max(0, Math.min(maxLen, pendingFormatSel.start));
     const e = Math.max(s, Math.min(maxLen, pendingFormatSel.end));
@@ -4429,7 +4473,7 @@ function getEffectiveFormatSelection() {
 function syncFormatToolbarState() {
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
   const doc = extractEditorRichDoc();
-  const offs = getEditorSelectionOffsets();
+  const offs = getEffectiveFormatSelection();
   const info = inspectSelectionStyle(doc, offs.start, offs.end);
 
   const setBtn = (id, on) => {
@@ -4491,14 +4535,21 @@ function applyEditorInlineFormat(prop, explicitValue) {
     }));
 
     const scroller = getEditorScroller();
-  const savedScroll = scroller ? scroller.scrollTop : 0;
+    const savedScroll = scroller ? scroller.scrollTop : 0;
+    const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
     editorTypingFormat = null;
     isProgrammaticEdit = true;
     try {
       renderEditorRichDoc(nextDoc);
       if (scroller) scroller.scrollTop = savedScroll;
-      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-      setEditorSelectionOffsets(sel.start, sel.end);
+      if (keepMenuQuiet) {
+        pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
+        lastEditorSel = { start: sel.start, end: sel.end };
+        renderEditorGhostSelection(sel.start, sel.end);
+      } else {
+        try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+        setEditorSelectionOffsets(sel.start, sel.end);
+      }
       syncKnownEditorState();
       editorCount();
       if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -4579,12 +4630,19 @@ function applyEditorAlignment(align) {
   editorHistory.flush(() => captureEditorState());
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
+  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(doc);
     if (scroller) scroller.scrollTop = savedScroll;
-    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-    setEditorSelectionOffsets(sel.start, sel.end);
+    if (keepMenuQuiet) {
+      pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
+      lastEditorSel = { start: sel.start, end: sel.end };
+      renderEditorGhostSelection(sel.start, sel.end);
+    } else {
+      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+      setEditorSelectionOffsets(sel.start, sel.end);
+    }
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -4625,12 +4683,19 @@ function applyEditorLineRule(ruleKind) {
   editorHistory.flush(() => captureEditorState());
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
+  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(doc);
     if (scroller) scroller.scrollTop = savedScroll;
-    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-    setEditorSelectionOffsets(sel.start, sel.end);
+    if (keepMenuQuiet) {
+      pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
+      lastEditorSel = { start: sel.start, end: sel.end };
+      renderEditorGhostSelection(sel.start, sel.end);
+    } else {
+      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+      setEditorSelectionOffsets(sel.start, sel.end);
+    }
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -5246,6 +5311,8 @@ function updateUndoButtons() {
   $("redo").disabled = !mainHistory.canRedo();
   $("editorUndo").disabled = !editorHistory.canUndo();
   $("editorRedo").disabled = !editorHistory.canRedo();
+  if ($("editorQatUndo")) $("editorQatUndo").disabled = !editorHistory.canUndo();
+  if ($("editorQatRedo")) $("editorQatRedo").disabled = !editorHistory.canRedo();
 }
 
 function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
@@ -5581,6 +5648,18 @@ function setRibbonTab(tabName) {
     view:   { tab: $("ribbonTabView"),   panel: $("ribbonPanelView") }
   };
   const next = (tabName && tabMap[tabName]) ? tabName : null;
+  if (next) {
+    const curSel = getEffectiveFormatSelection();
+    if (curSel.end > curSel.start) {
+      pendingFormatSel = { start: curSel.start, end: curSel.end, ts: Date.now() };
+      dismissNativeSelectionForMenu();
+      if (isTouchDevice()) {
+        renderEditorGhostSelection(curSel.start, curSel.end);
+      }
+    }
+  } else {
+    clearEditorGhostSelection();
+  }
   activeRibbonTab = next;
   Object.keys(tabMap).forEach(key => {
     const entry = tabMap[key];
@@ -5628,6 +5707,40 @@ function setEditorRulerVisible(show, save = true) {
   }
   if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
     applyEditorFontSize(null, false);
+  }
+}
+
+function setEditorViewMode(mode, save = true) {
+  const next = mode === "mobile" ? "mobile" : "print";
+  editorViewMode = next;
+  const isMobile = next === "mobile";
+  const stage = $("editorStage");
+  if (stage) stage.classList.toggle("mobile-view", isMobile);
+
+  const modeBtn = $("editorViewModeBtn");
+  if (modeBtn) {
+    modeBtn.textContent = isMobile ? "Mobile" : "A4";
+    modeBtn.setAttribute("aria-pressed", String(isMobile));
+    modeBtn.title = isMobile
+      ? "Mobile View active — tap for A4 Print Layout"
+      : "A4 Print Layout active — tap for Mobile View";
+  }
+  const vmMob = $("viewModeMobile");
+  const vmPrt = $("viewModePrint");
+  if (vmMob) {
+    vmMob.classList.toggle("active", isMobile);
+    vmMob.setAttribute("aria-pressed", String(isMobile));
+  }
+  if (vmPrt) {
+    vmPrt.classList.toggle("active", !isMobile);
+    vmPrt.setAttribute("aria-pressed", String(!isMobile));
+  }
+  if (save) {
+    try { localStorage.setItem(EDITOR_VIEW_MODE_KEY, next); } catch (e) {}
+  }
+  if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+    applyEditorFontSize(null, false);
+    if (!isMobile) renderEditorRulers(true);
   }
 }
 
@@ -5700,7 +5813,7 @@ function renderEditorRulers(force = false) {
   const frame = $("editorRulerFrame");
   if (!rulerHSvg || !rulerVSvg || !paper || !frame) return;
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
-  if (!editorShowRuler) return;
+  if (!editorShowRuler || editorViewMode === "mobile") return;
 
   const m = normalizeDocMargins(editorMargins);
   const mKey = serializeMarginsKey(m);
@@ -6347,14 +6460,15 @@ function applyEditorFontSize(sizeKey, save = true) {
     paperW = Math.round(A4_WIDTH_96DPI_PX * preset.factor);
   }
 
+  const isMobileView = editorViewMode === "mobile";
   const m = normalizeDocMargins(editorMargins);
-  const ptScale = paperW / A4_WIDTH_PT;
-  const paperH = Math.round(A4_HEIGHT_PT * ptScale);
-  const padLeft = (m.left * ptScale).toFixed(2) + "px";
-  const padRight = (m.right * ptScale).toFixed(2) + "px";
-  const padTop = (m.top * ptScale).toFixed(2) + "px";
-  const padBottom = (m.bottom * ptScale).toFixed(2) + "px";
-  const contentH = (Math.max(80, A4_HEIGHT_PT - m.top - m.bottom) * ptScale).toFixed(2) + "px";
+  const ptScale = isMobileView ? (16 / DEFAULT_DOC_SIZE_PT) : (paperW / A4_WIDTH_PT);
+  const paperH = Math.round(A4_HEIGHT_PT * (paperW / A4_WIDTH_PT));
+  const padLeft = isMobileView ? "16px" : ((m.left * ptScale).toFixed(2) + "px");
+  const padRight = isMobileView ? "16px" : ((m.right * ptScale).toFixed(2) + "px");
+  const padTop = isMobileView ? "14px" : ((m.top * ptScale).toFixed(2) + "px");
+  const padBottom = isMobileView ? "64px" : ((m.bottom * ptScale).toFixed(2) + "px");
+  const contentH = (Math.max(80, A4_HEIGHT_PT - m.top - m.bottom) * (paperW / A4_WIDTH_PT)).toFixed(2) + "px";
 
   if (frame) {
     frame.style.setProperty("--a4-paper-w", paperW + "px");
@@ -8443,6 +8557,7 @@ function openEditorFind(showReplace = false) {
   const wasOpen = !bar.hidden;
   bar.hidden = false;
   if (btn) btn.setAttribute("aria-expanded", "true");
+  if ($("editorQatFind")) $("editorQatFind").setAttribute("aria-expanded", "true");
   if (showReplace) {
     setEditorReplaceOpen(true);
   }
@@ -8481,6 +8596,7 @@ function closeEditorFind(restoreEditorFocus = true) {
   bar.hidden = true;
   setEditorReplaceOpen(false);
   if (btn) btn.setAttribute("aria-expanded", "false");
+  if ($("editorQatFind")) $("editorQatFind").setAttribute("aria-expanded", "false");
   editorFindMatches = [];
   editorFindIndex = -1;
   renderEditorFindUI();
@@ -8496,6 +8612,7 @@ function hideEditorOverlay(restoreFocus = true) {
   closeRibbonDropdown();
   closeEditorFind(false);
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
+  if ($("editorQatSave")) $("editorQatSave").disabled = true;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
   if ($("editorFindInput")) $("editorFindInput").value = "";
   if ($("editorReplaceInput")) $("editorReplaceInput").value = "";
@@ -9376,6 +9493,13 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (e) {
     setEditorRulerVisible(true, false);
   }
+  try {
+    const savedVM = localStorage.getItem(EDITOR_VIEW_MODE_KEY);
+    const defaultVM = window.innerWidth < 768 ? "mobile" : "print";
+    setEditorViewMode((savedVM === "mobile" || savedVM === "print") ? savedVM : defaultVM, false);
+  } catch (e) {
+    setEditorViewMode(window.innerWidth < 768 ? "mobile" : "print", false);
+  }
   bindKeepMobileFocus($("autoConvert"));
   $("autoConvert").addEventListener("click", () => {
     applyAutoConvert(!autoConvertEnabled);
@@ -10098,6 +10222,39 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("editorUndo").addEventListener("click", () => performEditorUndo(false));
   $("editorRedo").addEventListener("click", () => performEditorRedo(false));
+  if ($("editorQatUndo")) {
+    $("editorQatUndo").addEventListener("mousedown", e => e.preventDefault());
+    $("editorQatUndo").addEventListener("click", () => performEditorUndo(false));
+  }
+  if ($("editorQatRedo")) {
+    $("editorQatRedo").addEventListener("mousedown", e => e.preventDefault());
+    $("editorQatRedo").addEventListener("click", () => performEditorRedo(false));
+  }
+  if ($("editorQatFind")) {
+    $("editorQatFind").addEventListener("mousedown", e => e.preventDefault());
+    $("editorQatFind").addEventListener("click", () => {
+      if (isEditorFindOpen()) closeEditorFind(true);
+      else openEditorFind(false);
+    });
+  }
+  if ($("editorQatSave")) {
+    $("editorQatSave").addEventListener("mousedown", e => e.preventDefault());
+    $("editorQatSave").addEventListener("click", () => openSaveModal("editor"));
+  }
+  if ($("editorViewModeBtn")) {
+    $("editorViewModeBtn").addEventListener("mousedown", e => e.preventDefault());
+    $("editorViewModeBtn").addEventListener("click", () => {
+      const next = editorViewMode === "mobile" ? "print" : "mobile";
+      setEditorViewMode(next, true);
+      flash(next === "mobile" ? "Mobile View (easy phone reading)" : "A4 Print Layout");
+    });
+  }
+  document.querySelectorAll("[data-view-mode]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      setEditorViewMode(btn.dataset.viewMode, true);
+      flash(btn.dataset.viewMode === "mobile" ? "Mobile View" : "A4 Print Layout");
+    });
+  });
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").addEventListener("click", () => openSaveModal("editor"));
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText(getEditorText()));
@@ -10310,7 +10467,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.querySelectorAll("[data-size]").forEach(b =>
-    b.addEventListener("click", () => applyEditorFontSize(b.dataset.size))
+    b.addEventListener("click", () => {
+      if (editorViewMode === "mobile") setEditorViewMode("print", true);
+      applyEditorFontSize(b.dataset.size);
+    })
   );
 
   ["legacy_text", "unicode_text", "fullEditor"].forEach(id => enableTabAsSpaces($(id)));
@@ -10634,4 +10794,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v88
+// v90

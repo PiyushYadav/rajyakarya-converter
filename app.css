@@ -75,6 +75,7 @@
   --ruler-accent: #1d6bb0;
   --ruler-active: #d97706;
   --a4-margin-guide: rgba(29, 107, 176, 0.13);
+  --sel-ghost-bg: rgba(29, 107, 176, 0.28);
   color-scheme: light;
 }
 
@@ -146,6 +147,7 @@ html[data-theme="dark"] {
   --ruler-accent: #60a5fa;
   --ruler-active: #f59e0b;
   --a4-margin-guide: rgba(96, 165, 250, 0.15);
+  --sel-ghost-bg: rgba(96, 165, 250, 0.34);
   color-scheme: dark;
 }
 
@@ -1403,6 +1405,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 /* Compact Fixed-Height Menu Bar with Floating Dropdown Menus (Zero Writing-Space Shift) */
 .editor-header.editor-ribbon {
+  -webkit-touch-callout: none;
   position: relative;
   z-index: 40;
   width: 100%;
@@ -1413,13 +1416,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   padding: 0;
 }
 
-.ribbon-tabs-row {
+.editor-qat-row {
   width: 100%;
   background: var(--surface);
+  border-bottom: 1px solid var(--divider);
   padding: 4px 10px;
 }
 
-.ribbon-tabs-inner {
+.editor-qat-inner {
   max-width: 980px;
   margin: 0 auto;
   width: 100%;
@@ -1429,6 +1433,88 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   justify-content: space-between;
   gap: 6px;
   height: 30px;
+}
+
+.qat-left,
+.qat-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.qat-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.qat-btn {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--quiet-text);
+  flex-shrink: 0;
+}
+
+.qat-btn:hover:not(:disabled) {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.qat-btn[aria-expanded="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+}
+
+.qat-btn .ic {
+  width: 15.5px;
+  height: 15.5px;
+}
+
+.qat-mode-pill {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.qat-mode-pill:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.qat-mode-pill[aria-pressed="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border-color: var(--primary-soft-border);
+}
+
+.ribbon-tabs-row {
+  width: 100%;
+  background: var(--surface-subtle);
+  padding: 2px 10px;
+}
+
+.ribbon-tabs-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  height: 28px;
 }
 
 .editor-cancel-btn {
@@ -1520,6 +1606,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .ribbon-panel.ribbon-dropdown {
+  -webkit-touch-callout: none;
   position: absolute;
   top: calc(100% + 4px);
   left: var(--menu-left, 8px);
@@ -1845,8 +1932,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 @media (max-width: 640px) {
+  .editor-qat-row {
+    padding: 4px 8px;
+  }
+
   .ribbon-tabs-row {
-    padding: 4px 6px;
+    padding: 2px 6px;
   }
 
   .ribbon-tab {
@@ -2094,6 +2185,54 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   overflow: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+/* MS Word-style Mobile View: full-width comfortable reading & typing on phones */
+.editor-stage.mobile-view {
+  padding: 0;
+  background: var(--surface-alt);
+  overflow-x: hidden;
+}
+
+.editor-stage.mobile-view .editor-ruler-frame {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  width: 100%;
+  max-width: 680px;
+  min-height: 100%;
+  margin: 0 auto;
+  padding-top: 0;
+}
+
+.editor-stage.mobile-view .editor-ruler-corner,
+.editor-stage.mobile-view .editor-ruler-h,
+.editor-stage.mobile-view .editor-ruler-v {
+  display: none;
+}
+
+.editor-stage.mobile-view .editor-paper {
+  grid-row: 1;
+  grid-column: 1;
+  width: 100%;
+  min-height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.editor-stage.mobile-view .editor-paper::after {
+  display: none;
+}
+
+.editor-stage.mobile-view .full-editor {
+  min-height: calc(var(--app-height, 100dvh) - 120px);
+  padding: 14px 16px 64px;
+  background-image: none;
+}
+
+.editor-stage.mobile-view .full-editor.is-empty::before {
+  top: 14px;
+  left: 16px;
+  right: 16px;
 }
 
 .editor-ruler-frame {
@@ -2433,8 +2572,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 @media (min-width: 900px) {
-  .ribbon-tabs-row {
+  .editor-qat-row {
     padding: 4px 20px;
+  }
+
+  .ribbon-tabs-row {
+    padding: 2px 20px;
   }
 
   .editor-find-bar {
@@ -2590,6 +2733,10 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 ::highlight(rk-find-active) {
   background-color: var(--find-hl-active-bg);
+}
+
+::highlight(rk-sel) {
+  background-color: var(--sel-ghost-bg);
 }
 
 .editor-controls {
@@ -4261,4 +4408,4 @@ html.printing-pdf #printSurface.legacy-font {
     padding: 13.6mm 13.6mm 0 13.6mm !important;
   }
 }
-/* v88 */
+/* v90 */
