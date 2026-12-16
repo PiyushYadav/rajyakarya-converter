@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=95">
+  <link rel="stylesheet" href="app.css?v=97">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -69,7 +69,7 @@
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
         <span class="cmd-label">Recent</span>
       </button>
-      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
+      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save as TXT, DOCX or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         <span class="cmd-label">Save</span>
       </button>
@@ -225,7 +225,7 @@
             <button type="button" id="editorQatFind" class="qat-btn" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" title="Find &amp; Replace (Ctrl+F)">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             </button>
-            <button type="button" id="editorQatSave" class="qat-btn" aria-label="Save as TXT or PDF" aria-haspopup="dialog" title="Save TXT / PDF (Ctrl+S)" disabled>
+            <button type="button" id="editorQatSave" class="qat-btn" aria-label="Save as TXT, DOCX or PDF" aria-haspopup="dialog" title="Save TXT / DOCX / PDF (Ctrl+S)" disabled>
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
             </button>
           </div>
@@ -243,6 +243,8 @@
             <button type="button" id="ribbonTabEdit" class="ribbon-tab" role="menuitem" data-ribbon-tab="edit" aria-haspopup="true" aria-controls="ribbonPanelEdit" aria-expanded="false">Edit</button>
             <button type="button" id="ribbonTabFont" class="ribbon-tab" role="menuitem" data-ribbon-tab="font" aria-haspopup="true" aria-controls="ribbonPanelFont" aria-expanded="false">Font</button>
             <button type="button" id="ribbonTabPara" class="ribbon-tab" role="menuitem" data-ribbon-tab="para" aria-haspopup="true" aria-controls="ribbonPanelPara" aria-expanded="false">Para</button>
+            <button type="button" id="ribbonTabPages" class="ribbon-tab" role="menuitem" data-ribbon-tab="pages" aria-haspopup="true" aria-controls="ribbonPanelPages" aria-expanded="false">Pages</button>
+            <button type="button" id="ribbonTabTable" class="ribbon-tab" role="menuitem" data-ribbon-tab="table" aria-haspopup="true" aria-controls="ribbonPanelTable" aria-expanded="false">Table</button>
             <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="menuitem" data-ribbon-tab="layout" aria-haspopup="true" aria-controls="ribbonPanelLayout" aria-expanded="false">Layout</button>
             <button type="button" id="ribbonTabView" class="ribbon-tab" role="menuitem" data-ribbon-tab="view" aria-haspopup="true" aria-controls="ribbonPanelView" aria-expanded="false">View</button>
             <button type="button" id="ribbonTabTemplates" class="ribbon-tab" role="menuitem" data-ribbon-tab="templates" aria-haspopup="true" aria-controls="ribbonPanelTemplates" aria-expanded="false">Templates</button>
@@ -251,13 +253,22 @@
       </div>
 
       <!-- Dropdown 1: File -->
-      <div id="ribbonPanelFile" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabFile" hidden>
-        <div class="menu-section-label">Export</div>
-        <button type="button" id="editorSaveDraftBtn" class="menu-item-btn" data-menu-close="1" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save as TXT or PDF" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
+      <div id="ribbonPanelFile" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabFile" hidden>
+        <div class="menu-section-label">Save &amp; Export</div>
+        <button type="button" id="editorSaveDraftBtn" class="menu-item-btn" data-menu-close="1" title="Save as TXT, DOCX or PDF file (Ctrl+S)" aria-label="Save as TXT, DOCX or PDF" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          <span class="menu-item-text">Save TXT / PDF</span>
+          <span class="menu-item-text">Save As (TXT / DOCX / PDF)</span>
           <span class="menu-item-hint">Ctrl+S</span>
         </button>
+        <button type="button" id="editorExportDocxBtn" class="menu-item-btn" data-menu-close="1" title="Export directly as a Microsoft Word (.docx) document" aria-label="Export Word .docx" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13l1.5 5 1.5-3.5L12.5 18 14 13"/></svg>
+          <span class="menu-item-text">Export Word (.docx)</span>
+        </button>
+        <button type="button" id="editorImportDocxBtn" class="menu-item-btn" data-menu-close="1" title="Import a Microsoft Word (.docx) document into the editor" aria-label="Import Word .docx">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="menu-item-text">Import Word (.docx)…</span>
+        </button>
+        <input id="docxFileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden aria-hidden="true">
         <button type="button" id="editorShare" class="menu-item-btn" data-menu-close="1" title="Share or download text" aria-label="Share" disabled>
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
           <span class="menu-item-text">Share</span>
@@ -430,6 +441,123 @@
             </button>
           </div>
         </div>
+      </div>
+
+      <!-- Dropdown: Pages -->
+      <div id="ribbonPanelPages" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabPages" hidden>
+        <div class="pages-menu-head">
+          <div class="menu-section-label">Document Pages</div>
+          <span id="pagesStatusBadge" class="ribbon-margin-badge">Page 1 of 1</span>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="pageAddEndBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Add a new blank page at the end">+ Add Page</button>
+            <button type="button" id="pageBreakHereBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Insert a page break at the cursor (Ctrl+Shift+Enter)">Page Break</button>
+          </div>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="pageDuplicateBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Duplicate current page">Duplicate</button>
+            <button type="button" id="pageMoveUpBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Move current page up" disabled>Move ↑</button>
+            <button type="button" id="pageMoveDownBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Move current page down" disabled>Move ↓</button>
+          </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Jump to Page</div>
+        <div id="pagesNavList" class="pages-nav-list" role="group" aria-label="Pages in document"></div>
+        <div class="menu-sep" role="separator"></div>
+        <button type="button" id="pageDeleteBtn" class="menu-item-btn danger" data-menu-close="1" title="Delete current page (Undo supported)" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          <span class="menu-item-text">Delete Current Page</span>
+        </button>
+      </div>
+
+      <!-- Dropdown: Table -->
+      <div id="ribbonPanelTable" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabTable" hidden>
+        <div class="menu-section-label">Insert Table</div>
+        <div class="menu-control-row">
+          <div class="tbl-dim-row">
+            <label class="margin-input-pill tbl-dim-pill" title="Number of rows (1–30)">
+              <span>Rows</span>
+              <input type="number" id="tblRowsInput" min="1" max="30" step="1" value="3" inputmode="numeric" aria-label="Table rows">
+            </label>
+            <label class="margin-input-pill tbl-dim-pill" title="Number of columns (1–12)">
+              <span>Cols</span>
+              <input type="number" id="tblColsInput" min="1" max="12" step="1" value="3" inputmode="numeric" aria-label="Table columns">
+            </label>
+            <button type="button" id="tblInsertBtn" class="fmt-btn tbl-insert-cta" data-menu-close="1" title="Insert table at cursor">Insert</button>
+          </div>
+        </div>
+
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Rows &amp; Columns</div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="tblRowAbove" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Insert row above current row" disabled>+Row ↑</button>
+            <button type="button" id="tblRowBelow" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Insert row below current row" disabled>+Row ↓</button>
+            <button type="button" id="tblRowDel" class="fmt-btn ribbon-preset-btn menu-flex-btn danger" title="Delete current row" disabled>−Row</button>
+          </div>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="tblColLeft" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Insert column left" disabled>+Col ←</button>
+            <button type="button" id="tblColRight" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Insert column right" disabled>+Col →</button>
+            <button type="button" id="tblColDel" class="fmt-btn ribbon-preset-btn menu-flex-btn danger" title="Delete current column" disabled>−Col</button>
+          </div>
+        </div>
+
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Merge &amp; Split Cells</div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="tblMergeRight" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Merge active cell with cell on the right" disabled>Merge →</button>
+            <button type="button" id="tblMergeDown" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Merge active cell with cell below" disabled>Merge ↓</button>
+          </div>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="tblMergeSel" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Merge all selected cells (Shift+click or drag across cells)" disabled>Merge Sel</button>
+            <button type="button" id="tblSplitCell" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Split merged cell back into individual cells" disabled>Split Cell</button>
+          </div>
+        </div>
+
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Cell Align &amp; Text Wrap</div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full" role="group" aria-label="Cell horizontal alignment">
+            <button type="button" id="tblAlignLeft" class="fmt-btn menu-flex-btn" data-tbl-align="left" aria-pressed="false" title="Align cell left" aria-label="Align cell left" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="10" x2="15" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="3" y1="18" x2="15" y2="18"/></svg>
+            </button>
+            <button type="button" id="tblAlignCenter" class="fmt-btn menu-flex-btn" data-tbl-align="center" aria-pressed="false" title="Align cell center" aria-label="Align cell center" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="10" x2="18" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="6" y1="18" x2="18" y2="18"/></svg>
+            </button>
+            <button type="button" id="tblAlignRight" class="fmt-btn menu-flex-btn" data-tbl-align="right" aria-pressed="false" title="Align cell right" aria-label="Align cell right" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="10" x2="21" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="9" y1="18" x2="21" y2="18"/></svg>
+            </button>
+            <button type="button" id="tblAlignJustify" class="fmt-btn menu-flex-btn" data-tbl-align="justify" aria-pressed="false" title="Justify cell text" aria-label="Justify cell text" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full" role="group" aria-label="Cell vertical alignment">
+            <button type="button" id="tblValignTop" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-tbl-valign="top" aria-pressed="false" title="Align cell text to top" disabled>Top</button>
+            <button type="button" id="tblValignMiddle" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-tbl-valign="middle" aria-pressed="false" title="Align cell text to middle" disabled>Middle</button>
+            <button type="button" id="tblValignBottom" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-tbl-valign="bottom" aria-pressed="false" title="Align cell text to bottom" disabled>Bottom</button>
+          </div>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full" role="group" aria-label="Table text wrapping">
+            <button type="button" id="tblWrapCell" class="fmt-btn ribbon-preset-btn menu-flex-btn" aria-pressed="true" title="Toggle text wrapping for current or selected cells" disabled>Wrap Cell: On</button>
+            <button type="button" id="tblWrapAll" class="fmt-btn ribbon-preset-btn menu-flex-btn" aria-pressed="true" title="Toggle text wrapping for the entire table" disabled>Wrap Table</button>
+          </div>
+        </div>
+
+        <div class="menu-sep" role="separator"></div>
+        <button type="button" id="tblDelete" class="menu-item-btn danger" data-menu-close="1" title="Delete entire table" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          <span class="menu-item-text">Delete Table</span>
+        </button>
       </div>
 
       <!-- Dropdown 5: Layout -->
@@ -820,16 +948,21 @@
 
       <div class="save-field">
         <span class="save-label" id="saveFormatLabel">File format</span>
-        <div class="save-format-grid" role="radiogroup" aria-labelledby="saveFormatLabel">
+        <div class="save-format-grid save-format-grid-3" role="radiogroup" aria-labelledby="saveFormatLabel">
           <button type="button" id="saveFormatTxt" class="save-format-card active" role="radio" data-save-format="txt" aria-checked="true">
             <span class="save-format-ext">.TXT</span>
             <strong class="save-format-name">Plain Text</strong>
-            <span class="save-format-desc">UTF-8 text for notes &amp; editors</span>
+            <span class="save-format-desc">UTF-8 notes &amp; editors</span>
+          </button>
+          <button type="button" id="saveFormatDocx" class="save-format-card" role="radio" data-save-format="docx" aria-checked="false">
+            <span class="save-format-ext">.DOCX</span>
+            <strong class="save-format-name">Word Doc</strong>
+            <span class="save-format-desc">Editable MS Word file</span>
           </button>
           <button type="button" id="saveFormatPdf" class="save-format-card" role="radio" data-save-format="pdf" aria-checked="false">
             <span class="save-format-ext">.PDF</span>
-            <strong class="save-format-name">PDF Document</strong>
-            <span class="save-format-desc">Formatted A4 printable file</span>
+            <strong class="save-format-name">PDF File</strong>
+            <span class="save-format-desc">A4 printable layout</span>
           </button>
         </div>
       </div>
@@ -895,8 +1028,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=95"></script>
-<script src="app.js?v=95"></script>
+<script src="converter.js?v=97"></script>
+<script src="app.js?v=97"></script>
 </body>
 </html>
-<!-- v95 -->
+<!-- v97 -->
