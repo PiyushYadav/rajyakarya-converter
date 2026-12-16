@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=86">
+  <link rel="stylesheet" href="app.css?v=87">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -468,7 +468,26 @@
                 </label>
               </div>
             </div>
-            <span class="ribbon-group-label" aria-hidden="true">Custom (cm) · Drag Ruler</span>
+            <span class="ribbon-group-label" aria-hidden="true">Page Margins (cm)</span>
+          </div>
+
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Active line or selection position">
+            <div class="ribbon-group-body">
+              <div class="margin-inputs-row">
+                <label class="margin-input-pill active-pos-pill" title="Active line/selection horizontal left indent (cm)">
+                  <span>X</span>
+                  <input type="number" id="paraIndentLeftInput" min="0" max="12" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph left position in cm">
+                </label>
+                <label class="margin-input-pill active-pos-pill" title="Active line/selection vertical top offset (cm)">
+                  <span>Y</span>
+                  <input type="number" id="paraSpaceBeforeInput" min="0" max="22" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph vertical offset in cm">
+                </label>
+                <button type="button" id="paraResetPosBtn" class="fmt-btn ribbon-preset-btn" title="Reset active paragraph horizontal &amp; vertical ruler position" aria-label="Reset active paragraph position">Reset</button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Active Position · Drag Markers</span>
           </div>
         </div>
       </div>
@@ -550,23 +569,35 @@
 
     <div id="editorStage" class="editor-stage">
       <div id="editorRulerFrame" class="editor-ruler-frame">
-        <div class="editor-ruler-corner" aria-hidden="true" title="A4 page ruler in centimeters — drag markers to adjust margins">cm</div>
-        <div id="editorRulerH" class="editor-ruler editor-ruler-h" role="group" aria-label="Horizontal page margin ruler">
+        <div class="editor-ruler-corner" aria-hidden="true" title="A4 ruler (cm) — Blue: Page Margins · Amber: Active Line Position">cm</div>
+        <div id="editorRulerH" class="editor-ruler editor-ruler-h" role="group" aria-label="Horizontal page margin and active indent ruler">
           <div id="editorRulerHSvg" class="editor-ruler-svg" aria-hidden="true"></div>
-          <div id="rulerHandleLeft" class="ruler-handle ruler-handle-h ruler-handle-left" data-margin-side="left" role="slider" tabindex="0" aria-label="Left margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust left margin">
-            <span class="ruler-marker" aria-hidden="true"></span>
+          <div id="rulerHandleLeft" class="ruler-handle ruler-handle-h ruler-handle-margin ruler-handle-left" data-margin-side="left" role="slider" tabindex="0" aria-label="Left page margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust left page margin">
+            <span class="ruler-margin-bar" aria-hidden="true"></span>
           </div>
-          <div id="rulerHandleRight" class="ruler-handle ruler-handle-h ruler-handle-right" data-margin-side="right" role="slider" tabindex="0" aria-label="Right margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust right margin">
-            <span class="ruler-marker" aria-hidden="true"></span>
+          <div id="rulerHandleRight" class="ruler-handle ruler-handle-h ruler-handle-margin ruler-handle-right" data-margin-side="right" role="slider" tabindex="0" aria-label="Right page margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust right page margin">
+            <span class="ruler-margin-bar" aria-hidden="true"></span>
+          </div>
+          <div id="rulerIndentFirst" class="ruler-handle ruler-handle-indent ruler-indent-first" data-indent-kind="first" role="slider" tabindex="0" aria-label="First-line indent" aria-valuemin="0" aria-valuemax="12.0" aria-valuenow="0.0" title="Drag to move first-line start position horizontally">
+            <span class="ruler-indent-marker ruler-tri-down" aria-hidden="true"></span>
+          </div>
+          <div id="rulerIndentLeft" class="ruler-handle ruler-handle-indent ruler-indent-left" data-indent-kind="left" role="slider" tabindex="0" aria-label="Left paragraph position" aria-valuemin="0" aria-valuemax="12.0" aria-valuenow="0.0" title="Drag to move current line or selection horizontally">
+            <span class="ruler-indent-marker ruler-tri-up-box" aria-hidden="true"></span>
+          </div>
+          <div id="rulerIndentRight" class="ruler-handle ruler-handle-indent ruler-indent-right" data-indent-kind="right" role="slider" tabindex="0" aria-label="Right paragraph indent" aria-valuemin="0" aria-valuemax="12.0" aria-valuenow="0.0" title="Drag to adjust right edge of current line or selection">
+            <span class="ruler-indent-marker ruler-tri-up" aria-hidden="true"></span>
           </div>
         </div>
-        <div id="editorRulerV" class="editor-ruler editor-ruler-v" role="group" aria-label="Vertical page margin ruler">
+        <div id="editorRulerV" class="editor-ruler editor-ruler-v" role="group" aria-label="Vertical page margin and active line position ruler">
           <div id="editorRulerVSvg" class="editor-ruler-svg" aria-hidden="true"></div>
-          <div id="rulerHandleTop" class="ruler-handle ruler-handle-v ruler-handle-top" data-margin-side="top" role="slider" tabindex="0" aria-label="Top margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust top margin">
-            <span class="ruler-marker" aria-hidden="true"></span>
+          <div id="rulerHandleTop" class="ruler-handle ruler-handle-v ruler-handle-margin ruler-handle-top" data-margin-side="top" role="slider" tabindex="0" aria-label="Top page margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust top page margin">
+            <span class="ruler-margin-bar" aria-hidden="true"></span>
           </div>
-          <div id="rulerHandleBottom" class="ruler-handle ruler-handle-v ruler-handle-bottom" data-margin-side="bottom" role="slider" tabindex="0" aria-label="Bottom margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust bottom margin">
-            <span class="ruler-marker" aria-hidden="true"></span>
+          <div id="rulerHandleBottom" class="ruler-handle ruler-handle-v ruler-handle-margin ruler-handle-bottom" data-margin-side="bottom" role="slider" tabindex="0" aria-label="Bottom page margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust bottom page margin">
+            <span class="ruler-margin-bar" aria-hidden="true"></span>
+          </div>
+          <div id="rulerParaY" class="ruler-handle ruler-handle-v ruler-para-y" data-indent-kind="vertical" role="slider" tabindex="0" aria-label="Active line vertical position" aria-valuemin="0" aria-valuemax="22.0" aria-valuenow="0.0" title="Drag up or down to move current line or selection vertically">
+            <span class="ruler-para-y-marker" aria-hidden="true"></span>
           </div>
         </div>
         <div id="editorPaper" class="editor-paper">
@@ -815,7 +846,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=86"></script>
-<script src="app.js?v=86"></script>
+<script src="converter.js?v=87"></script>
+<script src="app.js?v=87"></script>
 </body>
 </html>
+<!-- v87 -->
