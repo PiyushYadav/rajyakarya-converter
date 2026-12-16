@@ -1535,14 +1535,110 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   color: var(--primary-soft-text);
 }
 
-/* Rich Formatting Toolbar inside Fullscreen Editor (compact single row on desktop/tablet, tight 2-row grid on phones) */
-.editor-format-bar {
+/* MS Word-style Compact Ribbon inside Fullscreen Editor (Home & Layout tabs + labeled groups) */
+.editor-format-bar.editor-ribbon {
   width: 100%;
   min-width: 0;
   flex-shrink: 0;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--divider);
-  padding: 3px 14px;
+  padding: 0;
+}
+
+.ribbon-tabs-row {
+  width: 100%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+  padding: 0 14px;
+}
+
+.ribbon-tabs-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 27px;
+}
+
+.ribbon-tab-list {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.ribbon-tab {
+  position: relative;
+  height: 27px;
+  padding: 0 12px;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.ribbon-tab:hover:not(.active) {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.ribbon-tab.active {
+  background: var(--surface-subtle);
+  color: var(--primary-soft-text);
+  box-shadow: inset 0 2px 0 0 var(--primary);
+}
+
+.ribbon-tab-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ribbon-margin-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ribbon-ruler-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--quiet-text);
+  font-size: 11px;
+  font-weight: 650;
+  gap: 4px;
+}
+
+.ribbon-ruler-btn:hover {
+  background: var(--quiet-hover);
+  color: var(--text);
+}
+
+.ribbon-ruler-btn.active,
+.ribbon-ruler-btn[aria-pressed="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  border-color: var(--primary-soft-border);
+}
+
+.ribbon-panel {
+  width: 100%;
+  padding: 4px 14px 3px;
+}
+
+.ribbon-panel[hidden] {
+  display: none;
 }
 
 .editor-format-inner {
@@ -1551,35 +1647,66 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   width: 100%;
   min-width: 0;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex-wrap: wrap;
-  gap: 3px 5px;
+  gap: 4px 8px;
+}
+
+.ribbon-group {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.ribbon-group-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.ribbon-group-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  line-height: 1.1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ribbon-divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 1px;
+  background: var(--border);
+  flex-shrink: 0;
 }
 
 .fmt-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex-shrink: 0;
-}
-
-.fmt-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--border);
-  margin: 0 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 1px;
   flex-shrink: 0;
 }
 
 .fmt-btn {
-  min-width: 28px;
-  height: 27px;
-  padding: 0 6px;
-  border-radius: 6px;
+  min-width: 27px;
+  height: 25px;
+  padding: 0 5px;
+  border-radius: 5px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--quiet-text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
 }
 
@@ -1628,30 +1755,26 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .fmt-size-group {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 1px;
   gap: 1px;
 }
 
 .fmt-step-btn {
-  min-width: 24px;
-  height: 24px;
+  min-width: 23px;
+  height: 25px;
   padding: 0;
   border-radius: 5px;
 }
 
 .fmt-size-select {
-  height: 24px;
-  min-width: 54px;
-  padding: 0 3px;
+  height: 25px;
+  min-width: 52px;
+  padding: 0 2px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 650;
   text-align: center;
   cursor: pointer;
@@ -1663,78 +1786,126 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   outline-offset: 1px;
 }
 
-.fmt-clear-label {
-  display: none;
-  font-size: 11.5px;
-  font-weight: 600;
+.fmt-clear-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  height: 29px;
+  min-width: 29px;
+  padding: 0 5px;
 }
 
-@media (max-width: 580px) {
-  .editor-format-bar {
-    padding: 3px 8px;
+.ribbon-preset-btn {
+  min-width: auto;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.margin-inputs-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.margin-input-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 29px;
+  padding: 0 5px 0 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.margin-input-pill:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-glow);
+}
+
+.margin-input-pill input {
+  width: 38px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.margin-input-pill input:focus-visible {
+  outline: none;
+}
+
+@media (max-width: 640px) {
+  .ribbon-tabs-row {
+    padding: 0 8px;
+  }
+
+  .ribbon-panel {
+    padding: 4px 8px 3px;
   }
 
   .editor-format-inner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
     justify-content: space-between;
-    row-gap: 3px;
-    column-gap: 5px;
+    row-gap: 4px;
+    column-gap: 6px;
   }
 
-  .fmt-sep {
+  .ribbon-divider {
     display: none;
   }
 
-  .fmt-group {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 1px;
-    gap: 1px;
+  .ribbon-group-body {
+    gap: 3px;
   }
 
   .fmt-btn {
-    min-width: 27px;
-    height: 25px;
+    min-width: 26px;
+    height: 24px;
     padding: 0 4px;
-    font-size: 12.5px;
+    font-size: 12px;
   }
 
   .fmt-step-btn {
-    min-width: 23px;
+    min-width: 22px;
     height: 24px;
-    padding: 0;
   }
 
   .fmt-size-select {
     height: 24px;
-    min-width: 50px;
+    min-width: 48px;
     font-size: 11.5px;
   }
 
   .fmt-clear-btn {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    height: 27px;
+    height: 28px;
+    min-width: 28px;
+  }
+
+  .ribbon-preset-btn {
     padding: 0 7px;
-    gap: 4px;
+    font-size: 11px;
   }
 
-  .fmt-clear-label {
-    display: inline;
-  }
-}
-
-@media (max-width: 390px) {
-  .fmt-clear-label {
-    display: none;
+  .margin-input-pill {
+    height: 27px;
+    padding: 0 4px 0 6px;
   }
 
-  .fmt-clear-btn {
-    padding: 0 6px;
+  .margin-input-pill input {
+    width: 34px;
+    font-size: 11.5px;
   }
 }
 
@@ -1766,6 +1937,10 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
   .editor-detect-badge {
     display: none;
+  }
+
+  .ribbon-margin-badge {
+    font-size: 10.5px;
   }
 }
 
@@ -1962,7 +2137,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-height: 0;
   min-width: 0;
   display: block;
-  padding: 0 6px 20px 0;
+  padding: 0 6px 24px 0;
   background: var(--bg);
   overflow: auto;
   overscroll-behavior: contain;
@@ -1971,17 +2146,35 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .editor-ruler-frame {
   display: grid;
-  grid-template-columns: var(--ruler-size, 20px) var(--a4-paper-w, 793px);
-  grid-template-rows: var(--ruler-size, 20px) auto;
+  grid-template-columns: var(--ruler-size, 22px) var(--a4-paper-w, 793px);
+  grid-template-rows: var(--ruler-size, 22px) auto;
   width: max-content;
   margin: 0 auto;
-  --ruler-size: 20px;
+  --ruler-size: 22px;
 }
 
 @media (max-width: 580px) {
   .editor-ruler-frame {
-    --ruler-size: 18px;
+    --ruler-size: 20px;
   }
+}
+
+.editor-ruler-frame.rulers-hidden {
+  grid-template-columns: var(--a4-paper-w, 793px);
+  grid-template-rows: auto;
+  padding-top: 8px;
+}
+
+.editor-ruler-frame.rulers-hidden .editor-ruler-corner,
+.editor-ruler-frame.rulers-hidden .editor-ruler-h,
+.editor-ruler-frame.rulers-hidden .editor-ruler-v {
+  display: none;
+}
+
+.editor-ruler-frame.rulers-hidden .editor-paper {
+  grid-row: 1;
+  grid-column: 1;
+  border-radius: 6px;
 }
 
 .editor-ruler-corner {
@@ -1990,7 +2183,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   position: sticky;
   top: 0;
   left: 0;
-  z-index: 4;
+  z-index: 6;
   width: var(--ruler-size);
   height: var(--ruler-size);
   display: flex;
@@ -2008,14 +2201,21 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .editor-ruler {
+  position: relative;
   background: var(--ruler-bg);
   user-select: none;
   -webkit-user-select: none;
+  overflow: visible;
+}
+
+.editor-ruler-svg {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
   overflow: hidden;
 }
 
-.editor-ruler svg {
+.editor-ruler-svg svg {
   display: block;
   width: 100%;
   height: 100%;
@@ -2026,7 +2226,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   grid-column: 2;
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 5;
   width: var(--a4-paper-w, 793px);
   height: var(--ruler-size);
   border-bottom: 1px solid var(--ruler-border);
@@ -2037,11 +2237,70 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   grid-column: 1;
   position: sticky;
   left: 0;
-  z-index: 3;
+  z-index: 5;
   width: var(--ruler-size);
   height: 100%;
   min-height: var(--a4-paper-h, 1122px);
   border-right: 1px solid var(--ruler-border);
+}
+
+/* Editable MS Word-style draggable margin handles (generous touch targets) */
+.ruler-handle {
+  position: absolute;
+  z-index: 7;
+  touch-action: none;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  outline: none;
+}
+
+.ruler-handle-h {
+  top: 0;
+  width: 24px;
+  height: var(--ruler-size);
+  margin-left: -12px;
+  cursor: ew-resize;
+}
+
+.ruler-handle-v {
+  left: 0;
+  width: var(--ruler-size);
+  height: 24px;
+  margin-top: -12px;
+  cursor: ns-resize;
+}
+
+.ruler-marker {
+  display: block;
+  background: var(--ruler-accent);
+  border: 1px solid var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.1s ease, background-color 0.1s ease;
+}
+
+.ruler-handle-h .ruler-marker {
+  width: 9px;
+  height: 11px;
+  border-radius: 2px 2px 4px 4px;
+  clip-path: polygon(0 0, 100% 0, 100% 58%, 50% 100%, 0 58%);
+  margin-top: 6px;
+}
+
+.ruler-handle-v .ruler-marker {
+  width: 11px;
+  height: 9px;
+  border-radius: 2px 4px 4px 2px;
+  clip-path: polygon(0 0, 58% 0, 100% 50%, 58% 100%, 0 100%);
+  margin-left: 6px;
+}
+
+.ruler-handle:hover .ruler-marker,
+.ruler-handle:focus-visible .ruler-marker,
+.ruler-handle.dragging .ruler-marker {
+  transform: scale(1.25);
+  background: var(--primary);
 }
 
 .editor-paper {
@@ -2058,13 +2317,13 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   transition: box-shadow 0.16s ease;
 }
 
-/* Subtle on-screen printing-margin frame (2.54 cm / 1 in standard margins) */
+/* Subtle on-screen printing-margin frame (live-synced with ruler drags) */
 .editor-paper::after {
   content: "";
   position: absolute;
   top: var(--a4-pad-top, 96px);
-  left: var(--a4-pad-x, 96px);
-  right: var(--a4-pad-x, 96px);
+  left: var(--a4-pad-left, 96px);
+  right: var(--a4-pad-right, 96px);
   bottom: var(--a4-pad-bottom, 96px);
   border-left: 1px dashed var(--a4-margin-guide);
   border-right: 1px dashed var(--a4-margin-guide);
@@ -2073,7 +2332,52 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .editor-paper:focus-within {
-  box-shadow: 0 0 0 2px var(--focus-ring), var(--a4-paper-shadow);
+  box-shadow: var(--a4-paper-shadow);
+}
+
+/* Live MS Word drag guide line across the page while dragging a ruler margin handle */
+.editor-margin-guide {
+  position: absolute;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.editor-margin-guide[hidden] {
+  display: none;
+}
+
+.editor-margin-guide.vertical {
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1.5px dashed var(--ruler-accent);
+}
+
+.editor-margin-guide.horizontal {
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1.5px dashed var(--ruler-accent);
+}
+
+.editor-ruler-tooltip {
+  position: absolute;
+  z-index: 9;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-ruler-tooltip[hidden] {
+  display: none;
 }
 
 @media (min-width: 900px) {
@@ -2081,8 +2385,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     padding: 6px 20px;
   }
 
-  .editor-format-bar {
-    padding: 4px 20px;
+  .ribbon-tabs-row {
+    padding: 0 20px;
+  }
+
+  .ribbon-panel {
+    padding: 5px 20px 4px;
   }
 
   .editor-find-bar {
@@ -2098,11 +2406,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   }
 
   .editor-paper {
-    border-radius: 8px;
-  }
-
-  .editor-paper:focus-within {
-    box-shadow: 0 0 0 3px var(--focus-glow), var(--a4-paper-shadow);
+    border-radius: 0 0 8px 8px;
   }
 }
 
@@ -2114,7 +2418,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   height: auto;
   border: 0;
   border-radius: inherit;
-  padding: var(--a4-pad-top, 69px) var(--a4-pad-x, 64px) var(--a4-pad-bottom, 67px);
+  padding: var(--a4-pad-top, 96px) var(--a4-pad-right, 96px) var(--a4-pad-bottom, 96px) var(--a4-pad-left, 96px);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
   font-size: calc(var(--ed-pt-scale, 1.3333px) * var(--ed-font-optical, 1) * 12);
   line-height: 1.56;
@@ -2123,11 +2427,11 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0,
-    transparent calc(var(--a4-content-h, 987px) - 1.5px),
-    var(--a4-page-break) calc(var(--a4-content-h, 987px) - 1.5px),
-    var(--a4-page-break) var(--a4-content-h, 987px)
+    transparent calc(var(--a4-content-h, 930px) - 1.5px),
+    var(--a4-page-break) calc(var(--a4-content-h, 930px) - 1.5px),
+    var(--a4-page-break) var(--a4-content-h, 930px)
   );
-  background-position: 0 var(--a4-pad-top, 69px);
+  background-position: 0 var(--a4-pad-top, 96px);
   background-repeat: repeat-y;
   outline: none;
   user-select: text;
@@ -2147,9 +2451,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .full-editor.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
-  top: var(--a4-pad-top, 69px);
-  left: var(--a4-pad-x, 64px);
-  right: var(--a4-pad-x, 64px);
+  top: var(--a4-pad-top, 96px);
+  left: var(--a4-pad-left, 96px);
+  right: var(--a4-pad-right, 96px);
   color: var(--placeholder);
   pointer-events: none;
   user-select: none;
@@ -2700,7 +3004,11 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     padding: 6px 10px max(5px, env(safe-area-inset-bottom));
   }
 
-  .editor-format-bar {
+  .ribbon-group-label {
+    display: none;
+  }
+
+  .ribbon-panel {
     padding: 3px 8px;
   }
 

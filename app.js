@@ -6,6 +6,7 @@ const QUICKVIEW_PREF_KEY = "rajyakaryahindi-quickview";
 const DRAFT_KEY = "rajyakaryahindi-draft";
 const RECENT_KEY = "rajyakaryahindi-recent";
 const SAVE_FORMAT_KEY = "rajyakaryahindi-save-format";
+const RULER_PREF_KEY = "rajyakaryahindi-editor-ruler";
 const MAX_RECENT = 10;
 const MAX_HISTORY = 100;
 const TYPING_PAUSE_MS = 600;
@@ -27,6 +28,19 @@ const A4_WIDTH_96DPI_PX = Math.round(A4_WIDTH_PT * (96 / 72));
 const EDITOR_PT_SIZES = [10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36];
 const VALID_ALIGNS = new Set(["left", "center", "right", "justify"]);
 const VALID_RULES = new Set(["single", "double"]);
+const PT_PER_CM = 72 / 2.54;
+const MM_PER_PT = 25.4 / 72;
+const DEFAULT_MARGINS_PT = { top: 72, right: 72, bottom: 72, left: 72 };
+const MARGIN_MIN_PT = 14;   // ~0.5 cm
+const MARGIN_MAX_PT = 198;  // ~7.0 cm
+const MARGIN_MIN_CONTENT_W_PT = 170; // ~6.0 cm minimum text column
+const MARGIN_MIN_CONTENT_H_PT = 227; // ~8.0 cm minimum page body height
+const MARGIN_PRESETS_PT = {
+  normal:   { top: 72, right: 72, bottom: 72, left: 72 },
+  narrow:   { top: 36, right: 36, bottom: 36, left: 36 },
+  moderate: { top: 72, right: 54, bottom: 72, left: 54 },
+  wide:     { top: 72, right: 113, bottom: 72, left: 113 }
+};
 const EDITOR_FONT_SIZES = {
   Fit: { factor: null },
   "75": { factor: 0.75 },
@@ -54,6 +68,9 @@ let savedFieldRichDocs = { legacy_text: null, unicode_text: null };
 let editorTypingFormat = null;
 let lastEditorSel = { start: 0, end: 0 };
 let pendingFormatSel = { start: 0, end: 0, ts: 0 };
+let editorMargins = { ...DEFAULT_MARGINS_PT };
+let editorShowRuler = true;
+let activeRibbonTab = "home";
 let mismatchCheckTimer = null;
 let lastMismatchToast = { field: null, value: "" };
 let flashTimer = null;
@@ -3394,14 +3411,55 @@ function normalizeRichRuns(runs, maxLen) {
   return merged;
 }
 
-function createPlainRichDoc(text) {
+function normalizeDocMargins(raw) {
+  const src = (raw && typeof raw === "object") ? raw : DEFAULT_MARGINS_PT;
+  const clamp = v => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 72;
+    return Math.max(MARGIN_MIN_PT, Math.min(MARGIN_MAX_PT, Math.round(n * 10) / 10));
+  };
+  let top = clamp(src.top);
+  let right = clamp(src.right);
+  let bottom = clamp(src.bottom);
+  let left = clamp(src.left);
+  if (left + right > A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT) {
+    const excess = (left + right) - (A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT);
+    right = Math.max(MARGIN_MIN_PT, Math.round((right - excess / 2) * 10) / 10);
+    left = Math.max(MARGIN_MIN_PT, Math.round((left - excess / 2) * 10) / 10);
+  }
+  if (top + bottom > A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT) {
+    const excess = (top + bottom) - (A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT);
+    bottom = Math.max(MARGIN_MIN_PT, Math.round((bottom - excess / 2) * 10) / 10);
+    top = Math.max(MARGIN_MIN_PT, Math.round((top - excess / 2) * 10) / 10);
+  }
+  return { top, right, bottom, left };
+}
+
+function areDefaultMargins(m) {
+  if (!m) return true;
+  return Math.abs(m.top - DEFAULT_MARGINS_PT.top) < 0.6 &&
+    Math.abs(m.right - DEFAULT_MARGINS_PT.right) < 0.6 &&
+    Math.abs(m.bottom - DEFAULT_MARGINS_PT.bottom) < 0.6 &&
+    Math.abs(m.left - DEFAULT_MARGINS_PT.left) < 0.6;
+}
+
+function serializeMarginsKey(m) {
+  const n = normalizeDocMargins(m);
+  return `${Math.round(n.top)},${Math.round(n.right)},${Math.round(n.bottom)},${Math.round(n.left)}`;
+}
+
+function ptToCmDisplay(pt) {
+  return (pt / PT_PER_CM).toFixed(1);
+}
+
+function createPlainRichDoc(text, margins = DEFAULT_MARGINS_PT) {
   const clean = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
   const paraCount = clean.split("\n").length;
   const blocks = new Array(paraCount);
   for (let i = 0; i < paraCount; i++) {
     blocks[i] = { align: "left", rule: null };
   }
-  return { text: clean, blocks, runs: [] };
+  return { text: clean, blocks, runs: [], margins: normalizeDocMargins(margins) };
 }
 
 function normalizeRichDoc(doc, textOverride) {
@@ -3416,7 +3474,8 @@ function normalizeRichDoc(doc, textOverride) {
     blocks[i] = { align: a, rule };
   }
   const runs = normalizeRichRuns(doc && doc.runs, clean.length);
-  return { text: clean, blocks, runs };
+  const margins = normalizeDocMargins(doc && doc.margins);
+  return { text: clean, blocks, runs, margins };
 }
 
 function cloneRichDoc(doc) {
@@ -3431,13 +3490,15 @@ function cloneRichDoc(doc) {
       italic: Boolean(r.italic),
       underline: r.underline || null,
       size: r.size ?? null
-    }))
+    })),
+    margins: normalizeDocMargins(doc.margins)
   };
 }
 
 function hasRichFormatting(doc) {
   if (!doc) return false;
   if (doc.runs && doc.runs.length > 0) return true;
+  if (doc.margins && !areDefaultMargins(doc.margins)) return true;
   if (doc.blocks) {
     for (let i = 0; i < doc.blocks.length; i++) {
       if (doc.blocks[i] && ((doc.blocks[i].align && doc.blocks[i].align !== "left") || VALID_RULES.has(doc.blocks[i].rule))) return true;
@@ -3461,7 +3522,7 @@ function serializeRichDocKey(doc) {
     if (i > 0) rStr += ";";
     rStr += `${r.start}:${r.end}:${r.bold ? 1 : 0}${r.italic ? 1 : 0}${r.underline || ""}:${r.size ?? ""}`;
   }
-  return bStr + "|" + rStr;
+  return bStr + "|" + rStr + "|" + serializeMarginsKey(doc.margins);
 }
 
 function getParagraphRanges(text) {
@@ -3670,7 +3731,8 @@ function extractEditorRichDoc() {
   return {
     text,
     blocks,
-    runs: normalizeRichRuns(rawRuns, text.length)
+    runs: normalizeRichRuns(rawRuns, text.length),
+    margins: normalizeDocMargins(editorMargins)
   };
 }
 
@@ -4006,7 +4068,7 @@ function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = n
     });
   }
 
-  return normalizeRichDoc({ text: nextText, blocks: nextBlocks, runs: nextRuns }, nextText);
+  return normalizeRichDoc({ text: nextText, blocks: nextBlocks, runs: nextRuns, margins: norm.margins }, nextText);
 }
 
 function replaceEditorRange(start, end, replacement, selectMode = "end", explicitStyle = null) {
@@ -4067,7 +4129,7 @@ function applyRunMutationToRange(doc, start, end, mutator) {
     }
   }
 
-  return normalizeRichDoc({ text: norm.text, blocks: norm.blocks, runs: nextRuns }, norm.text);
+  return normalizeRichDoc({ text: norm.text, blocks: norm.blocks, runs: nextRuns, margins: norm.margins }, norm.text);
 }
 
 function inspectSelectionStyle(doc, start, end) {
@@ -4539,7 +4601,7 @@ function convertRichDocScript(doc, fromField, latinSpans) {
 
   const outText = outParas.join("\n");
   return {
-    doc: normalizeRichDoc({ text: outText, blocks: outBlocks, runs: outRuns }, outText),
+    doc: normalizeRichDoc({ text: outText, blocks: outBlocks, runs: outRuns, margins: norm.margins }, outText),
     latinSpans: normalizeLatinSpans(outLatinSpans, outText.length)
   };
 }
@@ -4572,7 +4634,7 @@ function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
     const rule = (doc.blocks[p] && VALID_RULES.has(doc.blocks[p].rule)) ? doc.blocks[p].rule : null;
     blocks[p] = rule ? { text: pr.text, align, rule, runs } : { text: pr.text, align, runs };
   }
-  return { baseSizePt: DEFAULT_DOC_SIZE_PT, blocks };
+  return { baseSizePt: DEFAULT_DOC_SIZE_PT, margins: normalizeDocMargins(doc.margins), blocks };
 }
 
 function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans) {
@@ -4816,55 +4878,186 @@ function getEditorScroller() {
   return $("editorStage") || $("fullEditor");
 }
 
-let editorRulerState = { paperW: 0, totalH: 0, ptScale: 1, rulerSize: 20 };
+let editorRulerState = { paperW: 0, totalH: 0, ptScale: 1, rulerSize: 22, marginsKey: "" };
 let editorRulerRaf = null;
 
+function setRibbonTab(tabName) {
+  const next = tabName === "layout" ? "layout" : "home";
+  activeRibbonTab = next;
+  const homeTab = $("ribbonTabHome");
+  const layoutTab = $("ribbonTabLayout");
+  const homePanel = $("ribbonPanelHome");
+  const layoutPanel = $("ribbonPanelLayout");
+  if (homeTab) {
+    homeTab.classList.toggle("active", next === "home");
+    homeTab.setAttribute("aria-selected", String(next === "home"));
+    homeTab.tabIndex = next === "home" ? 0 : -1;
+  }
+  if (layoutTab) {
+    layoutTab.classList.toggle("active", next === "layout");
+    layoutTab.setAttribute("aria-selected", String(next === "layout"));
+    layoutTab.tabIndex = next === "layout" ? 0 : -1;
+  }
+  if (homePanel) homePanel.hidden = next !== "home";
+  if (layoutPanel) layoutPanel.hidden = next !== "layout";
+  if (next === "layout") {
+    syncMarginControlsUI();
+  }
+}
+
+function setEditorRulerVisible(show, save = true) {
+  editorShowRuler = Boolean(show);
+  const frame = $("editorRulerFrame");
+  const btn = $("fmtRulerToggle");
+  if (frame) frame.classList.toggle("rulers-hidden", !editorShowRuler);
+  if (btn) {
+    btn.classList.toggle("active", editorShowRuler);
+    btn.setAttribute("aria-pressed", String(editorShowRuler));
+  }
+  if (save) {
+    try { localStorage.setItem(RULER_PREF_KEY, editorShowRuler ? "1" : "0"); } catch (e) {}
+  }
+  if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+    applyEditorFontSize(null, false);
+  }
+}
+
+function syncMarginControlsUI() {
+  const m = normalizeDocMargins(editorMargins);
+  const setVal = (id, pt) => {
+    const el = $(id);
+    if (el && document.activeElement !== el) {
+      el.value = ptToCmDisplay(pt);
+    }
+  };
+  setVal("marginInputLeft", m.left);
+  setVal("marginInputRight", m.right);
+  setVal("marginInputTop", m.top);
+  setVal("marginInputBottom", m.bottom);
+
+  let matchedPreset = null;
+  const keys = Object.keys(MARGIN_PRESETS_PT);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const p = MARGIN_PRESETS_PT[k];
+    if (
+      Math.abs(m.top - p.top) < 1.5 &&
+      Math.abs(m.right - p.right) < 1.5 &&
+      Math.abs(m.bottom - p.bottom) < 1.5 &&
+      Math.abs(m.left - p.left) < 1.5
+    ) {
+      matchedPreset = k;
+      break;
+    }
+  }
+  document.querySelectorAll("[data-margin-preset]").forEach(btn => {
+    const on = btn.dataset.marginPreset === matchedPreset;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
+  });
+
+  const badge = $("ribbonMarginBadge");
+  if (badge) {
+    const allEqual = Math.abs(m.top - m.left) < 1 && Math.abs(m.right - m.left) < 1 && Math.abs(m.bottom - m.left) < 1;
+    badge.textContent = allEqual
+      ? `A4 · ${ptToCmDisplay(m.left)} cm`
+      : `A4 · ${ptToCmDisplay(m.left)}/${ptToCmDisplay(m.right)} cm`;
+  }
+}
+
+function applyEditorMargins(nextMargins, commitHistory = true) {
+  const norm = normalizeDocMargins(nextMargins);
+  const prevKey = serializeMarginsKey(editorMargins);
+  const nextKey = serializeMarginsKey(norm);
+  if (prevKey === nextKey) {
+    syncMarginControlsUI();
+    return;
+  }
+  if (commitHistory) {
+    editorHistory.flush(() => captureEditorState());
+  }
+  editorMargins = norm;
+  applyEditorFontSize(null, false);
+  syncMarginControlsUI();
+  if (commitHistory) {
+    commitEditorSnapshot();
+  }
+}
+
 function renderEditorRulers(force = false) {
-  const rulerH = $("editorRulerH");
-  const rulerV = $("editorRulerV");
+  const rulerHSvg = $("editorRulerHSvg");
+  const rulerVSvg = $("editorRulerVSvg");
   const paper = $("editorPaper");
   const frame = $("editorRulerFrame");
-  if (!rulerH || !rulerV || !paper || !frame) return;
+  if (!rulerHSvg || !rulerVSvg || !paper || !frame) return;
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  if (!editorShowRuler) return;
 
+  const m = normalizeDocMargins(editorMargins);
+  const mKey = serializeMarginsKey(m);
   const paperW = parseFloat(paper.style.getPropertyValue("--a4-paper-w")) || paper.clientWidth || A4_WIDTH_96DPI_PX;
   const ptScale = paperW / A4_WIDTH_PT;
   const pageH = Math.round(A4_HEIGHT_PT * ptScale);
   const totalH = Math.max(pageH, paper.offsetHeight || pageH);
-  const rulerSize = window.innerWidth <= 580 ? 18 : 20;
+  const rulerSize = window.innerWidth <= 580 ? 20 : 22;
 
   if (
     !force &&
     Math.abs(editorRulerState.paperW - paperW) < 0.5 &&
     Math.abs(editorRulerState.totalH - totalH) < 2 &&
-    editorRulerState.rulerSize === rulerSize
+    editorRulerState.rulerSize === rulerSize &&
+    editorRulerState.marginsKey === mKey
   ) {
     return;
   }
-  editorRulerState = { paperW, totalH, ptScale, rulerSize };
+  editorRulerState = { paperW, totalH, ptScale, rulerSize, marginsKey: mKey };
 
   const pxPerCm = paperW / A4_WIDTH_CM;
-  const marginPx = A4_MARGIN_CM * pxPerCm;
-  const rightMarginX = paperW - marginPx;
+  const leftPx = m.left * ptScale;
+  const rightPx = m.right * ptScale;
+  const topPx = m.top * ptScale;
+  const bottomPx = m.bottom * ptScale;
+  const rightEdgeX = paperW - rightPx;
+  const firstPageBottomY = Math.max(topPx + 40, pageH - bottomPx);
   const labelStep = pxPerCm < 20 ? 2 : 1;
   const showQuarter = pxPerCm >= 28;
-  const fontSz = rulerSize <= 18 ? 7.5 : 8.5;
+  const fontSz = rulerSize <= 20 ? 7.5 : 8.5;
+
+  // Position interactive handles cleanly on the margin boundaries
+  const hLeft = $("rulerHandleLeft");
+  const hRight = $("rulerHandleRight");
+  const hTop = $("rulerHandleTop");
+  const hBottom = $("rulerHandleBottom");
+  if (hLeft) {
+    hLeft.style.left = leftPx.toFixed(2) + "px";
+    hLeft.setAttribute("aria-valuenow", ptToCmDisplay(m.left));
+  }
+  if (hRight) {
+    hRight.style.left = rightEdgeX.toFixed(2) + "px";
+    hRight.setAttribute("aria-valuenow", ptToCmDisplay(m.right));
+  }
+  if (hTop) {
+    hTop.style.top = topPx.toFixed(2) + "px";
+    hTop.setAttribute("aria-valuenow", ptToCmDisplay(m.top));
+  }
+  if (hBottom) {
+    hBottom.style.top = firstPageBottomY.toFixed(2) + "px";
+    hBottom.setAttribute("aria-valuenow", ptToCmDisplay(m.bottom));
+  }
 
   // Horizontal Ruler SVG (0..21 cm across A4 width)
   const hParts = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${paperW}" height="${rulerSize}" viewBox="0 0 ${paperW} ${rulerSize}">`,
-    `<rect x="0" y="0" width="${marginPx.toFixed(2)}" height="${rulerSize}" fill="var(--ruler-margin-bg)"/>`,
-    `<rect x="${rightMarginX.toFixed(2)}" y="0" width="${marginPx.toFixed(2)}" height="${rulerSize}" fill="var(--ruler-margin-bg)"/>`,
-    `<line x1="${marginPx.toFixed(2)}" y1="0" x2="${marginPx.toFixed(2)}" y2="${rulerSize}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
-    `<line x1="${rightMarginX.toFixed(2)}" y1="0" x2="${rightMarginX.toFixed(2)}" y2="${rulerSize}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
-    `<polygon points="${(marginPx - 3).toFixed(1)},${rulerSize} ${(marginPx + 3).toFixed(1)},${rulerSize} ${marginPx.toFixed(1)},${rulerSize - 4}" fill="var(--ruler-accent)"/>`,
-    `<polygon points="${(rightMarginX - 3).toFixed(1)},${rulerSize} ${(rightMarginX + 3).toFixed(1)},${rulerSize} ${rightMarginX.toFixed(1)},${rulerSize - 4}" fill="var(--ruler-accent)"/>`
+    `<rect x="0" y="0" width="${leftPx.toFixed(2)}" height="${rulerSize}" fill="var(--ruler-margin-bg)"/>`,
+    `<rect x="${rightEdgeX.toFixed(2)}" y="0" width="${rightPx.toFixed(2)}" height="${rulerSize}" fill="var(--ruler-margin-bg)"/>`,
+    `<line x1="${leftPx.toFixed(2)}" y1="0" x2="${leftPx.toFixed(2)}" y2="${rulerSize}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
+    `<line x1="${rightEdgeX.toFixed(2)}" y1="0" x2="${rightEdgeX.toFixed(2)}" y2="${rulerSize}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`
   ];
   for (let cm = 1; cm < 21; cm++) {
     const x = (cm * pxPerCm).toFixed(2);
     hParts.push(`<line x1="${x}" y1="${rulerSize - 6}" x2="${x}" y2="${rulerSize}" stroke="var(--ruler-tick)" stroke-width="0.85" opacity="0.75"/>`);
-    if (cm % labelStep === 0 && Math.abs(cm * pxPerCm - marginPx) > 7 && Math.abs(cm * pxPerCm - rightMarginX) > 7) {
-      hParts.push(`<text x="${x}" y="${rulerSize - 8}" text-anchor="middle" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
+    if (cm % labelStep === 0 && Math.abs(cm * pxPerCm - leftPx) > 8 && Math.abs(cm * pxPerCm - rightEdgeX) > 8) {
+      hParts.push(`<text x="${x}" y="${rulerSize - 9}" text-anchor="middle" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
     }
   }
   for (let cm = 0; cm < 21; cm++) {
@@ -4878,26 +5071,22 @@ function renderEditorRulers(force = false) {
     }
   }
   hParts.push("</svg>");
-  rulerH.innerHTML = hParts.join("");
+  rulerHSvg.innerHTML = hParts.join("");
 
   // Vertical Ruler SVG (29.7 cm per page, repeating dynamically for multi-page documents)
-  const contentH = A4_CONTENT_H_PT * ptScale;
-  const pageCount = Math.max(1, Math.ceil(Math.max(1, totalH - 2 * marginPx) / Math.max(1, contentH)));
+  const contentH = Math.max(80, (A4_HEIGHT_PT - m.top - m.bottom) * ptScale);
+  const pageCount = Math.max(1, Math.ceil(Math.max(1, totalH - topPx - bottomPx) / contentH));
   const vParts = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${rulerSize}" height="${totalH}" viewBox="0 0 ${rulerSize} ${totalH}">`,
-    `<rect x="0" y="0" width="${rulerSize}" height="${marginPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
-    `<line x1="0" y1="${marginPx.toFixed(2)}" x2="${rulerSize}" y2="${marginPx.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`
+    `<rect x="0" y="0" width="${rulerSize}" height="${topPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
+    `<line x1="0" y1="${topPx.toFixed(2)}" x2="${rulerSize}" y2="${topPx.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
+    `<rect x="0" y="${firstPageBottomY.toFixed(2)}" width="${rulerSize}" height="${bottomPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
+    `<line x1="0" y1="${firstPageBottomY.toFixed(2)}" x2="${rulerSize}" y2="${firstPageBottomY.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`
   ];
-  const bottomMarginY = totalH - marginPx;
-  if (bottomMarginY > marginPx) {
-    vParts.push(`<rect x="0" y="${bottomMarginY.toFixed(2)}" width="${rulerSize}" height="${marginPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`);
-    vParts.push(`<line x1="0" y1="${bottomMarginY.toFixed(2)}" x2="${rulerSize}" y2="${bottomMarginY.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`);
-  }
-  // Mark internal A4 page-break lines on vertical ruler
-  for (let p = 1; p < pageCount; p++) {
-    const py = marginPx + p * contentH;
+  for (let p = 2; p <= pageCount; p++) {
+    const py = topPx + p * contentH;
     if (py < totalH - 4) {
-      vParts.push(`<line x1="0" y1="${py.toFixed(2)}" x2="${rulerSize}" y2="${py.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2" stroke-dasharray="2,2"/>`);
+      vParts.push(`<line x1="0" y1="${py.toFixed(2)}" x2="${rulerSize}" y2="${py.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.1" stroke-dasharray="2,2"/>`);
     }
   }
   const totalCmV = Math.floor(totalH / pxPerCm);
@@ -4907,7 +5096,7 @@ function renderEditorRulers(force = false) {
     if (y >= totalH - 2) break;
     const ys = y.toFixed(2);
     vParts.push(`<line x1="${rulerSize - 6}" y1="${ys}" x2="${rulerSize}" y2="${ys}" stroke="var(--ruler-tick)" stroke-width="0.85" opacity="0.75"/>`);
-    if (cm % vLabelStep === 0 && Math.abs(y - marginPx) > 7 && Math.abs(y - bottomMarginY) > 7) {
+    if (cm % vLabelStep === 0 && Math.abs(y - topPx) > 8 && Math.abs(y - firstPageBottomY) > 8) {
       vParts.push(`<text x="${(rulerSize - 7).toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="end" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
     }
   }
@@ -4917,7 +5106,7 @@ function renderEditorRulers(force = false) {
     vParts.push(`<line x1="${rulerSize - 4}" y1="${hy.toFixed(2)}" x2="${rulerSize}" y2="${hy.toFixed(2)}" stroke="var(--ruler-tick)" stroke-width="0.7" opacity="0.5"/>`);
   }
   vParts.push("</svg>");
-  rulerV.innerHTML = vParts.join("");
+  rulerVSvg.innerHTML = vParts.join("");
 }
 
 function scheduleEditorRulerSync(force = false) {
@@ -4929,6 +5118,150 @@ function scheduleEditorRulerSync(force = false) {
   editorRulerRaf = requestAnimationFrame(() => {
     editorRulerRaf = null;
     renderEditorRulers(force);
+  });
+}
+
+function setupEditableRulerHandles() {
+  const handles = document.querySelectorAll("#editorRulerFrame .ruler-handle");
+  const guide = $("editorMarginGuide");
+  const tip = $("editorRulerTooltip");
+  if (!handles.length) return;
+
+  const sideLabels = { left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
+
+  handles.forEach(handle => {
+    const side = handle.dataset.marginSide;
+    const isHoriz = side === "left" || side === "right";
+    let dragState = null;
+
+    const showFeedback = (posPx, cmStr) => {
+      const paper = $("editorPaper");
+      if (!paper) return;
+      const paperW = paper.clientWidth || A4_WIDTH_96DPI_PX;
+      if (guide) {
+        guide.hidden = false;
+        guide.className = isHoriz ? "editor-margin-guide vertical" : "editor-margin-guide horizontal";
+        if (isHoriz) {
+          guide.style.left = posPx.toFixed(1) + "px";
+          guide.style.top = "0";
+        } else {
+          guide.style.top = posPx.toFixed(1) + "px";
+          guide.style.left = "0";
+        }
+      }
+      if (tip) {
+        tip.hidden = false;
+        tip.textContent = `${sideLabels[side]}: ${cmStr} cm`;
+        if (isHoriz) {
+          const clampedX = Math.max(8, Math.min(paperW - 96, posPx - 40));
+          tip.style.left = clampedX.toFixed(1) + "px";
+          tip.style.top = "6px";
+        } else {
+          tip.style.left = "10px";
+          tip.style.top = Math.max(6, posPx - 26).toFixed(1) + "px";
+        }
+      }
+    };
+
+    const hideFeedback = () => {
+      if (guide) guide.hidden = true;
+      if (tip) tip.hidden = true;
+      handle.classList.remove("dragging");
+    };
+
+    handle.addEventListener("pointerdown", e => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      const paper = $("editorPaper");
+      if (!paper) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      const rect = paper.getBoundingClientRect();
+      const paperW = rect.width || A4_WIDTH_96DPI_PX;
+      const ptScale = paperW / A4_WIDTH_PT;
+      const pageH = A4_HEIGHT_PT * ptScale;
+      editorHistory.flush(() => captureEditorState());
+      dragState = {
+        pointerId: e.pointerId,
+        rect,
+        paperW,
+        ptScale,
+        pageH,
+        startKey: serializeMarginsKey(editorMargins)
+      };
+      handle.classList.add("dragging");
+      const m = normalizeDocMargins(editorMargins);
+      const initPos = side === "left"
+        ? m.left * ptScale
+        : (side === "right" ? paperW - m.right * ptScale : (side === "top" ? m.top * ptScale : pageH - m.bottom * ptScale));
+      showFeedback(initPos, ptToCmDisplay(m[side]));
+    });
+
+    handle.addEventListener("pointermove", e => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      e.preventDefault();
+      const { rect, paperW, ptScale, pageH } = dragState;
+      const m = { ...normalizeDocMargins(editorMargins) };
+      let rawPt;
+      if (side === "left") {
+        rawPt = (e.clientX - rect.left) / ptScale;
+        const maxLeft = Math.min(MARGIN_MAX_PT, A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT - m.right);
+        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxLeft, rawPt));
+      } else if (side === "right") {
+        rawPt = (rect.right - e.clientX) / ptScale;
+        const maxRight = Math.min(MARGIN_MAX_PT, A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT - m.left);
+        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxRight, rawPt));
+      } else if (side === "top") {
+        rawPt = (e.clientY - rect.top) / ptScale;
+        const maxTop = Math.min(MARGIN_MAX_PT, A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT - m.bottom);
+        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxTop, rawPt));
+      } else {
+        rawPt = (rect.top + pageH - e.clientY) / ptScale;
+        const maxBottom = Math.min(MARGIN_MAX_PT, A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT - m.top);
+        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxBottom, rawPt));
+      }
+
+      // Snap cleanly to 0.1 cm increments (2.835 pt)
+      const snappedCm = Math.round((rawPt / PT_PER_CM) * 10) / 10;
+      const snappedPt = Math.round(snappedCm * PT_PER_CM * 10) / 10;
+      m[side] = snappedPt;
+      editorMargins = normalizeDocMargins(m);
+      applyEditorFontSize(null, false);
+      renderEditorRulers(true);
+      syncMarginControlsUI();
+
+      const livePos = side === "left"
+        ? editorMargins.left * ptScale
+        : (side === "right" ? paperW - editorMargins.right * ptScale : (side === "top" ? editorMargins.top * ptScale : pageH - editorMargins.bottom * ptScale));
+      showFeedback(livePos, ptToCmDisplay(editorMargins[side]));
+    });
+
+    const finishDrag = e => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const startKey = dragState.startKey;
+      dragState = null;
+      try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
+      hideFeedback();
+      if (serializeMarginsKey(editorMargins) !== startKey) {
+        commitEditorSnapshot();
+      }
+    };
+    handle.addEventListener("pointerup", finishDrag);
+    handle.addEventListener("pointercancel", finishDrag);
+
+    // Keyboard accessibility (Arrow keys adjust margin by 0.1 cm)
+    handle.addEventListener("keydown", e => {
+      let deltaCm = 0;
+      if (isHoriz && e.key === "ArrowRight") deltaCm = side === "left" ? 0.1 : -0.1;
+      else if (isHoriz && e.key === "ArrowLeft") deltaCm = side === "left" ? -0.1 : 0.1;
+      else if (!isHoriz && e.key === "ArrowDown") deltaCm = side === "top" ? 0.1 : -0.1;
+      else if (!isHoriz && e.key === "ArrowUp") deltaCm = side === "top" ? -0.1 : 0.1;
+      else return;
+      e.preventDefault();
+      const next = { ...normalizeDocMargins(editorMargins) };
+      next[side] = Math.round((next[side] + deltaCm * PT_PER_CM) * 10) / 10;
+      applyEditorMargins(next, true);
+    });
   });
 }
 
@@ -4950,7 +5283,7 @@ function applyEditorFontSize(sizeKey, save = true) {
   const paper = $("editorPaper");
   const fullEditor = $("fullEditor");
 
-  const rulerSize = window.innerWidth <= 580 ? 18 : 20;
+  const rulerSize = editorShowRuler ? (window.innerWidth <= 580 ? 20 : 22) : 0;
   const stagePadRight = window.innerWidth >= 900 ? 20 : 6;
   const stageW = (stage && stage.clientWidth > 0) ? stage.clientWidth : window.innerWidth;
   const availW = Math.max(240, stageW - rulerSize - stagePadRight);
@@ -4963,12 +5296,14 @@ function applyEditorFontSize(sizeKey, save = true) {
     paperW = Math.round(A4_WIDTH_96DPI_PX * preset.factor);
   }
 
+  const m = normalizeDocMargins(editorMargins);
   const ptScale = paperW / A4_WIDTH_PT;
   const paperH = Math.round(A4_HEIGHT_PT * ptScale);
-  const padX = (A4_MARGIN_X_PT * ptScale).toFixed(2) + "px";
-  const padTop = (A4_MARGIN_TOP_PT * ptScale).toFixed(2) + "px";
-  const padBottom = (A4_MARGIN_BOTTOM_PT * ptScale).toFixed(2) + "px";
-  const contentH = (A4_CONTENT_H_PT * ptScale).toFixed(2) + "px";
+  const padLeft = (m.left * ptScale).toFixed(2) + "px";
+  const padRight = (m.right * ptScale).toFixed(2) + "px";
+  const padTop = (m.top * ptScale).toFixed(2) + "px";
+  const padBottom = (m.bottom * ptScale).toFixed(2) + "px";
+  const contentH = (Math.max(80, A4_HEIGHT_PT - m.top - m.bottom) * ptScale).toFixed(2) + "px";
 
   if (frame) {
     frame.style.setProperty("--a4-paper-w", paperW + "px");
@@ -4977,13 +5312,15 @@ function applyEditorFontSize(sizeKey, save = true) {
   if (paper) {
     paper.style.setProperty("--a4-paper-w", paperW + "px");
     paper.style.setProperty("--a4-paper-h", paperH + "px");
-    paper.style.setProperty("--a4-pad-x", padX);
+    paper.style.setProperty("--a4-pad-left", padLeft);
+    paper.style.setProperty("--a4-pad-right", padRight);
     paper.style.setProperty("--a4-pad-top", padTop);
     paper.style.setProperty("--a4-pad-bottom", padBottom);
   }
   if (fullEditor) {
     fullEditor.style.setProperty("--a4-paper-h", paperH + "px");
-    fullEditor.style.setProperty("--a4-pad-x", padX);
+    fullEditor.style.setProperty("--a4-pad-left", padLeft);
+    fullEditor.style.setProperty("--a4-pad-right", padRight);
     fullEditor.style.setProperty("--a4-pad-top", padTop);
     fullEditor.style.setProperty("--a4-pad-bottom", padBottom);
     fullEditor.style.setProperty("--a4-content-h", contentH);
@@ -4995,6 +5332,7 @@ function applyEditorFontSize(sizeKey, save = true) {
   document.querySelectorAll("[data-size]").forEach(btn =>
     btn.classList.toggle("active", btn.dataset.size === currentEditorSize)
   );
+  syncMarginControlsUI();
   scheduleEditorRulerSync(true);
   if (isEditorFindOpen() && editorFindMatches.length > 0) {
     renderEditorFindHighlights();
@@ -5348,6 +5686,8 @@ function applyEditorSnapshot(snap, message, fromKeyboard = false) {
     editorLatinSpans = snap.field === "legacy_text" ? normalizeLatinSpans(snap.latinSpans, snap.value.length) : [];
     applyEditorFieldUI(snap.field, snap.headerKind || "editor");
     const doc = snap.richDoc ? normalizeRichDoc(snap.richDoc, snap.value) : createPlainRichDoc(snap.value);
+    editorMargins = normalizeDocMargins(doc.margins);
+    applyEditorFontSize(null, false);
     renderEditorRichDoc(doc, snap.field === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
     if (shouldFocus) {
@@ -6213,10 +6553,35 @@ async function saveTxtInBrowser(filename, text) {
   return { ok: true, filename };
 }
 
+function applyDynamicPrintMarginsCSS(marginsPt) {
+  const styleEl = $("dynamicPrintStyle");
+  if (!styleEl) return;
+  const m = normalizeDocMargins(marginsPt);
+  const tMm = (m.top * MM_PER_PT).toFixed(2);
+  const rMm = (m.right * MM_PER_PT).toFixed(2);
+  const bMm = (m.bottom * MM_PER_PT).toFixed(2);
+  const lMm = (m.left * MM_PER_PT).toFixed(2);
+  const contentWmm = Math.max(60, 210 - (m.left + m.right) * MM_PER_PT).toFixed(2);
+  // iOS Safari ignores @page margin and uses ~11.8mm built-in margin -> pad remaining inside at 1.00x scale
+  const iosT = Math.max(0, m.top * MM_PER_PT - 11.8).toFixed(2);
+  const iosR = Math.max(0, m.right * MM_PER_PT - 11.8).toFixed(2);
+  const iosL = Math.max(0, m.left * MM_PER_PT - 11.8).toFixed(2);
+  const iosBodyW = (Number(contentWmm) + Number(iosL) + Number(iosR)).toFixed(2);
+  styleEl.textContent =
+    `@page { size: A4; margin: ${tMm}mm ${rMm}mm ${bMm}mm ${lMm}mm; }` +
+    ` html.printing-pdf #printSurface { width: ${contentWmm}mm !important; }` +
+    ` @media print { #printSurface { width: ${contentWmm}mm !important; }` +
+    ` @supports (-webkit-touch-callout: none) { html, body { width: ${iosBodyW}mm !important; }` +
+    ` #printSurface { width: ${contentWmm}mm !important; padding: ${iosT}mm ${iosR}mm 0 ${iosL}mm !important; } } }` +
+    ` @supports (-webkit-touch-callout: none) { html.printing-pdf, html.printing-pdf body { width: ${iosBodyW}mm !important; }` +
+    ` html.printing-pdf #printSurface { width: ${contentWmm}mm !important; padding: ${iosT}mm ${iosR}mm 0 ${iosL}mm !important; } }`;
+}
+
 function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
   const surface = $("printSurface");
   if (!surface) return false;
   const payload = buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc);
+  applyDynamicPrintMarginsCSS(payload.margins);
   surface.classList.toggle("legacy-font", Boolean(isLegacy));
   surface.lang = isLegacy ? "" : "hi";
 
@@ -6277,6 +6642,8 @@ function clearPrintSurface() {
     surface.classList.remove("legacy-font");
     surface.lang = "";
   }
+  const styleEl = $("dynamicPrintStyle");
+  if (styleEl) styleEl.textContent = "";
 }
 
 let activePrintRestore = null;
@@ -6484,6 +6851,7 @@ function openEditor(id) {
   const initDoc = (cachedRich && cachedRich.text === initialValue)
     ? cloneRichDoc(cachedRich)
     : createPlainRichDoc(initialValue);
+  editorMargins = normalizeDocMargins(initDoc.margins);
   editorSnapshotBeforeOpen.richDocKey = serializeRichDocKey(initDoc);
   editorTypingFormat = null;
   document.body.classList.add("editor-open");
@@ -6506,10 +6874,12 @@ function openEditor(id) {
   }
   editorCount();
   setTimeout(() => {
+    applyEditorFontSize(null, false);
+    renderEditorRulers(true);
     try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
     setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
     syncFormatToolbarState();
-  }, 50);
+  }, 60);
 }
 
 // Fullscreen Editor Find & Replace with bidirectional DevLys 010 <-> Unicode autodetect
@@ -7915,6 +8285,12 @@ document.addEventListener("DOMContentLoaded", () => {
       saveSelectedFormat = savedFmt;
     }
   } catch (e) {}
+  try {
+    const savedRuler = localStorage.getItem(RULER_PREF_KEY);
+    setEditorRulerVisible(savedRuler === null ? true : savedRuler === "1", false);
+  } catch (e) {
+    setEditorRulerVisible(true, false);
+  }
   bindKeepMobileFocus($("autoConvert"));
   $("autoConvert").addEventListener("click", () => {
     applyAutoConvert(!autoConvertEnabled);
@@ -8174,6 +8550,62 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("#editorFormatBar [data-align]").forEach(btn => {
     btn.addEventListener("click", () => applyEditorAlignment(btn.dataset.align));
   });
+
+  // MS Word-style Ribbon tabs, Ruler toggle, Margin presets, Custom cm inputs & Editable Ruler drag handles
+  const ribbonTabs = Array.from(document.querySelectorAll("#editorFormatBar .ribbon-tab"));
+  ribbonTabs.forEach((btn, idx) => {
+    btn.addEventListener("mousedown", e => e.preventDefault());
+    btn.addEventListener("click", () => setRibbonTab(btn.dataset.ribbonTab));
+    btn.addEventListener("keydown", e => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + ribbonTabs.length) % ribbonTabs.length;
+      setRibbonTab(ribbonTabs[nextIdx].dataset.ribbonTab);
+      ribbonTabs[nextIdx].focus();
+    });
+  });
+  if ($("fmtRulerToggle")) {
+    $("fmtRulerToggle").addEventListener("mousedown", e => e.preventDefault());
+    $("fmtRulerToggle").addEventListener("click", () => setEditorRulerVisible(!editorShowRuler, true));
+  }
+  document.querySelectorAll("[data-margin-preset]").forEach(btn => {
+    btn.addEventListener("mousedown", e => e.preventDefault());
+    btn.addEventListener("click", () => {
+      const p = MARGIN_PRESETS_PT[btn.dataset.marginPreset];
+      if (p) {
+        applyEditorMargins(p, true);
+        flash(`Margins: ${btn.textContent.trim()}`);
+      }
+    });
+  });
+  [
+    ["marginInputLeft", "left"],
+    ["marginInputRight", "right"],
+    ["marginInputTop", "top"],
+    ["marginInputBottom", "bottom"]
+  ].forEach(([id, side]) => {
+    const inp = $(id);
+    if (!inp) return;
+    const applyFromInput = () => {
+      const cm = parseFloat(inp.value);
+      if (!Number.isFinite(cm)) {
+        syncMarginControlsUI();
+        return;
+      }
+      const next = { ...normalizeDocMargins(editorMargins) };
+      next[side] = Math.round(cm * PT_PER_CM * 10) / 10;
+      applyEditorMargins(next, true);
+    };
+    inp.addEventListener("change", applyFromInput);
+    inp.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyFromInput();
+        inp.blur();
+      }
+    });
+  });
+  setupEditableRulerHandles();
 
   bindKeepMobileFocus($("toUnicode"));
   bindKeepMobileFocus($("toLegacy"));

@@ -1,10 +1,10 @@
-const CACHE = "rajyakaryahindi-v83";
+const CACHE = "rajyakaryahindi-v84";
 const ASSETS = [
   "./",
   "./index.html",
-  "./app.css?v=83",
-  "./converter.js?v=83",
-  "./app.js?v=83",
+  "./app.css?v=84",
+  "./converter.js?v=84",
+  "./app.js?v=84",
   "./manifest.webmanifest",
   "./icon-180.png",
   "./icon-192.png",
@@ -51,9 +51,9 @@ self.addEventListener("fetch", event => {
     pathname.endsWith(".js");
 
   if (isAppShell) {
-    // Network-first for HTML/CSS/JS so updates apply immediately on refresh, with instant offline cache fallback
+    // Network-first with HTTP revalidation so GitHub Pages updates apply immediately on refresh
     event.respondWith(
-      fetch(event.request)
+      fetch(new Request(event.request, { cache: "no-cache" }))
         .then(response => {
           if (response && response.ok && response.type === "basic") {
             const copy = response.clone();

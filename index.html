@@ -14,7 +14,8 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=82">
+  <link rel="stylesheet" href="app.css?v=84">
+  <style id="dynamicPrintStyle"></style>
   <script>
     try {
       const t = localStorage.getItem("rajyakaryahindi-theme");
@@ -234,100 +235,194 @@
       </div>
     </div>
 
-    <div id="editorFormatBar" class="editor-format-bar" role="toolbar" aria-label="Text formatting">
-      <div class="editor-format-inner">
-        <div class="fmt-group" role="group" aria-label="Text style">
-          <button type="button" id="fmtBold" class="fmt-btn" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold" aria-keyshortcuts="Control+B">
-            <span class="fmt-glyph fmt-b" aria-hidden="true">B</span>
-          </button>
-          <button type="button" id="fmtItalic" class="fmt-btn" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic" aria-keyshortcuts="Control+I">
-            <span class="fmt-glyph fmt-i" aria-hidden="true">I</span>
-          </button>
-          <button type="button" id="fmtUnderline" class="fmt-btn" aria-pressed="false" title="Underline (Ctrl+U)" aria-label="Underline" aria-keyshortcuts="Control+U">
-            <span class="fmt-glyph fmt-u" aria-hidden="true">U</span>
-          </button>
-          <button type="button" id="fmtDoubleUnderline" class="fmt-btn" aria-pressed="false" title="Double underline (Ctrl+Shift+D)" aria-label="Double underline" aria-keyshortcuts="Control+Shift+D">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M7 4v7a5 5 0 0 0 10 0V4"/>
-              <line x1="5" y1="18.5" x2="19" y2="18.5"/>
-              <line x1="5" y1="21.5" x2="19" y2="21.5"/>
-            </svg>
-          </button>
+    <div id="editorFormatBar" class="editor-format-bar editor-ribbon" role="region" aria-label="Editor ribbon">
+      <div class="ribbon-tabs-row">
+        <div class="ribbon-tabs-inner">
+          <div class="ribbon-tab-list" role="tablist" aria-label="Ribbon tabs">
+            <button type="button" id="ribbonTabHome" class="ribbon-tab active" role="tab" data-ribbon-tab="home" aria-controls="ribbonPanelHome" aria-selected="true">Home</button>
+            <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="tab" data-ribbon-tab="layout" aria-controls="ribbonPanelLayout" aria-selected="false" tabindex="-1">Layout</button>
+          </div>
+          <div class="ribbon-tab-meta">
+            <span id="ribbonMarginBadge" class="ribbon-margin-badge" title="Current page margins (drag ruler handles or open Layout tab to edit)">A4 · 2.5 cm</span>
+            <button type="button" id="fmtRulerToggle" class="ribbon-ruler-btn active" aria-pressed="true" title="Show or hide editable page ruler" aria-label="Toggle ruler">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="7" width="18" height="10" rx="1.5"/>
+                <line x1="7" y1="7" x2="7" y2="11.5"/>
+                <line x1="11" y1="7" x2="11" y2="10"/>
+                <line x1="15" y1="7" x2="15" y2="11.5"/>
+                <line x1="19" y1="7" x2="19" y2="10"/>
+              </svg>
+              <span>Ruler</span>
+            </button>
+          </div>
         </div>
+      </div>
 
-        <span class="fmt-sep" aria-hidden="true"></span>
+      <div id="ribbonPanelHome" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabHome">
+        <div class="editor-format-inner">
+          <div class="ribbon-group" role="group" aria-label="Font formatting">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="fmtBold" class="fmt-btn" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold" aria-keyshortcuts="Control+B">
+                  <span class="fmt-glyph fmt-b" aria-hidden="true">B</span>
+                </button>
+                <button type="button" id="fmtItalic" class="fmt-btn" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic" aria-keyshortcuts="Control+I">
+                  <span class="fmt-glyph fmt-i" aria-hidden="true">I</span>
+                </button>
+                <button type="button" id="fmtUnderline" class="fmt-btn" aria-pressed="false" title="Underline (Ctrl+U)" aria-label="Underline" aria-keyshortcuts="Control+U">
+                  <span class="fmt-glyph fmt-u" aria-hidden="true">U</span>
+                </button>
+                <button type="button" id="fmtDoubleUnderline" class="fmt-btn" aria-pressed="false" title="Double underline (Ctrl+Shift+D)" aria-label="Double underline" aria-keyshortcuts="Control+Shift+D">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 4v7a5 5 0 0 0 10 0V4"/>
+                    <line x1="5" y1="18.5" x2="19" y2="18.5"/>
+                    <line x1="5" y1="21.5" x2="19" y2="21.5"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="fmt-group fmt-size-group" role="group" aria-label="Selected text size">
+                <button type="button" id="fmtSizeDec" class="fmt-btn fmt-step-btn" title="Decrease selected text size" aria-label="Decrease text size">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <select id="fmtSizeSelect" class="fmt-size-select" aria-label="Selected text size in points" title="Text size (pt) for selected text">
+                  <option value="" hidden>—</option>
+                  <option value="10">10 pt</option>
+                  <option value="11">11 pt</option>
+                  <option value="12" selected>12 pt</option>
+                  <option value="14">14 pt</option>
+                  <option value="16">16 pt</option>
+                  <option value="18">18 pt</option>
+                  <option value="20">20 pt</option>
+                  <option value="24">24 pt</option>
+                  <option value="28">28 pt</option>
+                  <option value="32">32 pt</option>
+                  <option value="36">36 pt</option>
+                </select>
+                <button type="button" id="fmtSizeInc" class="fmt-btn fmt-step-btn" title="Increase selected text size" aria-label="Increase text size">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+              </div>
+              <button type="button" id="fmtClear" class="fmt-btn fmt-clear-btn" title="Clear formatting on selection" aria-label="Clear formatting">
+                <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 7V5h13v2"/>
+                  <line x1="10.5" y1="5" x2="8.5" y2="19"/>
+                  <line x1="15" y1="14" x2="20" y2="19"/>
+                  <line x1="20" y1="14" x2="15" y2="19"/>
+                </svg>
+              </button>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Font</span>
+          </div>
 
-        <div class="fmt-group" role="group" aria-label="Text alignment">
-          <button type="button" id="fmtAlignLeft" class="fmt-btn active" data-align="left" aria-pressed="true" title="Align left" aria-label="Align left">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-              <line x1="3" y1="6" x2="21" y2="6"/>
-              <line x1="3" y1="10" x2="15" y2="10"/>
-              <line x1="3" y1="14" x2="21" y2="14"/>
-              <line x1="3" y1="18" x2="15" y2="18"/>
-            </svg>
-          </button>
-          <button type="button" id="fmtAlignCenter" class="fmt-btn" data-align="center" aria-pressed="false" title="Align center" aria-label="Align center">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-              <line x1="3" y1="6" x2="21" y2="6"/>
-              <line x1="6" y1="10" x2="18" y2="10"/>
-              <line x1="3" y1="14" x2="21" y2="14"/>
-              <line x1="6" y1="18" x2="18" y2="18"/>
-            </svg>
-          </button>
-          <button type="button" id="fmtAlignRight" class="fmt-btn" data-align="right" aria-pressed="false" title="Align right" aria-label="Align right">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-              <line x1="3" y1="6" x2="21" y2="6"/>
-              <line x1="9" y1="10" x2="21" y2="10"/>
-              <line x1="3" y1="14" x2="21" y2="14"/>
-              <line x1="9" y1="18" x2="21" y2="18"/>
-            </svg>
-          </button>
-          <button type="button" id="fmtAlignJustify" class="fmt-btn" data-align="justify" aria-pressed="false" title="Justify" aria-label="Justify">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-              <line x1="3" y1="6" x2="21" y2="6"/>
-              <line x1="3" y1="10" x2="21" y2="10"/>
-              <line x1="3" y1="14" x2="21" y2="14"/>
-              <line x1="3" y1="18" x2="21" y2="18"/>
-            </svg>
-          </button>
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Paragraph alignment">
+            <div class="ribbon-group-body">
+              <div class="fmt-group">
+                <button type="button" id="fmtAlignLeft" class="fmt-btn active" data-align="left" aria-pressed="true" title="Align left" aria-label="Align left">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"/>
+                    <line x1="3" y1="10" x2="15" y2="10"/>
+                    <line x1="3" y1="14" x2="21" y2="14"/>
+                    <line x1="3" y1="18" x2="15" y2="18"/>
+                  </svg>
+                </button>
+                <button type="button" id="fmtAlignCenter" class="fmt-btn" data-align="center" aria-pressed="false" title="Align center" aria-label="Align center">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"/>
+                    <line x1="6" y1="10" x2="18" y2="10"/>
+                    <line x1="3" y1="14" x2="21" y2="14"/>
+                    <line x1="6" y1="18" x2="18" y2="18"/>
+                  </svg>
+                </button>
+                <button type="button" id="fmtAlignRight" class="fmt-btn" data-align="right" aria-pressed="false" title="Align right" aria-label="Align right">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"/>
+                    <line x1="9" y1="10" x2="21" y2="10"/>
+                    <line x1="3" y1="14" x2="21" y2="14"/>
+                    <line x1="9" y1="18" x2="21" y2="18"/>
+                  </svg>
+                </button>
+                <button type="button" id="fmtAlignJustify" class="fmt-btn" data-align="justify" aria-pressed="false" title="Justify" aria-label="Justify">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="3" y1="6" x2="21" y2="6"/>
+                    <line x1="3" y1="10" x2="21" y2="10"/>
+                    <line x1="3" y1="14" x2="21" y2="14"/>
+                    <line x1="3" y1="18" x2="21" y2="18"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Paragraph</span>
+          </div>
+
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Full-line borders">
+            <div class="ribbon-group-body">
+              <div class="fmt-group fmt-rule-group">
+                <button type="button" id="fmtLineUnderline" class="fmt-btn" aria-pressed="false" title="Underline entire line (works on empty lines too)" aria-label="Underline entire line">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="3" y1="14" x2="21" y2="14" stroke-width="2.2"/>
+                    <line x1="3" y1="10.5" x2="3" y2="14" stroke-width="1.6"/>
+                    <line x1="21" y1="10.5" x2="21" y2="14" stroke-width="1.6"/>
+                  </svg>
+                </button>
+                <button type="button" id="fmtLineDoubleUnderline" class="fmt-btn" aria-pressed="false" title="Double underline entire line (works on empty lines too)" aria-label="Double underline entire line">
+                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <line x1="3" y1="12.5" x2="21" y2="12.5" stroke-width="2"/>
+                    <line x1="3" y1="16.5" x2="21" y2="16.5" stroke-width="2"/>
+                    <line x1="3" y1="9.5" x2="3" y2="16.5" stroke-width="1.5"/>
+                    <line x1="21" y1="9.5" x2="21" y2="16.5" stroke-width="1.5"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Line Rule</span>
+          </div>
         </div>
+      </div>
 
-        <span class="fmt-sep" aria-hidden="true"></span>
+      <div id="ribbonPanelLayout" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabLayout" hidden>
+        <div class="editor-format-inner ribbon-layout-inner">
+          <div class="ribbon-group" role="group" aria-label="Margin presets">
+            <div class="ribbon-group-body">
+              <div class="fmt-group ribbon-preset-group">
+                <button type="button" class="fmt-btn ribbon-preset-btn active" data-margin-preset="normal" aria-pressed="true" title="Standard 1 inch (2.54 cm) margins">Normal</button>
+                <button type="button" class="fmt-btn ribbon-preset-btn" data-margin-preset="narrow" aria-pressed="false" title="Narrow 0.5 inch (1.27 cm) margins">Narrow</button>
+                <button type="button" class="fmt-btn ribbon-preset-btn" data-margin-preset="moderate" aria-pressed="false" title="Moderate (2.54 cm top/bottom, 1.91 cm left/right)">Moderate</button>
+                <button type="button" class="fmt-btn ribbon-preset-btn" data-margin-preset="wide" aria-pressed="false" title="Wide (2.54 cm top/bottom, 4.0 cm left/right)">Wide</button>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Margins</span>
+          </div>
 
-        <div class="fmt-group fmt-size-group" role="group" aria-label="Selected text size">
-          <button type="button" id="fmtSizeDec" class="fmt-btn fmt-step-btn" title="Decrease selected text size" aria-label="Decrease text size">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <select id="fmtSizeSelect" class="fmt-size-select" aria-label="Selected text size in points" title="Text size (pt) for selected text">
-            <option value="" hidden>—</option>
-            <option value="10">10 pt</option>
-            <option value="11">11 pt</option>
-            <option value="12" selected>12 pt</option>
-            <option value="14">14 pt</option>
-            <option value="16">16 pt</option>
-            <option value="18">18 pt</option>
-            <option value="20">20 pt</option>
-            <option value="24">24 pt</option>
-            <option value="28">28 pt</option>
-            <option value="32">32 pt</option>
-            <option value="36">36 pt</option>
-          </select>
-          <button type="button" id="fmtSizeInc" class="fmt-btn fmt-step-btn" title="Increase selected text size" aria-label="Increase text size">
-            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
+          <span class="ribbon-divider" aria-hidden="true"></span>
+
+          <div class="ribbon-group" role="group" aria-label="Custom margins in centimeters">
+            <div class="ribbon-group-body">
+              <div class="margin-inputs-row">
+                <label class="margin-input-pill" title="Left margin (cm)">
+                  <span>L</span>
+                  <input type="number" id="marginInputLeft" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Left margin in cm">
+                </label>
+                <label class="margin-input-pill" title="Right margin (cm)">
+                  <span>R</span>
+                  <input type="number" id="marginInputRight" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Right margin in cm">
+                </label>
+                <label class="margin-input-pill" title="Top margin (cm)">
+                  <span>T</span>
+                  <input type="number" id="marginInputTop" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Top margin in cm">
+                </label>
+                <label class="margin-input-pill" title="Bottom margin (cm)">
+                  <span>B</span>
+                  <input type="number" id="marginInputBottom" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Bottom margin in cm">
+                </label>
+              </div>
+            </div>
+            <span class="ribbon-group-label" aria-hidden="true">Custom (cm) · Drag Ruler</span>
+          </div>
         </div>
-
-        <span class="fmt-sep" aria-hidden="true"></span>
-
-        <button type="button" id="fmtClear" class="fmt-btn fmt-clear-btn" title="Clear formatting on selection" aria-label="Clear formatting">
-          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 7V5h13v2"/>
-            <line x1="10.5" y1="5" x2="8.5" y2="19"/>
-            <line x1="15" y1="14" x2="20" y2="19"/>
-            <line x1="20" y1="14" x2="15" y2="19"/>
-          </svg>
-          <span class="fmt-clear-label">Clear format</span>
-        </button>
       </div>
     </div>
 
@@ -368,8 +463,31 @@
     </div>
 
     <div id="editorStage" class="editor-stage">
-      <div id="editorPaper" class="editor-paper">
-        <div id="fullEditor" class="full-editor is-empty" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" aria-label="Fullscreen rich text editor" data-placeholder=""></div>
+      <div id="editorRulerFrame" class="editor-ruler-frame">
+        <div class="editor-ruler-corner" aria-hidden="true" title="A4 page ruler in centimeters — drag markers to adjust margins">cm</div>
+        <div id="editorRulerH" class="editor-ruler editor-ruler-h" role="group" aria-label="Horizontal page margin ruler">
+          <div id="editorRulerHSvg" class="editor-ruler-svg" aria-hidden="true"></div>
+          <div id="rulerHandleLeft" class="ruler-handle ruler-handle-h ruler-handle-left" data-margin-side="left" role="slider" tabindex="0" aria-label="Left margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust left margin">
+            <span class="ruler-marker" aria-hidden="true"></span>
+          </div>
+          <div id="rulerHandleRight" class="ruler-handle ruler-handle-h ruler-handle-right" data-margin-side="right" role="slider" tabindex="0" aria-label="Right margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust right margin">
+            <span class="ruler-marker" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div id="editorRulerV" class="editor-ruler editor-ruler-v" role="group" aria-label="Vertical page margin ruler">
+          <div id="editorRulerVSvg" class="editor-ruler-svg" aria-hidden="true"></div>
+          <div id="rulerHandleTop" class="ruler-handle ruler-handle-v ruler-handle-top" data-margin-side="top" role="slider" tabindex="0" aria-label="Top margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust top margin">
+            <span class="ruler-marker" aria-hidden="true"></span>
+          </div>
+          <div id="rulerHandleBottom" class="ruler-handle ruler-handle-v ruler-handle-bottom" data-margin-side="bottom" role="slider" tabindex="0" aria-label="Bottom margin" aria-valuemin="0.5" aria-valuemax="7.0" aria-valuenow="2.5" title="Drag to adjust bottom margin">
+            <span class="ruler-marker" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div id="editorPaper" class="editor-paper">
+          <div id="fullEditor" class="full-editor is-empty" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" aria-label="Fullscreen rich text editor" data-placeholder=""></div>
+          <div id="editorMarginGuide" class="editor-margin-guide" hidden aria-hidden="true"></div>
+          <div id="editorRulerTooltip" class="editor-ruler-tooltip" hidden aria-hidden="true"></div>
+        </div>
       </div>
     </div>
 
@@ -617,7 +735,7 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=82"></script>
-<script src="app.js?v=82"></script>
+<script src="converter.js?v=84"></script>
+<script src="app.js?v=84"></script>
 </body>
 </html>
