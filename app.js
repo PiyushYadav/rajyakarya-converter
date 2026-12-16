@@ -18,7 +18,7 @@ const DEFAULT_DOC_SIZE_PT = 12;
 const UNICODE_EDITOR_LINE_HEIGHT = 1.50;
 let devlysOpticalScale = 1.10;
 let devlysWordSpacingEm = 0;
-let editorDevlysMetricsCalibrated = false;
+let editorDevlysMetricsCalibratedPx = 0;
 const A4_WIDTH_PT = 595;
 const A4_HEIGHT_PT = 842;
 const A4_WIDTH_CM = 21.0;
@@ -1162,16 +1162,17 @@ function calibrateMainPanesTypography(force = false) {
 }
 
 // Calibrate Large Editor DevLys 010 optical scale, space width, and vertical pitch to match Unicode 1:1
-function calibrateEditorDevlysMetrics(force = false) {
+function calibrateEditorDevlysMetrics(force = false, targetUniPx = 16) {
+  const refPx = Math.max(6, Math.min(32, Number(targetUniPx) || 16));
+  const pxBucket = Math.round(refPx * 2);
   const fontLoaded = !document.fonts || typeof document.fonts.check !== "function" || document.fonts.check('16px "DevLys 010"');
-  if (editorDevlysMetricsCalibrated && fontLoaded && !force) {
+  if (editorDevlysMetricsCalibratedPx === pxBucket && fontLoaded && !force) {
     return {
       optical: devlysOpticalScale,
       wordSpacingEm: devlysWordSpacingEm,
       lineHeight: +(UNICODE_EDITOR_LINE_HEIGHT / devlysOpticalScale).toFixed(4)
     };
   }
-  const refPx = 16;
   const uniFont = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif';
   const legFont = '"DevLys 010", sans-serif';
   let nextOptical = 1.08;
@@ -1250,7 +1251,7 @@ function calibrateEditorDevlysMetrics(force = false) {
         rawEm = Math.max(-0.38, Math.min(0.18, rawEm + residualEm));
       }
       nextWordSpacingEm = Math.round(rawEm * 10000) / 10000;
-      editorDevlysMetricsCalibrated = true;
+      editorDevlysMetricsCalibratedPx = pxBucket;
     }
 
     span.textContent = "";
@@ -6500,7 +6501,7 @@ function applyEditorFontSize(sizeKey, save = true) {
     fullEditor.style.setProperty("--a4-pad-top", padTop);
     fullEditor.style.setProperty("--a4-pad-bottom", padBottom);
     fullEditor.style.setProperty("--a4-content-h", contentH);
-    const devMetrics = calibrateEditorDevlysMetrics(false);
+    const devMetrics = calibrateEditorDevlysMetrics(false, ptScale * DEFAULT_DOC_SIZE_PT);
     fullEditor.style.setProperty("--ed-pt-scale", ptScale.toFixed(5) + "px");
     fullEditor.style.setProperty("--ed-font-optical", isLegacy ? String(devMetrics.optical) : "1");
     fullEditor.style.lineHeight = isLegacy ? String(devMetrics.lineHeight) : String(UNICODE_EDITOR_LINE_HEIGHT);
@@ -10809,4 +10810,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v92
+// v93
