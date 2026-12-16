@@ -1401,12 +1401,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   color: var(--text);
 }
 
-/* Single Unified MS Word-style Multi-Tab Header inside Fullscreen Editor */
+/* Compact Fixed-Height Menu Bar with Floating Dropdown Menus (Zero Writing-Space Shift) */
 .editor-header.editor-ribbon {
+  position: relative;
+  z-index: 40;
   width: 100%;
   min-width: 0;
   flex-shrink: 0;
-  background: var(--surface-subtle);
+  background: var(--surface);
   border-bottom: 1px solid var(--divider);
   padding: 0;
 }
@@ -1414,8 +1416,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .ribbon-tabs-row {
   width: 100%;
   background: var(--surface);
-  border-bottom: 1px solid var(--divider);
-  padding: 3px 12px 0;
+  padding: 4px 10px;
 }
 
 .ribbon-tabs-inner {
@@ -1427,16 +1428,15 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 33px;
+  height: 30px;
 }
 
 .editor-cancel-btn {
   background: transparent;
   color: var(--quiet-text);
-  width: 30px;
+  width: 28px;
   height: 28px;
   padding: 0;
-  margin-bottom: 3px;
   border-radius: 7px;
   flex-shrink: 0;
 }
@@ -1455,7 +1455,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   flex: 1 1 0;
   min-width: 0;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: flex-start;
   margin-left: 2px;
   gap: 2px;
@@ -1469,14 +1469,15 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .ribbon-tab {
   position: relative;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 7px 7px 0 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
   background: transparent;
+  border: 1px solid transparent;
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 650;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.005em;
 }
 
 .ribbon-tab:hover:not(.active) {
@@ -1485,17 +1486,16 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .ribbon-tab.active {
-  background: var(--surface-subtle);
+  background: var(--primary-soft-bg);
   color: var(--primary-soft-text);
-  box-shadow: inset 0 2px 0 0 var(--primary);
+  border-color: var(--primary-soft-border);
 }
 
 .editor-done-btn {
   background: var(--primary);
   color: #ffffff;
   height: 27px;
-  padding: 0 12px;
-  margin-bottom: 3px;
+  padding: 0 11px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 650;
@@ -1507,59 +1507,161 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   background: var(--primary-hover);
 }
 
-.ribbon-panel {
-  width: 100%;
-  padding: 5px 14px 4px;
+/* Floating Dropdown Menu Popover */
+@keyframes menuDropIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ribbon-panel.ribbon-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: var(--menu-left, 8px);
+  z-index: 50;
+  width: 236px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(var(--app-height, 100dvh) - 108px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  animation: menuDropIn 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ribbon-panel.ribbon-dropdown.ribbon-dropdown-wide {
+  width: 272px;
 }
 
 .ribbon-panel[hidden] {
-  display: none;
+  display: none !important;
 }
 
-.editor-format-inner {
-  max-width: 980px;
-  margin: 0 auto;
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: stretch;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.ribbon-group {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px;
-  min-width: 0;
-  flex-shrink: 0;
-}
-
-.ribbon-group-body {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
-}
-
-.ribbon-group-label {
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+.menu-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--muted);
-  line-height: 1.1;
+  padding: 2px 4px 0;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.ribbon-divider {
-  width: 1px;
-  align-self: stretch;
-  margin: 2px 1px;
-  background: var(--border);
+.menu-sep {
+  height: 1px;
+  width: 100%;
+  background: var(--divider);
+  margin: 2px 0;
+}
+
+.menu-item-btn {
+  width: 100%;
+  min-height: 33px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.menu-item-btn:hover:not(:disabled) {
+  background: var(--quiet-hover);
+}
+
+.menu-item-btn.copied,
+.menu-item-btn.copied:hover:not(:disabled) {
+  background: var(--copied-bg);
+  color: #ffffff;
+}
+
+.menu-item-text {
+  flex: 1 1 auto;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-item-hint {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
   flex-shrink: 0;
+}
+
+.menu-control-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.menu-group-full {
+  width: 100%;
+}
+
+.menu-flex-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.menu-flex-select {
+  flex: 1 1 auto;
+}
+
+.menu-inputs-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.menu-inputs-grid .margin-input-pill {
+  width: 100%;
+  justify-content: space-between;
+  padding: 0 6px 0 8px;
+}
+
+.menu-inputs-grid .margin-input-pill input {
+  width: 48px;
+  text-align: right;
+}
+
+.menu-flex-pill {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+.menu-flex-pill input {
+  width: 40px;
+  text-align: right;
+}
+
+.menu-reset-btn {
+  height: 30px;
+  padding: 0 9px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.menu-view-footer {
+  justify-content: space-between;
 }
 
 .ribbon-margin-badge {
@@ -1575,18 +1677,18 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  background: var(--surface);
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 1px;
+  border-radius: 8px;
+  padding: 2px;
   flex-shrink: 0;
 }
 
 .fmt-btn {
-  min-width: 27px;
-  height: 26px;
-  padding: 0 5px;
-  border-radius: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--quiet-text);
@@ -1655,26 +1757,26 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 .fmt-size-group {
-  gap: 1px;
+  gap: 2px;
 }
 
 .fmt-step-btn {
-  min-width: 23px;
-  height: 26px;
+  min-width: 30px;
+  height: 28px;
   padding: 0;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 .fmt-size-select {
-  height: 26px;
-  min-width: 52px;
-  padding: 0 2px;
+  height: 28px;
+  min-width: 58px;
+  padding: 0 4px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   text-align: center;
   cursor: pointer;
@@ -1686,18 +1788,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   outline-offset: 1px;
 }
 
-.fmt-clear-btn {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  height: 30px;
-  min-width: 30px;
-  padding: 0 5px;
-}
-
 .ribbon-preset-btn {
   min-width: auto;
-  padding: 0 9px;
+  padding: 0 8px;
   font-size: 11.5px;
   font-weight: 650;
 }
@@ -1705,17 +1798,17 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .margin-inputs-row {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-wrap: nowrap;
 }
 
 .margin-input-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 30px;
-  padding: 0 5px 0 7px;
-  background: var(--surface);
+  padding: 0 6px 0 7px;
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 7px;
   font-size: 11px;
@@ -1753,85 +1846,36 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 @media (max-width: 640px) {
   .ribbon-tabs-row {
-    padding: 3px 6px 0;
+    padding: 4px 6px;
   }
 
   .ribbon-tab {
-    padding: 0 8px;
-    font-size: 12px;
-    height: 29px;
-  }
-
-  .ribbon-panel {
-    padding: 4px 8px 3px;
-  }
-
-  .editor-format-inner {
-    justify-content: space-between;
-    row-gap: 4px;
-    column-gap: 6px;
-  }
-
-  .ribbon-divider {
-    display: none;
-  }
-
-  .ribbon-group-body {
-    gap: 3px;
-  }
-
-  .fmt-btn {
-    min-width: 26px;
-    height: 25px;
-    padding: 0 4px;
-    font-size: 12px;
-  }
-
-  .fmt-labeled-btn {
     padding: 0 7px;
-    gap: 4px;
-    font-size: 11.5px;
+    font-size: 12px;
+    height: 27px;
   }
 
-  .fmt-step-btn {
-    min-width: 22px;
-    height: 25px;
+  .ribbon-panel.ribbon-dropdown {
+    width: 232px;
   }
 
-  .fmt-size-select {
-    height: 25px;
-    min-width: 48px;
-    font-size: 11.5px;
-  }
-
-  .fmt-clear-btn {
-    height: 29px;
-    min-width: 29px;
-  }
-
-  .ribbon-preset-btn {
-    padding: 0 7px;
-    font-size: 11px;
-  }
-
-  .margin-input-pill {
-    height: 28px;
-    padding: 0 4px 0 6px;
-  }
-
-  .margin-input-pill input {
-    width: 34px;
-    font-size: 11.5px;
+  .ribbon-panel.ribbon-dropdown.ribbon-dropdown-wide {
+    width: 262px;
   }
 }
 
 @media (max-width: 430px) {
   .ribbon-tabs-inner {
-    gap: 4px;
+    gap: 3px;
+  }
+
+  .ribbon-tab-list {
+    gap: 1px;
+    margin-left: 0;
   }
 
   .ribbon-tab {
-    padding: 0 6.5px;
+    padding: 0 5.5px;
     font-size: 11.5px;
   }
 
@@ -1845,19 +1889,20 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     padding: 0 9px;
     font-size: 12px;
   }
-
-  .fmt-opt-label {
-    display: none;
-  }
 }
 
 /* Collapsible Find & Replace bar inside Fullscreen Editor */
 .editor-find-bar {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 45;
   width: 100%;
   min-width: 0;
-  flex-shrink: 0;
-  background: var(--surface-subtle);
-  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
   padding: 8px 16px;
 }
 
@@ -2389,11 +2434,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 @media (min-width: 900px) {
   .ribbon-tabs-row {
-    padding: 3px 20px 0;
-  }
-
-  .ribbon-panel {
-    padding: 5px 20px 4px;
+    padding: 4px 20px;
   }
 
   .editor-find-bar {
@@ -2896,12 +2937,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
     font-size: 12.5px;
   }
 
-  .ribbon-group-label {
-    display: none;
-  }
-
-  .ribbon-panel {
-    padding: 3px 8px;
+  .ribbon-panel.ribbon-dropdown {
+    padding: 6px;
   }
 
   .editor-stage {
@@ -4224,3 +4261,4 @@ html.printing-pdf #printSurface.legacy-font {
     padding: 13.6mm 13.6mm 0 13.6mm !important;
   }
 }
+/* v88 */

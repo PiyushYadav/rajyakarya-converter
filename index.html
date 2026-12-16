@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=87">
+  <link rel="stylesheet" href="app.css?v=88">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -197,371 +197,315 @@
 
 <div id="editorOverlay" class="editor-overlay" role="dialog" aria-modal="true" aria-labelledby="editorTitle" aria-hidden="true">
   <div class="editor-shell">
-    <div id="editorFormatBar" class="editor-header editor-ribbon" role="region" aria-label="Editor toolbar">
+    <div id="editorFormatBar" class="editor-header editor-ribbon" role="region" aria-label="Editor menu bar">
       <div class="ribbon-tabs-row">
         <div class="ribbon-tabs-inner">
           <button type="button" id="editorBack" class="editor-cancel-btn" aria-label="Cancel and discard edits" title="Cancel (Esc)">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
 
-          <div class="ribbon-tab-list" role="tablist" aria-label="Editor tabs">
-            <button type="button" id="ribbonTabFile" class="ribbon-tab" role="tab" data-ribbon-tab="file" aria-controls="ribbonPanelFile" aria-selected="false" tabindex="-1">File</button>
-            <button type="button" id="ribbonTabHome" class="ribbon-tab active" role="tab" data-ribbon-tab="home" aria-controls="ribbonPanelHome" aria-selected="true">Home</button>
-            <button type="button" id="ribbonTabEdit" class="ribbon-tab" role="tab" data-ribbon-tab="edit" aria-controls="ribbonPanelEdit" aria-selected="false" tabindex="-1">Edit</button>
-            <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="tab" data-ribbon-tab="layout" aria-controls="ribbonPanelLayout" aria-selected="false" tabindex="-1">Layout</button>
-            <button type="button" id="ribbonTabView" class="ribbon-tab" role="tab" data-ribbon-tab="view" aria-controls="ribbonPanelView" aria-selected="false" tabindex="-1">View</button>
+          <div class="ribbon-tab-list" role="menubar" aria-label="Editor menus">
+            <button type="button" id="ribbonTabFile" class="ribbon-tab" role="menuitem" data-ribbon-tab="file" aria-haspopup="true" aria-controls="ribbonPanelFile" aria-expanded="false">File</button>
+            <button type="button" id="ribbonTabEdit" class="ribbon-tab" role="menuitem" data-ribbon-tab="edit" aria-haspopup="true" aria-controls="ribbonPanelEdit" aria-expanded="false">Edit</button>
+            <button type="button" id="ribbonTabFont" class="ribbon-tab" role="menuitem" data-ribbon-tab="font" aria-haspopup="true" aria-controls="ribbonPanelFont" aria-expanded="false">Font</button>
+            <button type="button" id="ribbonTabPara" class="ribbon-tab" role="menuitem" data-ribbon-tab="para" aria-haspopup="true" aria-controls="ribbonPanelPara" aria-expanded="false">Para</button>
+            <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="menuitem" data-ribbon-tab="layout" aria-haspopup="true" aria-controls="ribbonPanelLayout" aria-expanded="false">Layout</button>
+            <button type="button" id="ribbonTabView" class="ribbon-tab" role="menuitem" data-ribbon-tab="view" aria-haspopup="true" aria-controls="ribbonPanelView" aria-expanded="false">View</button>
           </div>
 
           <button type="button" id="editorDone" class="editor-done-btn" title="Save edits back to workspace">Done</button>
         </div>
       </div>
 
-      <!-- Tab 1: File -->
-      <div id="ribbonPanelFile" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabFile" hidden>
-        <div class="editor-format-inner">
-          <div class="ribbon-group" role="group" aria-label="Export and share">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="editorSaveDraftBtn" class="fmt-btn fmt-labeled-btn" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save as TXT or PDF" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                  <span>Save TXT/PDF</span>
-                </button>
-                <button type="button" id="editorShare" class="fmt-btn fmt-labeled-btn" title="Share or download text" aria-label="Share" disabled>
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                  <span>Share</span>
-                </button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Export</span>
+      <!-- Dropdown 1: File -->
+      <div id="ribbonPanelFile" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabFile" hidden>
+        <div class="menu-section-label">Export</div>
+        <button type="button" id="editorSaveDraftBtn" class="menu-item-btn" data-menu-close="1" title="Save as TXT or PDF file (Ctrl+S)" aria-label="Save as TXT or PDF" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span class="menu-item-text">Save TXT / PDF</span>
+          <span class="menu-item-hint">Ctrl+S</span>
+        </button>
+        <button type="button" id="editorShare" class="menu-item-btn" data-menu-close="1" title="Share or download text" aria-label="Share" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+          <span class="menu-item-text">Share</span>
+        </button>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Drafts</div>
+        <button type="button" id="editorQuickSaveRecent" class="menu-item-btn" data-menu-close="1" title="Save a snapshot to Recent drafts" aria-label="Save to Recent drafts" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+          <span class="menu-item-text">Save Draft</span>
+        </button>
+      </div>
+
+      <!-- Dropdown 2: Edit -->
+      <div id="ribbonPanelEdit" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabEdit" hidden>
+        <div class="menu-section-label">History</div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="editorUndo" class="fmt-btn fmt-labeled-btn menu-flex-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              <span>Undo</span>
+            </button>
+            <button type="button" id="editorRedo" class="fmt-btn fmt-labeled-btn menu-flex-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              <span>Redo</span>
+            </button>
           </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Clipboard &amp; Search</div>
+        <button type="button" class="menu-item-btn" data-paste="fullEditor" data-menu-close="1" title="Paste from clipboard">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+          <span class="menu-item-text">Paste</span>
+        </button>
+        <button type="button" id="editorFindBtn" class="menu-item-btn" data-menu-close="1" title="Find &amp; Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+          <span class="menu-item-text">Find &amp; Replace</span>
+          <span class="menu-item-hint">Ctrl+F</span>
+        </button>
+        <div class="menu-sep" role="separator"></div>
+        <button type="button" class="menu-item-btn danger" data-clear="fullEditor" data-menu-close="1" title="Clear editor text" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          <span class="menu-item-text">Clear Document</span>
+        </button>
+      </div>
 
-          <span class="ribbon-divider" aria-hidden="true"></span>
+      <!-- Dropdown 3: Font -->
+      <div id="ribbonPanelFont" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabFont" hidden>
+        <div class="menu-section-label">Text Style</div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="fmtBold" class="fmt-btn menu-flex-btn" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold" aria-keyshortcuts="Control+B">
+              <span class="fmt-glyph fmt-b" aria-hidden="true">B</span>
+            </button>
+            <button type="button" id="fmtItalic" class="fmt-btn menu-flex-btn" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic" aria-keyshortcuts="Control+I">
+              <span class="fmt-glyph fmt-i" aria-hidden="true">I</span>
+            </button>
+            <button type="button" id="fmtUnderline" class="fmt-btn menu-flex-btn" aria-pressed="false" title="Underline (Ctrl+U)" aria-label="Underline" aria-keyshortcuts="Control+U">
+              <span class="fmt-glyph fmt-u" aria-hidden="true">U</span>
+            </button>
+            <button type="button" id="fmtDoubleUnderline" class="fmt-btn menu-flex-btn" aria-pressed="false" title="Double underline (Ctrl+Shift+D)" aria-label="Double underline" aria-keyshortcuts="Control+Shift+D">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 4v7a5 5 0 0 0 10 0V4"/>
+                <line x1="5" y1="18.5" x2="19" y2="18.5"/>
+                <line x1="5" y1="21.5" x2="19" y2="21.5"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="menu-section-label">Font Size</div>
+        <div class="menu-control-row">
+          <div class="fmt-group fmt-size-group menu-group-full" role="group" aria-label="Selected text size">
+            <button type="button" id="fmtSizeDec" class="fmt-btn fmt-step-btn" title="Decrease selected text size" aria-label="Decrease text size">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <select id="fmtSizeSelect" class="fmt-size-select menu-flex-select" aria-label="Selected text size in points" title="Text size (pt) for selected text">
+              <option value="" hidden>—</option>
+              <option value="10">10 pt</option>
+              <option value="11">11 pt</option>
+              <option value="12" selected>12 pt</option>
+              <option value="14">14 pt</option>
+              <option value="16">16 pt</option>
+              <option value="18">18 pt</option>
+              <option value="20">20 pt</option>
+              <option value="24">24 pt</option>
+              <option value="28">28 pt</option>
+              <option value="32">32 pt</option>
+              <option value="36">36 pt</option>
+            </select>
+            <button type="button" id="fmtSizeInc" class="fmt-btn fmt-step-btn" title="Increase selected text size" aria-label="Increase text size">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <button type="button" id="fmtClear" class="menu-item-btn" data-menu-close="1" title="Clear formatting on selection" aria-label="Clear formatting">
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7V5h13v2"/>
+            <line x1="10.5" y1="5" x2="8.5" y2="19"/>
+            <line x1="15" y1="14" x2="20" y2="19"/>
+            <line x1="20" y1="14" x2="15" y2="19"/>
+          </svg>
+          <span class="menu-item-text">Clear Formatting</span>
+        </button>
+      </div>
 
-          <div class="ribbon-group" role="group" aria-label="Draft snapshot">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="editorQuickSaveRecent" class="fmt-btn fmt-labeled-btn" title="Save a snapshot to Recent drafts" aria-label="Save to Recent drafts" disabled>
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-                  <span>Save Draft</span>
-                </button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Drafts</span>
+      <!-- Dropdown 4: Para -->
+      <div id="ribbonPanelPara" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabPara" hidden>
+        <div class="menu-section-label">Alignment</div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="fmtAlignLeft" class="fmt-btn menu-flex-btn active" data-align="left" aria-pressed="true" title="Align left" aria-label="Align left">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="3" y1="10" x2="15" y2="10"/>
+                <line x1="3" y1="14" x2="21" y2="14"/>
+                <line x1="3" y1="18" x2="15" y2="18"/>
+              </svg>
+            </button>
+            <button type="button" id="fmtAlignCenter" class="fmt-btn menu-flex-btn" data-align="center" aria-pressed="false" title="Align center" aria-label="Align center">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="6" y1="10" x2="18" y2="10"/>
+                <line x1="3" y1="14" x2="21" y2="14"/>
+                <line x1="6" y1="18" x2="18" y2="18"/>
+              </svg>
+            </button>
+            <button type="button" id="fmtAlignRight" class="fmt-btn menu-flex-btn" data-align="right" aria-pressed="false" title="Align right" aria-label="Align right">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="9" y1="10" x2="21" y2="10"/>
+                <line x1="3" y1="14" x2="21" y2="14"/>
+                <line x1="9" y1="18" x2="21" y2="18"/>
+              </svg>
+            </button>
+            <button type="button" id="fmtAlignJustify" class="fmt-btn menu-flex-btn" data-align="justify" aria-pressed="false" title="Justify" aria-label="Justify">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+                <line x1="3" y1="14" x2="21" y2="14"/>
+                <line x1="3" y1="18" x2="21" y2="18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Full-Line Rule</div>
+        <div class="menu-control-row">
+          <div class="fmt-group fmt-rule-group menu-group-full">
+            <button type="button" id="fmtLineUnderline" class="fmt-btn fmt-labeled-btn menu-flex-btn" aria-pressed="false" title="Underline entire line (works on empty lines too)" aria-label="Underline entire line">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="3" y1="14" x2="21" y2="14" stroke-width="2.2"/>
+                <line x1="3" y1="10.5" x2="3" y2="14" stroke-width="1.6"/>
+                <line x1="21" y1="10.5" x2="21" y2="14" stroke-width="1.6"/>
+              </svg>
+              <span>Single</span>
+            </button>
+            <button type="button" id="fmtLineDoubleUnderline" class="fmt-btn fmt-labeled-btn menu-flex-btn" aria-pressed="false" title="Double underline entire line (works on empty lines too)" aria-label="Double underline entire line">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="3" y1="12.5" x2="21" y2="12.5" stroke-width="2"/>
+                <line x1="3" y1="16.5" x2="21" y2="16.5" stroke-width="2"/>
+                <line x1="3" y1="9.5" x2="3" y2="16.5" stroke-width="1.5"/>
+                <line x1="21" y1="9.5" x2="21" y2="16.5" stroke-width="1.5"/>
+              </svg>
+              <span>Double</span>
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- Tab 2: Home (Default active) -->
-      <div id="ribbonPanelHome" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabHome">
-        <div class="editor-format-inner">
-          <div class="ribbon-group" role="group" aria-label="Font formatting">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="fmtBold" class="fmt-btn" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold" aria-keyshortcuts="Control+B">
-                  <span class="fmt-glyph fmt-b" aria-hidden="true">B</span>
-                </button>
-                <button type="button" id="fmtItalic" class="fmt-btn" aria-pressed="false" title="Italic (Ctrl+I)" aria-label="Italic" aria-keyshortcuts="Control+I">
-                  <span class="fmt-glyph fmt-i" aria-hidden="true">I</span>
-                </button>
-                <button type="button" id="fmtUnderline" class="fmt-btn" aria-pressed="false" title="Underline (Ctrl+U)" aria-label="Underline" aria-keyshortcuts="Control+U">
-                  <span class="fmt-glyph fmt-u" aria-hidden="true">U</span>
-                </button>
-                <button type="button" id="fmtDoubleUnderline" class="fmt-btn" aria-pressed="false" title="Double underline (Ctrl+Shift+D)" aria-label="Double underline" aria-keyshortcuts="Control+Shift+D">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M7 4v7a5 5 0 0 0 10 0V4"/>
-                    <line x1="5" y1="18.5" x2="19" y2="18.5"/>
-                    <line x1="5" y1="21.5" x2="19" y2="21.5"/>
-                  </svg>
-                </button>
-              </div>
-              <div class="fmt-group fmt-size-group" role="group" aria-label="Selected text size">
-                <button type="button" id="fmtSizeDec" class="fmt-btn fmt-step-btn" title="Decrease selected text size" aria-label="Decrease text size">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                </button>
-                <select id="fmtSizeSelect" class="fmt-size-select" aria-label="Selected text size in points" title="Text size (pt) for selected text">
-                  <option value="" hidden>—</option>
-                  <option value="10">10 pt</option>
-                  <option value="11">11 pt</option>
-                  <option value="12" selected>12 pt</option>
-                  <option value="14">14 pt</option>
-                  <option value="16">16 pt</option>
-                  <option value="18">18 pt</option>
-                  <option value="20">20 pt</option>
-                  <option value="24">24 pt</option>
-                  <option value="28">28 pt</option>
-                  <option value="32">32 pt</option>
-                  <option value="36">36 pt</option>
-                </select>
-                <button type="button" id="fmtSizeInc" class="fmt-btn fmt-step-btn" title="Increase selected text size" aria-label="Increase text size">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                </button>
-              </div>
-              <button type="button" id="fmtClear" class="fmt-btn fmt-clear-btn" title="Clear formatting on selection" aria-label="Clear formatting">
-                <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 7V5h13v2"/>
-                  <line x1="10.5" y1="5" x2="8.5" y2="19"/>
-                  <line x1="15" y1="14" x2="20" y2="19"/>
-                  <line x1="20" y1="14" x2="15" y2="19"/>
-                </svg>
+      <!-- Dropdown 5: Layout -->
+      <div id="ribbonPanelLayout" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabLayout" hidden>
+        <div class="menu-section-label">Margin Presets</div>
+        <div class="menu-control-row">
+          <div class="fmt-group ribbon-preset-group menu-group-full">
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn active" data-margin-preset="normal" data-menu-close="1" aria-pressed="true" title="Standard 1 inch (2.54 cm) margins">Normal</button>
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-margin-preset="narrow" data-menu-close="1" aria-pressed="false" title="Narrow 0.5 inch (1.27 cm) margins">Narrow</button>
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-margin-preset="moderate" data-menu-close="1" aria-pressed="false" title="Moderate (2.54 cm top/bottom, 1.91 cm left/right)">Moderate</button>
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-margin-preset="wide" data-menu-close="1" aria-pressed="false" title="Wide (2.54 cm top/bottom, 4.0 cm left/right)">Wide</button>
+          </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Page Margins (cm)</div>
+        <div class="menu-control-row">
+          <div class="margin-inputs-row menu-inputs-grid">
+            <label class="margin-input-pill" title="Left margin (cm)">
+              <span>L</span>
+              <input type="number" id="marginInputLeft" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Left margin in cm">
+            </label>
+            <label class="margin-input-pill" title="Right margin (cm)">
+              <span>R</span>
+              <input type="number" id="marginInputRight" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Right margin in cm">
+            </label>
+            <label class="margin-input-pill" title="Top margin (cm)">
+              <span>T</span>
+              <input type="number" id="marginInputTop" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Top margin in cm">
+            </label>
+            <label class="margin-input-pill" title="Bottom margin (cm)">
+              <span>B</span>
+              <input type="number" id="marginInputBottom" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Bottom margin in cm">
+            </label>
+          </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Active Line Position (cm · or drag amber ruler markers)</div>
+        <div class="menu-control-row">
+          <div class="margin-inputs-row menu-group-full">
+            <label class="margin-input-pill active-pos-pill menu-flex-pill" title="Active line/selection horizontal left indent (cm)">
+              <span>X</span>
+              <input type="number" id="paraIndentLeftInput" min="0" max="12" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph left position in cm">
+            </label>
+            <label class="margin-input-pill active-pos-pill menu-flex-pill" title="Active line/selection vertical top offset (cm)">
+              <span>Y</span>
+              <input type="number" id="paraSpaceBeforeInput" min="0" max="22" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph vertical offset in cm">
+            </label>
+            <button type="button" id="paraResetPosBtn" class="fmt-btn ribbon-preset-btn menu-reset-btn" data-menu-close="1" title="Reset active paragraph horizontal &amp; vertical ruler position" aria-label="Reset active paragraph position">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dropdown 6: View -->
+      <div id="ribbonPanelView" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabView" hidden>
+        <div class="menu-section-label">A4 Page Zoom</div>
+        <div class="menu-control-row">
+          <div class="fmt-group size-control menu-group-full" role="group" aria-label="A4 page zoom" title="A4 page zoom">
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn active" data-size="Fit">Fit</button>
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-size="75">75%</button>
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-size="100">100%</button>
+            <button type="button" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-size="125">125%</button>
+          </div>
+        </div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Page Guides</div>
+        <div class="menu-control-row menu-view-footer">
+          <div class="fmt-group">
+            <button type="button" id="fmtRulerToggle" class="fmt-btn fmt-labeled-btn active" aria-pressed="true" title="Show or hide editable page ruler" aria-label="Toggle ruler">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="7" width="18" height="10" rx="1.5"/>
+                <line x1="7" y1="7" x2="7" y2="11.5"/>
+                <line x1="11" y1="7" x2="11" y2="10"/>
+                <line x1="15" y1="7" x2="15" y2="11.5"/>
+                <line x1="19" y1="7" x2="19" y2="10"/>
+              </svg>
+              <span>Ruler</span>
+            </button>
+          </div>
+          <span id="ribbonMarginBadge" class="ribbon-margin-badge" title="Current page margins">A4 · 2.5 cm</span>
+        </div>
+      </div>
+
+      <div id="editorFindBar" class="editor-find-bar" role="search" aria-label="Find and replace" hidden>
+        <div class="editor-find-inner">
+          <div class="editor-find-row">
+            <div class="find-input-wrap">
+              <input id="editorFindInput" type="text" class="find-input" placeholder="Find…" autocomplete="off" spellcheck="false" aria-label="Find text">
+              <span id="editorFindScriptBadge" class="find-script-badge" hidden>Auto</span>
+              <span id="editorFindCount" class="find-count" aria-live="polite"></span>
+            </div>
+            <div class="find-nav-group">
+              <button type="button" id="editorFindPrev" class="find-icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <button type="button" id="editorFindNext" class="find-icon-btn" title="Next match (Enter)" aria-label="Next match" disabled>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <button type="button" id="editorReplaceToggle" class="find-icon-btn" aria-expanded="false" aria-controls="editorReplaceRow" title="Toggle replace (Ctrl+H)" aria-label="Toggle replace" aria-keyshortcuts="Control+H">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              </button>
+              <button type="button" id="editorFindClose" class="find-icon-btn" title="Close find (Esc)" aria-label="Close find">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
             </div>
-            <span class="ribbon-group-label" aria-hidden="true">Font</span>
           </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Paragraph alignment">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="fmtAlignLeft" class="fmt-btn active" data-align="left" aria-pressed="true" title="Align left" aria-label="Align left">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="3" y1="6" x2="21" y2="6"/>
-                    <line x1="3" y1="10" x2="15" y2="10"/>
-                    <line x1="3" y1="14" x2="21" y2="14"/>
-                    <line x1="3" y1="18" x2="15" y2="18"/>
-                  </svg>
-                </button>
-                <button type="button" id="fmtAlignCenter" class="fmt-btn" data-align="center" aria-pressed="false" title="Align center" aria-label="Align center">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="3" y1="6" x2="21" y2="6"/>
-                    <line x1="6" y1="10" x2="18" y2="10"/>
-                    <line x1="3" y1="14" x2="21" y2="14"/>
-                    <line x1="6" y1="18" x2="18" y2="18"/>
-                  </svg>
-                </button>
-                <button type="button" id="fmtAlignRight" class="fmt-btn" data-align="right" aria-pressed="false" title="Align right" aria-label="Align right">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="3" y1="6" x2="21" y2="6"/>
-                    <line x1="9" y1="10" x2="21" y2="10"/>
-                    <line x1="3" y1="14" x2="21" y2="14"/>
-                    <line x1="9" y1="18" x2="21" y2="18"/>
-                  </svg>
-                </button>
-                <button type="button" id="fmtAlignJustify" class="fmt-btn" data-align="justify" aria-pressed="false" title="Justify" aria-label="Justify">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="3" y1="6" x2="21" y2="6"/>
-                    <line x1="3" y1="10" x2="21" y2="10"/>
-                    <line x1="3" y1="14" x2="21" y2="14"/>
-                    <line x1="3" y1="18" x2="21" y2="18"/>
-                  </svg>
-                </button>
-              </div>
+          <div id="editorReplaceRow" class="editor-find-row editor-replace-row" hidden>
+            <div class="find-input-wrap">
+              <input id="editorReplaceInput" type="text" class="find-input" placeholder="Replace with…" autocomplete="off" spellcheck="false" aria-label="Replace with text">
+              <span id="editorReplaceScriptBadge" class="find-script-badge" hidden>Auto</span>
             </div>
-            <span class="ribbon-group-label" aria-hidden="true">Paragraph</span>
-          </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Full-line borders">
-            <div class="ribbon-group-body">
-              <div class="fmt-group fmt-rule-group">
-                <button type="button" id="fmtLineUnderline" class="fmt-btn" aria-pressed="false" title="Underline entire line (works on empty lines too)" aria-label="Underline entire line">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="3" y1="14" x2="21" y2="14" stroke-width="2.2"/>
-                    <line x1="3" y1="10.5" x2="3" y2="14" stroke-width="1.6"/>
-                    <line x1="21" y1="10.5" x2="21" y2="14" stroke-width="1.6"/>
-                  </svg>
-                </button>
-                <button type="button" id="fmtLineDoubleUnderline" class="fmt-btn" aria-pressed="false" title="Double underline entire line (works on empty lines too)" aria-label="Double underline entire line">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="3" y1="12.5" x2="21" y2="12.5" stroke-width="2"/>
-                    <line x1="3" y1="16.5" x2="21" y2="16.5" stroke-width="2"/>
-                    <line x1="3" y1="9.5" x2="3" y2="16.5" stroke-width="1.5"/>
-                    <line x1="21" y1="9.5" x2="21" y2="16.5" stroke-width="1.5"/>
-                  </svg>
-                </button>
-              </div>
+            <div class="find-nav-group">
+              <button type="button" id="editorReplaceOne" class="find-action-btn" disabled>Replace</button>
+              <button type="button" id="editorReplaceAll" class="find-action-btn primary-soft" disabled>All</button>
             </div>
-            <span class="ribbon-group-label" aria-hidden="true">Line Rule</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 3: Edit -->
-      <div id="ribbonPanelEdit" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabEdit" hidden>
-        <div class="editor-format-inner">
-          <div class="ribbon-group" role="group" aria-label="Undo and redo">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="editorUndo" class="fmt-btn fmt-labeled-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-                  <span class="fmt-opt-label">Undo</span>
-                </button>
-                <button type="button" id="editorRedo" class="fmt-btn fmt-labeled-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-                  <span class="fmt-opt-label">Redo</span>
-                </button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">History</span>
-          </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Clipboard and clear">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" class="fmt-btn fmt-labeled-btn" data-paste="fullEditor" title="Paste from clipboard">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-                  <span>Paste</span>
-                </button>
-                <button type="button" class="fmt-btn fmt-labeled-btn danger" data-clear="fullEditor" title="Clear editor text" disabled>
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                  <span>Clear</span>
-                </button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Clipboard</span>
-          </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Find and replace">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="editorFindBtn" class="fmt-btn fmt-labeled-btn" title="Find &amp; Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
-                  <span>Find</span>
-                </button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Search</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 4: Layout -->
-      <div id="ribbonPanelLayout" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabLayout" hidden>
-        <div class="editor-format-inner ribbon-layout-inner">
-          <div class="ribbon-group" role="group" aria-label="Margin presets">
-            <div class="ribbon-group-body">
-              <div class="fmt-group ribbon-preset-group">
-                <button type="button" class="fmt-btn ribbon-preset-btn active" data-margin-preset="normal" aria-pressed="true" title="Standard 1 inch (2.54 cm) margins">Normal</button>
-                <button type="button" class="fmt-btn ribbon-preset-btn" data-margin-preset="narrow" aria-pressed="false" title="Narrow 0.5 inch (1.27 cm) margins">Narrow</button>
-                <button type="button" class="fmt-btn ribbon-preset-btn" data-margin-preset="moderate" aria-pressed="false" title="Moderate (2.54 cm top/bottom, 1.91 cm left/right)">Moderate</button>
-                <button type="button" class="fmt-btn ribbon-preset-btn" data-margin-preset="wide" aria-pressed="false" title="Wide (2.54 cm top/bottom, 4.0 cm left/right)">Wide</button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Margins</span>
-          </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Custom margins in centimeters">
-            <div class="ribbon-group-body">
-              <div class="margin-inputs-row">
-                <label class="margin-input-pill" title="Left margin (cm)">
-                  <span>L</span>
-                  <input type="number" id="marginInputLeft" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Left margin in cm">
-                </label>
-                <label class="margin-input-pill" title="Right margin (cm)">
-                  <span>R</span>
-                  <input type="number" id="marginInputRight" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Right margin in cm">
-                </label>
-                <label class="margin-input-pill" title="Top margin (cm)">
-                  <span>T</span>
-                  <input type="number" id="marginInputTop" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Top margin in cm">
-                </label>
-                <label class="margin-input-pill" title="Bottom margin (cm)">
-                  <span>B</span>
-                  <input type="number" id="marginInputBottom" min="0.5" max="7" step="0.1" value="2.5" inputmode="decimal" aria-label="Bottom margin in cm">
-                </label>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Page Margins (cm)</span>
-          </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Active line or selection position">
-            <div class="ribbon-group-body">
-              <div class="margin-inputs-row">
-                <label class="margin-input-pill active-pos-pill" title="Active line/selection horizontal left indent (cm)">
-                  <span>X</span>
-                  <input type="number" id="paraIndentLeftInput" min="0" max="12" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph left position in cm">
-                </label>
-                <label class="margin-input-pill active-pos-pill" title="Active line/selection vertical top offset (cm)">
-                  <span>Y</span>
-                  <input type="number" id="paraSpaceBeforeInput" min="0" max="22" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph vertical offset in cm">
-                </label>
-                <button type="button" id="paraResetPosBtn" class="fmt-btn ribbon-preset-btn" title="Reset active paragraph horizontal &amp; vertical ruler position" aria-label="Reset active paragraph position">Reset</button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Active Position · Drag Markers</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 5: View -->
-      <div id="ribbonPanelView" class="ribbon-panel" role="tabpanel" aria-labelledby="ribbonTabView" hidden>
-        <div class="editor-format-inner">
-          <div class="ribbon-group" role="group" aria-label="A4 page zoom">
-            <div class="ribbon-group-body">
-              <div class="fmt-group size-control" role="group" aria-label="A4 page zoom" title="A4 page zoom">
-                <button type="button" class="fmt-btn ribbon-preset-btn active" data-size="Fit">Fit</button>
-                <button type="button" class="fmt-btn ribbon-preset-btn" data-size="75">75%</button>
-                <button type="button" class="fmt-btn ribbon-preset-btn" data-size="100">100%</button>
-                <button type="button" class="fmt-btn ribbon-preset-btn" data-size="125">125%</button>
-              </div>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Zoom</span>
-          </div>
-
-          <span class="ribbon-divider" aria-hidden="true"></span>
-
-          <div class="ribbon-group" role="group" aria-label="Ruler and page info">
-            <div class="ribbon-group-body">
-              <div class="fmt-group">
-                <button type="button" id="fmtRulerToggle" class="fmt-btn fmt-labeled-btn active" aria-pressed="true" title="Show or hide editable page ruler" aria-label="Toggle ruler">
-                  <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-                    <rect x="3" y="7" width="18" height="10" rx="1.5"/>
-                    <line x1="7" y1="7" x2="7" y2="11.5"/>
-                    <line x1="11" y1="7" x2="11" y2="10"/>
-                    <line x1="15" y1="7" x2="15" y2="11.5"/>
-                    <line x1="19" y1="7" x2="19" y2="10"/>
-                  </svg>
-                  <span>Ruler</span>
-                </button>
-              </div>
-              <span id="ribbonMarginBadge" class="ribbon-margin-badge" title="Current page margins">A4 · 2.5 cm</span>
-            </div>
-            <span class="ribbon-group-label" aria-hidden="true">Page Guides</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="editorFindBar" class="editor-find-bar" role="search" aria-label="Find and replace" hidden>
-      <div class="editor-find-inner">
-        <div class="editor-find-row">
-          <div class="find-input-wrap">
-            <input id="editorFindInput" type="text" class="find-input" placeholder="Find…" autocomplete="off" spellcheck="false" aria-label="Find text">
-            <span id="editorFindScriptBadge" class="find-script-badge" hidden>Auto</span>
-            <span id="editorFindCount" class="find-count" aria-live="polite"></span>
-          </div>
-          <div class="find-nav-group">
-            <button type="button" id="editorFindPrev" class="find-icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
-            </button>
-            <button type="button" id="editorFindNext" class="find-icon-btn" title="Next match (Enter)" aria-label="Next match" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-            </button>
-            <button type="button" id="editorReplaceToggle" class="find-icon-btn" aria-expanded="false" aria-controls="editorReplaceRow" title="Toggle replace (Ctrl+H)" aria-label="Toggle replace" aria-keyshortcuts="Control+H">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-            </button>
-            <button type="button" id="editorFindClose" class="find-icon-btn" title="Close find (Esc)" aria-label="Close find">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
-          </div>
-        </div>
-        <div id="editorReplaceRow" class="editor-find-row editor-replace-row" hidden>
-          <div class="find-input-wrap">
-            <input id="editorReplaceInput" type="text" class="find-input" placeholder="Replace with…" autocomplete="off" spellcheck="false" aria-label="Replace with text">
-            <span id="editorReplaceScriptBadge" class="find-script-badge" hidden>Auto</span>
-          </div>
-          <div class="find-nav-group">
-            <button type="button" id="editorReplaceOne" class="find-action-btn" disabled>Replace</button>
-            <button type="button" id="editorReplaceAll" class="find-action-btn primary-soft" disabled>All</button>
           </div>
         </div>
       </div>
@@ -846,8 +790,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=87"></script>
-<script src="app.js?v=87"></script>
+<script src="converter.js?v=88"></script>
+<script src="app.js?v=88"></script>
 </body>
 </html>
-<!-- v87 -->
+<!-- v88 -->

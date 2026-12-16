@@ -73,7 +73,7 @@ let lastEditorSel = { start: 0, end: 0 };
 let pendingFormatSel = { start: 0, end: 0, ts: 0 };
 let editorMargins = { ...DEFAULT_MARGINS_PT };
 let editorShowRuler = true;
-let activeRibbonTab = "home";
+let activeRibbonTab = null;
 let mismatchCheckTimer = null;
 let lastMismatchToast = { field: null, value: "" };
 let flashTimer = null;
@@ -2987,6 +2987,7 @@ function setAppHeight() {
     }
     if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
       applyEditorFontSize(null, false);
+      if (activeRibbonTab) setRibbonTab(activeRibbonTab);
       if (isEditorFocused()) {
         scheduleEditorCaretVisible({ center: true, delayed: true });
       }
@@ -5558,33 +5559,58 @@ function scheduleEditorCaretVisible(options = {}) {
 let editorRulerState = { paperW: 0, totalH: 0, ptScale: 1, rulerSize: 22, marginsKey: "" };
 let editorRulerRaf = null;
 
+function positionRibbonDropdown(tabEl, panelEl) {
+  const bar = $("editorFormatBar");
+  if (!bar || !tabEl || !panelEl || panelEl.hidden) return;
+  const barRect = bar.getBoundingClientRect();
+  const tabRect = tabEl.getBoundingClientRect();
+  const panelW = panelEl.offsetWidth || (panelEl.classList.contains("ribbon-dropdown-wide") ? 272 : 236);
+  const rawLeft = tabRect.left - barRect.left;
+  const maxLeft = Math.max(8, barRect.width - panelW - 8);
+  const clampedLeft = Math.max(8, Math.min(maxLeft, Math.round(rawLeft)));
+  panelEl.style.setProperty("--menu-left", clampedLeft + "px");
+}
+
 function setRibbonTab(tabName) {
   const tabMap = {
     file:   { tab: $("ribbonTabFile"),   panel: $("ribbonPanelFile") },
-    home:   { tab: $("ribbonTabHome"),   panel: $("ribbonPanelHome") },
     edit:   { tab: $("ribbonTabEdit"),   panel: $("ribbonPanelEdit") },
+    font:   { tab: $("ribbonTabFont"),   panel: $("ribbonPanelFont") },
+    para:   { tab: $("ribbonTabPara"),   panel: $("ribbonPanelPara") },
     layout: { tab: $("ribbonTabLayout"), panel: $("ribbonPanelLayout") },
     view:   { tab: $("ribbonTabView"),   panel: $("ribbonPanelView") }
   };
-  const next = tabMap[tabName] ? tabName : "home";
+  const next = (tabName && tabMap[tabName]) ? tabName : null;
   activeRibbonTab = next;
   Object.keys(tabMap).forEach(key => {
     const entry = tabMap[key];
     const isActive = key === next;
     if (entry.tab) {
       entry.tab.classList.toggle("active", isActive);
-      entry.tab.setAttribute("aria-selected", String(isActive));
-      entry.tab.tabIndex = isActive ? 0 : -1;
+      entry.tab.setAttribute("aria-expanded", String(isActive));
     }
     if (entry.panel) {
       entry.panel.hidden = !isActive;
     }
   });
-  if (next === "layout" || next === "view") {
-    syncMarginControlsUI();
+  if (next) {
+    const activeEntry = tabMap[next];
+    if (next === "layout" || next === "view") {
+      syncMarginControlsUI();
+      syncActiveRulerMarkers();
+    }
+    if (next === "font" || next === "para") {
+      syncFormatToolbarState();
+    }
+    if (activeEntry && activeEntry.tab && activeEntry.panel) {
+      positionRibbonDropdown(activeEntry.tab, activeEntry.panel);
+    }
   }
-  if ($("editorOverlay") && $("editorOverlay").classList.contains("open") && isEditorFocused()) {
-    scheduleEditorCaretVisible({ center: false });
+}
+
+function closeRibbonDropdown() {
+  if (activeRibbonTab !== null) {
+    setRibbonTab(null);
   }
 }
 
@@ -7893,7 +7919,7 @@ function openEditor(id) {
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
   preComposeEditorState = null;
-  setRibbonTab("home");
+  setRibbonTab(null);
   applyEditorFieldUI(id, "editor");
   renderEditorRichDoc(initDoc, id === "legacy_text", editorLatinSpans);
   syncEditorScriptOnOpen();
@@ -8177,7 +8203,9 @@ function scrollEditorToRange(start, end) {
   const scRect = scroller.getBoundingClientRect();
   const matchTop = (rect.top - scRect.top) + scroller.scrollTop;
   const matchHeight = rect.height || 24;
-  const pad = 24;
+  const findBarEl = isEditorFindOpen() ? $("editorFindBar") : null;
+  const findBarH = findBarEl ? (findBarEl.offsetHeight || 0) : 0;
+  const pad = 24 + findBarH;
 
   if (matchTop < scroller.scrollTop + pad || (matchTop + matchHeight) > (scroller.scrollTop + scroller.clientHeight - pad)) {
     const targetTop = Math.round(matchTop - Math.max(0, scroller.clientHeight - matchHeight) * 0.42);
@@ -8411,6 +8439,7 @@ function openEditorFind(showReplace = false) {
   const fullEditor = $("fullEditor");
   if (!bar || !findInput || !fullEditor) return;
 
+  closeRibbonDropdown();
   const wasOpen = !bar.hidden;
   bar.hidden = false;
   if (btn) btn.setAttribute("aria-expanded", "true");
@@ -8464,6 +8493,7 @@ function closeEditorFind(restoreEditorFocus = true) {
 }
 
 function hideEditorOverlay(restoreFocus = true) {
+  closeRibbonDropdown();
   closeEditorFind(false);
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
@@ -9665,7 +9695,7 @@ document.addEventListener("DOMContentLoaded", () => {
       pendingFormatSel = { start: offs.start, end: offs.end, ts: Date.now() };
     }
   };
-  document.querySelectorAll("#editorFormatBar .fmt-btn").forEach(btn => {
+  document.querySelectorAll("#editorFormatBar .fmt-btn, #editorFormatBar .menu-item-btn").forEach(btn => {
     btn.addEventListener("mousedown", e => {
       e.preventDefault();
       snapshotSelForFormat();
@@ -9698,11 +9728,19 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.addEventListener("click", () => applyEditorAlignment(btn.dataset.align));
   });
 
-  // MS Word-style Ribbon tabs, Ruler toggle, Margin presets, Custom cm inputs & Editable Ruler drag handles
+  // Compact Dropdown Menu Bar tabs, outside-tap dismiss, auto-close action items & Editable Ruler handles
   const ribbonTabs = Array.from(document.querySelectorAll("#editorFormatBar .ribbon-tab"));
   ribbonTabs.forEach((btn, idx) => {
-    btn.addEventListener("mousedown", e => e.preventDefault());
-    btn.addEventListener("click", () => setRibbonTab(btn.dataset.ribbonTab));
+    btn.addEventListener("mousedown", e => {
+      e.preventDefault();
+      snapshotSelForFormat();
+    });
+    btn.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+    btn.addEventListener("click", e => {
+      e.stopPropagation();
+      const tabKey = btn.dataset.ribbonTab;
+      setRibbonTab(activeRibbonTab === tabKey ? null : tabKey);
+    });
     btn.addEventListener("keydown", e => {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
       e.preventDefault();
@@ -9711,6 +9749,16 @@ document.addEventListener("DOMContentLoaded", () => {
       ribbonTabs[nextIdx].focus();
     });
   });
+  document.querySelectorAll('#editorFormatBar [data-menu-close="1"]').forEach(btn => {
+    btn.addEventListener("click", () => closeRibbonDropdown());
+  });
+  document.addEventListener("pointerdown", e => {
+    if (!activeRibbonTab) return;
+    const bar = $("editorFormatBar");
+    if (bar && !bar.contains(e.target)) {
+      closeRibbonDropdown();
+    }
+  }, true);
   if ($("fmtRulerToggle")) {
     $("fmtRulerToggle").addEventListener("mousedown", e => e.preventDefault());
     $("fmtRulerToggle").addEventListener("click", () => setEditorRulerVisible(!editorShowRuler, true));
@@ -10151,7 +10199,9 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (editorOpen) {
-        if (isEditorFindOpen()) {
+        if (activeRibbonTab) {
+          closeRibbonDropdown();
+        } else if (isEditorFindOpen()) {
           closeEditorFind(true);
         } else {
           discardAndCloseEditor();
@@ -10584,3 +10634,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
+// v88
