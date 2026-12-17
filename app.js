@@ -686,6 +686,8 @@ let tableDragAnchor = null;
 let lastTableCellTap = { ref: null, ts: 0 };
 let touchCellTapCandidate = null;
 let suppressEditorFocusUntil = 0;
+let dismissOnlyEditorTap = false;
+let dismissOnlyEditorTapUntil = 0;
 let inAppClipboard = null;
 let editorMargins = { ...DEFAULT_MARGINS_PT };
 let editorShowRuler = true;
@@ -6751,8 +6753,38 @@ function suppressEditorKeyboardForTableTouch(durationMs = 600) {
   }
 }
 
+function isDismissOnlyEditorTapActive() {
+  return Boolean(dismissOnlyEditorTap || Date.now() < dismissOnlyEditorTapUntil);
+}
+
+function blurEditorWithoutSelection() {
+  const ed = $("fullEditor");
+  try {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel && sel.rangeCount > 0 && ed && ed.contains(sel.getRangeAt(0).startContainer)) {
+      sel.removeAllRanges();
+    }
+  } catch (e) {}
+  const ae = document.activeElement;
+  if (ae && ed && (ae === ed || ed.contains(ae)) && typeof ae.blur === "function") {
+    try { ae.blur(); } catch (e) {}
+  }
+}
+
+function armDismissOnlyEditorTap(durationMs = 700) {
+  dismissOnlyEditorTap = true;
+  dismissOnlyEditorTapUntil = Date.now() + durationMs;
+  suppressEditorKeyboardForTableTouch(durationMs);
+  suppressNextTableClick = true;
+  tableDragAnchor = null;
+  touchCellTapCandidate = null;
+  blurEditorWithoutSelection();
+}
+
 function releaseEditorKeyboardSuppression() {
   suppressEditorFocusUntil = 0;
+  dismissOnlyEditorTap = false;
+  dismissOnlyEditorTapUntil = 0;
   const ed = $("fullEditor");
   if (ed && ed.hasAttribute("inputmode")) {
     ed.removeAttribute("inputmode");
@@ -6764,17 +6796,7 @@ function exitTableCellEditMode(blurEditor = false) {
   editingTableCellRef = null;
   syncTouchTableEditability();
   if (blurEditor) {
-    const ed = $("fullEditor");
-    try {
-      const sel = window.getSelection ? window.getSelection() : null;
-      if (sel && sel.rangeCount > 0 && ed && ed.contains(sel.getRangeAt(0).startContainer)) {
-        sel.removeAllRanges();
-      }
-    } catch (e) {}
-    const ae = document.activeElement;
-    if (ae && ed && (ae === ed || ed.contains(ae)) && typeof ae.blur === "function") {
-      try { ae.blur(); } catch (e) {}
-    }
+    blurEditorWithoutSelection();
   }
   return hadEdit;
 }
@@ -18257,24 +18279,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 0);
   });
   $("fullEditor").addEventListener("focusin", () => {
-    if (Date.now() < suppressEditorFocusUntil && !editingTableCellRef) {
-      const ed = $("fullEditor");
-      try {
-        const sel = window.getSelection ? window.getSelection() : null;
-        if (sel && sel.rangeCount > 0 && ed && ed.contains(sel.getRangeAt(0).startContainer)) {
-          sel.removeAllRanges();
-        }
-      } catch (err) {}
-      const ae = document.activeElement;
-      if (ae && ed && (ae === ed || ed.contains(ae)) && typeof ae.blur === "function") {
-        try { ae.blur(); } catch (err) {}
-      }
+    if (isDismissOnlyEditorTapActive() || (Date.now() < suppressEditorFocusUntil && !editingTableCellRef)) {
+      blurEditorWithoutSelection();
       return;
     }
     scheduleEditorCaretVisible({ center: true, delayed: true });
   });
 
   $("fullEditor").addEventListener("mousedown", e => {
+    if (isDismissOnlyEditorTapActive()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const t = e.target;
     if (t && t.closest && t.closest(".ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-tbl-sel-handle, .ed-pagebreak")) {
       e.preventDefault();
@@ -18294,6 +18311,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("fullEditor").addEventListener("pointerdown", e => {
+    if (isDismissOnlyEditorTapActive()) {
+      return;
+    }
     if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-tbl-sel-handle, .ed-pagebreak")) {
       suppressEditorKeyboardForTableTouch(700);
       return;
@@ -18473,6 +18493,15 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("fullEditor").addEventListener("click", e => {
+    if (isDismissOnlyEditorTapActive()) {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissOnlyEditorTap = false;
+      dismissOnlyEditorTapUntil = 0;
+      suppressNextTableClick = false;
+      blurEditorWithoutSelection();
+      return;
+    }
     if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-tbl-sel-handle")) {
       e.preventDefault();
       e.stopPropagation();
@@ -18870,12 +18899,117 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('#editorFormatBar [data-menu-close="1"]').forEach(btn => {
     btn.addEventListener("click", () => closeRibbonDropdown());
   });
-  document.addEventListener("pointerdown", e => {
-    if (!activeRibbonTab) return;
-    const bar = $("editorFormatBar");
-    if (bar && !bar.contains(e.target)) {
-      closeRibbonDropdown();
+  const isTargetInEditorTextArea = target => {
+    const stage = $("editorStage");
+    const ed = $("fullEditor");
+    if (!target) return false;
+    return Boolean((ed && ed.contains(target)) || (stage && stage.contains(target)));
+  };
+
+  const isTargetOnRulerControl = target => {
+    if (!target || !target.closest) return false;
+    return Boolean(target.closest(".editor-ruler, .editor-ruler-corner, .ruler-handle"));
+  };
+
+  const isTargetOnTableOrPageControl = target => {
+    if (!target || !target.closest) return false;
+    return Boolean(target.closest(
+      ".ed-tbl-sel-handle, .ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-pb-del"
+    ));
+  };
+
+  // Pre-arm inputmode="none" on touchstart capture in case a WebView fires touchstart before pointerdown
+  document.addEventListener("touchstart", e => {
+    if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+    if (!isTargetInEditorTextArea(e.target) || isTargetOnRulerControl(e.target)) return;
+    if (activeRibbonTab) {
+      suppressEditorKeyboardForTableTouch(700);
+      return;
     }
+    const hasActiveCell = Boolean(activeTableCellRef || selectedTableRange || editingTableCellRef);
+    if (hasActiveCell && !formatPainterState && !isTargetOnTableOrPageControl(e.target)) {
+      const inTable = Boolean((e.target && e.target.closest && e.target.closest(".ed-table-wrap")) || findTdElementFromNode(e.target));
+      if (!inTable) {
+        suppressEditorKeyboardForTableTouch(700);
+      }
+    }
+  }, { capture: true, passive: true });
+
+  document.addEventListener("pointerdown", e => {
+    if (e.isPrimary === false) return;
+    dismissOnlyEditorTap = false;
+    dismissOnlyEditorTapUntil = 0;
+
+    const editorOpen = Boolean($("editorOverlay") && $("editorOverlay").classList.contains("open"));
+    if (!editorOpen) return;
+
+    const bar = $("editorFormatBar");
+    const inBar = Boolean(bar && bar.contains(e.target));
+    const inTextArea = isTargetInEditorTextArea(e.target);
+    const onRuler = isTargetOnRulerControl(e.target);
+
+    // 1. If any ribbon tab is open with options, tapping outside closes the tab;
+    //    tapping in the text area ONLY closes the tab and never focuses/edits there.
+    if (activeRibbonTab) {
+      if (!inBar) {
+        const ae = document.activeElement;
+        if (ae && bar && bar.contains(ae) && typeof ae.blur === "function") {
+          try { ae.blur(); } catch (err) {}
+        }
+        closeRibbonDropdown();
+        if (inTextArea && !onRuler) {
+          clearPendingFormatSel();
+          clearLastNonEmptyEditorSel();
+          armDismissOnlyEditorTap(700);
+          syncFormatToolbarState();
+          editorCount();
+        }
+      }
+      return;
+    }
+
+    // 2. If any table cell is active (single active, editing, or multi-cell selected),
+    //    tapping in the text area outside the table ONLY un-actives the cell(s) and never edits there.
+    const hasActiveCell = Boolean(activeTableCellRef || selectedTableRange || editingTableCellRef);
+    if (hasActiveCell && !formatPainterState && inTextArea && !onRuler && !isTargetOnTableOrPageControl(e.target)) {
+      const inTable = Boolean((e.target && e.target.closest && e.target.closest(".ed-table-wrap")) || findTdElementFromNode(e.target));
+      if (!inTable) {
+        armDismissOnlyEditorTap(700);
+        exitTableCellEditMode(true);
+        clearTableSelection(true);
+        clearPendingFormatSel();
+        clearLastNonEmptyEditorSel();
+        blurEditorWithoutSelection();
+        syncFormatToolbarState();
+        editorCount();
+      }
+      return;
+    }
+
+    // 3. Otherwise, normal tap in text area outside tables releases any prior keyboard suppression immediately
+    if (inTextArea && !onRuler && !isTargetOnTableOrPageControl(e.target)) {
+      const inTable = Boolean((e.target && e.target.closest && e.target.closest(".ed-table-wrap")) || findTdElementFromNode(e.target));
+      if (!inTable) {
+        releaseEditorKeyboardSuppression();
+      }
+    }
+  }, true);
+
+  document.addEventListener("click", e => {
+    if (!dismissOnlyEditorTap) return;
+    dismissOnlyEditorTap = false;
+    dismissOnlyEditorTapUntil = Date.now() + 80;
+    if (isTargetInEditorTextArea(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressNextTableClick = false;
+      blurEditorWithoutSelection();
+    }
+    setTimeout(() => {
+      if (!dismissOnlyEditorTap && Date.now() >= dismissOnlyEditorTapUntil && !activeTableCellRef && !selectedTableRange && !editingTableCellRef) {
+        releaseEditorKeyboardSuppression();
+      }
+    }, 100);
   }, true);
   if ($("fmtRulerToggle")) {
     $("fmtRulerToggle").addEventListener("mousedown", e => e.preventDefault());
@@ -19519,6 +19653,11 @@ document.addEventListener("DOMContentLoaded", () => {
           closeRibbonDropdown();
         } else if (isEditorFindOpen()) {
           closeEditorFind(true);
+        } else if (activeTableCellRef || selectedTableRange || editingTableCellRef) {
+          exitTableCellEditMode(true);
+          clearTableSelection(true);
+          syncFormatToolbarState();
+          editorCount();
         } else {
           discardAndCloseEditor();
         }
@@ -20087,4 +20226,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v113
+// v114
