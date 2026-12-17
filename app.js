@@ -3656,6 +3656,106 @@ function createEmptyTableCell(wrap = true) {
   return { text: "", align: "left", valign: "top", wrap: Boolean(wrap), colspan: 1, rowspan: 1, runs: [] };
 }
 
+function normalizeColWidths(raw, colCount) {
+  const n = Math.max(1, Math.min(12, Math.floor(Number(colCount) || 1)));
+  if (!Array.isArray(raw) || raw.length !== n) return null;
+  const parsed = [];
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const v = Number(raw[i]);
+    if (!Number.isFinite(v) || v <= 0) return null;
+    parsed.push(v);
+    sum += v;
+  }
+  if (sum <= 0) return null;
+  const minPct = Math.min(6, 100 / (n * 2));
+  const scaled = parsed.map(v => Math.max(minPct, (v / sum) * 100));
+  const s2 = scaled.reduce((a, b) => a + b, 0);
+  const rounded = [];
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === n - 1) {
+      rounded.push(Math.max(minPct, Math.round((100 - acc) * 100) / 100));
+    } else {
+      const r = Math.round(((scaled[i] / s2) * 100) * 100) / 100;
+      rounded.push(r);
+      acc += r;
+    }
+  }
+  return rounded;
+}
+
+function getEffectiveColWidths(table, colCount) {
+  const n = Math.max(1, Math.min(12, Math.floor(Number(colCount) || 1)));
+  const norm = normalizeColWidths(table && table.colWidths, n);
+  if (norm) return norm;
+  const out = [];
+  let acc = 0;
+  const each = Math.round((100 / n) * 100) / 100;
+  for (let i = 0; i < n; i++) {
+    if (i === n - 1) out.push(Math.round((100 - acc) * 100) / 100);
+    else { out.push(each); acc += each; }
+  }
+  return out;
+}
+
+function normalizeRowHeights(raw, rowCount) {
+  const n = Math.max(1, Math.min(30, Math.floor(Number(rowCount) || 1)));
+  if (!Array.isArray(raw)) return null;
+  const out = new Array(n).fill(null);
+  let hasAny = false;
+  for (let i = 0; i < n && i < raw.length; i++) {
+    const v = raw[i];
+    if (v === null || v === undefined || v === "") continue;
+    const num = Number(v);
+    if (Number.isFinite(num) && num >= 14) {
+      out[i] = Math.max(16, Math.min(600, Math.round(num * 10) / 10));
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : null;
+}
+
+function buildTableGrid(table) {
+  const rows = (table && Array.isArray(table.rows) && table.rows.length) ? table.rows : [];
+  const rowCount = rows.length;
+  const grid = Array.from({ length: rowCount }, () => []);
+  const entries = [];
+  let maxCols = 0;
+
+  for (let r = 0; r < rowCount; r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    let cCursor = 0;
+    for (let ci = 0; ci < row.length; ci++) {
+      while (grid[r][cCursor]) cCursor++;
+      const cell = row[ci];
+      if (!cell) continue;
+      const cs = Math.max(1, Math.min(12, Math.floor(Number(cell.colspan) || 1)));
+      const rs = Math.max(1, Math.min(rowCount - r, Math.floor(Number(cell.rowspan) || 1)));
+      cell.colspan = cs;
+      cell.rowspan = rs;
+      const entry = {
+        cell,
+        rowIdx: r,
+        cellIdx: ci,
+        r0: r,
+        c0: cCursor,
+        r1: r + rs - 1,
+        c1: cCursor + cs - 1
+      };
+      entries.push(entry);
+      for (let rr = r; rr <= entry.r1; rr++) {
+        for (let cc = cCursor; cc <= entry.c1; cc++) {
+          grid[rr][cc] = entry;
+        }
+      }
+      if (entry.c1 + 1 > maxCols) maxCols = entry.c1 + 1;
+      cCursor += cs;
+    }
+  }
+  return { grid, rowCount, colCount: Math.max(1, maxCols), entries };
+}
+
 function normalizeTableItem(raw) {
   const defaultWrap = (raw && typeof raw.wrap === "boolean") ? raw.wrap : true;
   const srcRows = (raw && Array.isArray(raw.rows) && raw.rows.length) ? raw.rows : [[createEmptyTableCell(defaultWrap)]];
@@ -3669,9 +3769,12 @@ function normalizeTableItem(raw) {
     rows.push(normRow);
   }
   if (!rows.length || !rows.some(r => r.length > 0)) {
-    return { type: "table", wrap: defaultWrap, rows: [[createEmptyTableCell(defaultWrap)]] };
+    return { type: "table", wrap: defaultWrap, rows: [[createEmptyTableCell(defaultWrap)]], colWidths: null, rowHeights: null };
   }
-  return { type: "table", wrap: defaultWrap, rows };
+  const g = buildTableGrid({ rows });
+  const colWidths = normalizeColWidths(raw && raw.colWidths, g.colCount);
+  const rowHeights = normalizeRowHeights(raw && raw.rowHeights, rows.length);
+  return { type: "table", wrap: defaultWrap, rows, colWidths, rowHeights };
 }
 
 function cloneTableItem(tbl) {
@@ -3679,6 +3782,8 @@ function cloneTableItem(tbl) {
   return {
     type: "table",
     wrap: norm.wrap,
+    colWidths: norm.colWidths ? norm.colWidths.slice() : null,
+    rowHeights: norm.rowHeights ? norm.rowHeights.slice() : null,
     rows: norm.rows.map(row => row.map(cell => ({
       text: cell.text,
       align: cell.align,
@@ -3709,45 +3814,7 @@ function createTableItem(rowCount, colCount, wrap = true) {
     }
     rows.push(row);
   }
-  return { type: "table", wrap: Boolean(wrap), rows };
-}
-
-function buildTableGrid(table) {
-  const norm = normalizeTableItem(table);
-  const rowCount = norm.rows.length;
-  const grid = Array.from({ length: rowCount }, () => []);
-  const entries = [];
-  let maxCols = 0;
-
-  for (let r = 0; r < rowCount; r++) {
-    const row = norm.rows[r];
-    let cCursor = 0;
-    for (let ci = 0; ci < row.length; ci++) {
-      while (grid[r][cCursor]) cCursor++;
-      const cell = row[ci];
-      const cs = Math.max(1, cell.colspan);
-      const rs = Math.max(1, Math.min(rowCount - r, cell.rowspan));
-      cell.rowspan = rs;
-      const entry = {
-        cell,
-        rowIdx: r,
-        cellIdx: ci,
-        r0: r,
-        c0: cCursor,
-        r1: r + rs - 1,
-        c1: cCursor + cs - 1
-      };
-      entries.push(entry);
-      for (let rr = r; rr <= entry.r1; rr++) {
-        for (let cc = cCursor; cc <= entry.c1; cc++) {
-          grid[rr][cc] = entry;
-        }
-      }
-      if (entry.c1 + 1 > maxCols) maxCols = entry.c1 + 1;
-      cCursor += cs;
-    }
-  }
-  return { grid, rowCount, colCount: Math.max(1, maxCols), entries };
+  return { type: "table", wrap: Boolean(wrap), rows, colWidths: null, rowHeights: null };
 }
 
 function tableHasNoWrapCell(table) {
@@ -4023,7 +4090,9 @@ function serializeRichDocKey(doc) {
         const rParts = it.rows.map(row => row.map(c =>
           `${c.colspan}x${c.rowspan}:${c.align}:${c.valign}:${c.wrap ? 1 : 0}:${c.text.length}:${c.runs.map(r => `${r.start}-${r.end}-${r.bold?1:0}${r.italic?1:0}${r.underline||""}${r.size||""}`).join(".")}`
         ).join(","));
-        parts.push(`T[${it.wrap ? 1 : 0}](${rParts.join("/")})`);
+        const cwS = Array.isArray(it.colWidths) ? it.colWidths.join(",") : "";
+        const rhS = Array.isArray(it.rowHeights) ? it.rowHeights.map(v => v || "").join(",") : "";
+        parts.push(`T[${it.wrap ? 1 : 0}|${cwS}|${rhS}](${rParts.join("/")})`);
       }
     }
     tStr = "|" + parts.join("~");
@@ -4268,11 +4337,41 @@ function collectEditorBlockEntries() {
   const walkTableElement = tableEl => {
     curEntry = null;
     const tblIdx = nextItemIdx++;
+    let tableColWidths = null;
+    if (tableEl.dataset && tableEl.dataset.colWidths) {
+      const parsedW = tableEl.dataset.colWidths.split(",").map(Number);
+      if (parsedW.length && parsedW.every(v => Number.isFinite(v) && v > 0)) tableColWidths = parsedW;
+    }
     const trs = tableEl.querySelectorAll(":scope > tbody > tr, :scope > tr");
     for (let ri = 0; ri < trs.length; ri++) {
-      const tds = trs[ri].querySelectorAll(":scope > td, :scope > th");
-      for (let ci = 0; ci < tds.length; ci++) {
-        walkCellElement(tds[ci], tblIdx, ri, ci, ci === tds.length - 1);
+      const tr = trs[ri];
+      const rawH = tr.dataset && tr.dataset.rowH ? Number(tr.dataset.rowH) : null;
+      const rowHeight = (Number.isFinite(rawH) && rawH >= 14) ? rawH : null;
+      const tds = tr.querySelectorAll(":scope > td, :scope > th");
+      if (!tds.length) {
+        entries.push({
+          kind: "cell-empty-row",
+          itemIdx: tblIdx,
+          rowIdx: ri,
+          cellIdx: -1,
+          tableEl,
+          el: tr,
+          align: "left",
+          segments: [],
+          tableColWidths,
+          rowHeight,
+          sep: "\n"
+        });
+      } else {
+        const beforeCount = entries.length;
+        for (let ci = 0; ci < tds.length; ci++) {
+          walkCellElement(tds[ci], tblIdx, ri, ci, ci === tds.length - 1);
+        }
+        for (let k = beforeCount; k < entries.length; k++) {
+          entries[k].tableEl = tableEl;
+          entries[k].tableColWidths = tableColWidths;
+          entries[k].rowHeight = rowHeight;
+        }
       }
     }
   };
@@ -4372,7 +4471,7 @@ function extractEditorRichDoc() {
   const entries = collectEditorBlockEntries();
   let hasStruct = false;
   for (let i = 0; i < entries.length; i++) {
-    if (entries[i].kind === "cell-line" || entries[i].kind === "pagebreak") {
+    if (entries[i].kind === "cell-line" || entries[i].kind === "cell-empty-row" || entries[i].kind === "pagebreak") {
       hasStruct = true;
       break;
     }
@@ -4421,7 +4520,7 @@ function extractEditorRichDoc() {
       i++;
       continue;
     }
-    if (e.kind !== "cell-line") {
+    if (e.kind !== "cell-line" && e.kind !== "cell-empty-row") {
       let pText = "";
       const localRuns = [];
       let localOff = 0;
@@ -4450,32 +4549,40 @@ function extractEditorRichDoc() {
       continue;
     }
 
-    // Collect all cell-lines belonging to this table (same e.itemIdx)
+    // Collect all cell-lines & empty spanned rows belonging to this table (same e.itemIdx)
     const tblId = e.itemIdx;
     const rowsMap = new Map();
+    const rowHMap = new Map();
+    let tableColWidths = e.tableColWidths || null;
     let anyWrapFalse = false;
-    while (i < entries.length && entries[i].kind === "cell-line" && entries[i].itemIdx === tblId) {
+    while (i < entries.length && (entries[i].kind === "cell-line" || entries[i].kind === "cell-empty-row") && entries[i].itemIdx === tblId) {
       const ce = entries[i];
+      if (!tableColWidths && ce.tableColWidths) tableColWidths = ce.tableColWidths;
       if (!rowsMap.has(ce.rowIdx)) rowsMap.set(ce.rowIdx, new Map());
-      const rMap = rowsMap.get(ce.rowIdx);
-      if (!rMap.has(ce.cellIdx)) {
-        rMap.set(ce.cellIdx, {
-          lines: [],
-          align: ce.align,
-          valign: ce.valign,
-          wrap: ce.wrap,
-          colspan: ce.colspan,
-          rowspan: ce.rowspan
-        });
+      if (ce.rowHeight && !rowHMap.has(ce.rowIdx)) rowHMap.set(ce.rowIdx, ce.rowHeight);
+      if (ce.kind === "cell-line") {
+        const rMap = rowsMap.get(ce.rowIdx);
+        if (!rMap.has(ce.cellIdx)) {
+          rMap.set(ce.cellIdx, {
+            lines: [],
+            align: ce.align,
+            valign: ce.valign,
+            wrap: ce.wrap,
+            colspan: ce.colspan,
+            rowspan: ce.rowspan
+          });
+        }
+        if (ce.wrap === false) anyWrapFalse = true;
+        rMap.get(ce.cellIdx).lines.push(ce);
       }
-      if (ce.wrap === false) anyWrapFalse = true;
-      rMap.get(ce.cellIdx).lines.push(ce);
       i++;
     }
     const rowKeys = Array.from(rowsMap.keys()).sort((a, b) => a - b);
     const rows = [];
+    const rowHeights = [];
     for (let rk = 0; rk < rowKeys.length; rk++) {
-      const rMap = rowsMap.get(rowKeys[rk]);
+      const rKey = rowKeys[rk];
+      const rMap = rowsMap.get(rKey);
       const cellKeys = Array.from(rMap.keys()).sort((a, b) => a - b);
       const rowCells = [];
       for (let ck = 0; ck < cellKeys.length; ck++) {
@@ -4516,8 +4623,9 @@ function extractEditorRichDoc() {
         }));
       }
       rows.push(rowCells);
+      rowHeights.push(rowHMap.get(rKey) || null);
     }
-    items.push({ type: "table", wrap: !anyWrapFalse, rows });
+    items.push(normalizeTableItem({ type: "table", wrap: !anyWrapFalse, rows, colWidths: tableColWidths, rowHeights }));
   }
   return itemsToDoc(items, editorMargins);
 }
@@ -4838,11 +4946,30 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
 
       const tbl = document.createElement("table");
       tbl.className = "ed-table";
+      tbl.dataset.ii = String(ii);
       if (tableHasNoWrapCell(it)) tbl.dataset.hasNowrap = "1";
+
+      const gInfo = buildTableGrid(it);
+      const effCols = getEffectiveColWidths(it, gInfo.colCount);
+      if (it.colWidths) tbl.dataset.colWidths = effCols.join(",");
+      const colgroup = document.createElement("colgroup");
+      for (let c = 0; c < gInfo.colCount; c++) {
+        const col = document.createElement("col");
+        col.style.width = `${effCols[c]}%`;
+        colgroup.appendChild(col);
+      }
+      tbl.appendChild(colgroup);
 
       const tbody = document.createElement("tbody");
       for (let ri = 0; ri < it.rows.length; ri++) {
         const tr = document.createElement("tr");
+        tr.className = "ed-tr";
+        tr.dataset.ri = String(ri);
+        const rh = (Array.isArray(it.rowHeights) && it.rowHeights[ri]) ? it.rowHeights[ri] : null;
+        if (rh) {
+          tr.dataset.rowH = String(rh);
+          tr.style.height = `calc(var(--ed-pt-scale, 1.3333px) * ${rh})`;
+        }
         const row = it.rows[ri];
         for (let ci = 0; ci < row.length; ci++) {
           const cell = row[ci];
@@ -4882,6 +5009,11 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       }
       tbl.appendChild(tbody);
       wrapDiv.appendChild(tbl);
+      const handlesEl = document.createElement("div");
+      handlesEl.className = "ed-tbl-handles";
+      handlesEl.setAttribute("contenteditable", "false");
+      handlesEl.setAttribute("aria-hidden", "true");
+      wrapDiv.appendChild(handlesEl);
       frag.appendChild(wrapDiv);
       continue;
     }
@@ -4926,6 +5058,7 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
   ed.classList.toggle("is-empty", norm.text.length === 0 && !docHasStructuredItems(norm));
   applyActiveTableCellVisuals();
   scheduleEditorRulerSync();
+  scheduleTableHandlesSync();
 }
 
 function spliceLocalTextAndRuns(text, runs, localS, localE, rep, explicitStyle = null) {
@@ -5388,12 +5521,33 @@ function findTdElementFromNode(node) {
 }
 
 function readTdRef(tdEl) {
-  if (!tdEl || !tdEl.dataset) return null;
+  const ed = $("fullEditor");
+  if (!ed || !tdEl) return null;
+  const entries = collectEditorBlockEntries();
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.kind === "cell-line" && e.tdEl === tdEl) {
+      return { itemIdx: e.itemIdx, rowIdx: e.rowIdx, cellIdx: e.cellIdx };
+    }
+  }
+  if (!tdEl.dataset) return null;
   const ii = parseInt(tdEl.dataset.ii, 10);
   const ri = parseInt(tdEl.dataset.ri, 10);
   const ci = parseInt(tdEl.dataset.ci, 10);
   if (!Number.isFinite(ii) || !Number.isFinite(ri) || !Number.isFinite(ci)) return null;
   return { itemIdx: ii, rowIdx: ri, cellIdx: ci };
+}
+
+function findTdElementByRef(itemIdx, rowIdx, cellIdx, entriesOverride = null) {
+  const entries = entriesOverride || collectEditorBlockEntries();
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.kind === "cell-line" && e.itemIdx === itemIdx && e.rowIdx === rowIdx && e.cellIdx === cellIdx) {
+      return e.tdEl;
+    }
+  }
+  const ed = $("fullEditor");
+  return ed ? ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${rowIdx}"][data-ci="${cellIdx}"]`) : null;
 }
 
 function clearTableSelection(clearActive = false) {
@@ -5495,8 +5649,9 @@ function applyActiveTableCellVisuals() {
     el.classList.remove("ed-td-active", "ed-td-selected");
   });
   if (!activeTableCellRef) return;
+  const entries = collectEditorBlockEntries();
   const { itemIdx, rowIdx, cellIdx } = activeTableCellRef;
-  const activeTd = ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${rowIdx}"][data-ci="${cellIdx}"]`);
+  const activeTd = findTdElementByRef(itemIdx, rowIdx, cellIdx, entries);
   if (activeTd) activeTd.classList.add("ed-td-active");
 
   if (selectedTableRange && selectedTableRange.itemIdx === itemIdx) {
@@ -5509,7 +5664,7 @@ function applyActiveTableCellVisuals() {
     const selList = g.entries.filter(e => e.r0 >= rect.r1 && e.r1 <= rect.r2 && e.c0 >= rect.c1 && e.c1 <= rect.c2);
     if (selList.length > 1) {
       selList.forEach(en => {
-        const td = ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${en.rowIdx}"][data-ci="${en.cellIdx}"]`);
+        const td = findTdElementByRef(itemIdx, en.rowIdx, en.cellIdx, entries);
         if (td) td.classList.add("ed-td-selected");
       });
     }
@@ -5520,7 +5675,7 @@ function focusTableCell(itemIdx, rowIdx, cellIdx, atEnd = false, shouldFocus = t
   const ed = $("fullEditor");
   if (!ed) return;
   activeTableCellRef = { itemIdx, rowIdx, cellIdx };
-  const td = ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${rowIdx}"][data-ci="${cellIdx}"]`);
+  const td = findTdElementByRef(itemIdx, rowIdx, cellIdx);
   if (!td) return;
   const entries = collectEditorBlockEntries();
   const cellLines = entries.filter(e => e.tdEl === td);
@@ -5575,6 +5730,9 @@ function syncTableToolbarState(docOverride = null) {
     setAct("tblWrapCell", false);
     setAct("tblWrapAll", false);
     if ($("tblWrapCell")) $("tblWrapCell").textContent = "Wrap Cell: On";
+    if ($("tblColWidthInput")) { $("tblColWidthInput").disabled = true; $("tblColWidthInput").value = ""; }
+    if ($("tblRowHeightInput")) { $("tblRowHeightInput").disabled = true; $("tblRowHeightInput").value = ""; }
+    if ($("tblResetSizeBtn")) $("tblResetSizeBtn").disabled = true;
     return;
   }
 
@@ -5594,6 +5752,30 @@ function syncTableToolbarState(docOverride = null) {
   setAct("tblWrapCell", allWrap);
   setAct("tblWrapAll", tableAllWrap);
   if ($("tblWrapCell")) $("tblWrapCell").textContent = allWrap ? "Wrap Cell: On" : "Wrap Cell: Off";
+
+  const colWInp = $("tblColWidthInput");
+  const rowHInp = $("tblRowHeightInput");
+  const rstBtn = $("tblResetSizeBtn");
+  const effCols = getEffectiveColWidths(ctx.table, ctx.gridInfo.colCount);
+  const c0 = ctx.activeEntry.c0;
+  const r0 = ctx.activeEntry.r0;
+  if (colWInp) {
+    colWInp.disabled = ctx.gridInfo.colCount <= 1;
+    if (document.activeElement !== colWInp) {
+      colWInp.value = String(Math.round(effCols[c0] || (100 / ctx.gridInfo.colCount)));
+    }
+  }
+  if (rowHInp) {
+    rowHInp.disabled = false;
+    if (document.activeElement !== rowHInp) {
+      const rh = (Array.isArray(ctx.table.rowHeights) && ctx.table.rowHeights[r0]) ? ctx.table.rowHeights[r0] : null;
+      rowHInp.value = rh ? ptToCmDisplay(rh) : "";
+    }
+  }
+  if (rstBtn) {
+    const hasCustomSizes = Boolean(ctx.table.colWidths || ctx.table.rowHeights);
+    rstBtn.disabled = !hasCustomSizes;
+  }
 }
 
 function insertTableInEditor(rowCount = 3, colCount = 3) {
@@ -5755,6 +5937,9 @@ function modifyTableStructure(op) {
       if (!spannedCols.has(c)) newRow.push(createEmptyTableCell(table.wrap));
     }
     table.rows.splice(insertR, 0, newRow);
+    if (Array.isArray(table.rowHeights)) {
+      table.rowHeights.splice(insertR, 0, null);
+    }
     nextRef = { itemIdx, rowIdx: insertR, cellIdx: 0 };
     toastMsg = op === "rowAbove" ? "Row added above" : "Row added below";
   } else if (op === "rowDel") {
@@ -5783,6 +5968,10 @@ function modifyTableStructure(op) {
       table.rows[delR + 1] = nextRowGrid.map(x => x.cell);
     }
     table.rows.splice(delR, 1);
+    if (Array.isArray(table.rowHeights)) {
+      table.rowHeights.splice(delR, 1);
+      table.rowHeights = normalizeRowHeights(table.rowHeights, table.rows.length);
+    }
     const targetR = Math.min(delR, table.rows.length - 1);
     nextRef = { itemIdx, rowIdx: targetR, cellIdx: 0 };
     toastMsg = "Row deleted";
@@ -5806,6 +5995,12 @@ function modifyTableStructure(op) {
       }
       row.splice(insertIdx, 0, createEmptyTableCell(table.wrap));
     }
+    if (Array.isArray(table.colWidths) && table.colWidths.length === gridInfo.colCount) {
+      const share = 100 / (gridInfo.colCount + 1);
+      const nextW = table.colWidths.map(w => w * (1 - share / 100));
+      nextW.splice(insertC, 0, share);
+      table.colWidths = normalizeColWidths(nextW, gridInfo.colCount + 1);
+    }
     const gAfter = buildTableGrid(table);
     const landed = gAfter.grid[activeEntry.r0] && gAfter.grid[activeEntry.r0][insertC];
     nextRef = landed ? { itemIdx, rowIdx: landed.rowIdx, cellIdx: landed.cellIdx } : { itemIdx, rowIdx: 0, cellIdx: 0 };
@@ -5826,6 +6021,11 @@ function modifyTableStructure(op) {
     }
     for (let r = 0; r < table.rows.length; r++) {
       table.rows[r] = table.rows[r].filter(c => !toRemove.has(c));
+    }
+    if (Array.isArray(table.colWidths) && table.colWidths.length === gridInfo.colCount) {
+      const nextW = table.colWidths.slice();
+      nextW.splice(delC, 1);
+      table.colWidths = normalizeColWidths(nextW, Math.max(1, gridInfo.colCount - 1));
     }
     nextRef = { itemIdx, rowIdx: Math.min(activeEntry.r0, table.rows.length - 1), cellIdx: 0 };
     toastMsg = "Column deleted";
@@ -6093,6 +6293,427 @@ function handleTableKeydown(event) {
     }
   }
   return false;
+}
+
+// =========================================================================
+// Interactive Table Column & Row Resize Engine (Drag Borders + Menu Inputs)
+// =========================================================================
+let tableHandlesSyncRaf = null;
+let activeTableResizeDrag = null;
+let suppressNextTableClick = false;
+
+function scheduleTableHandlesSync() {
+  if (typeof requestAnimationFrame !== "function") {
+    syncAllTableResizeHandles();
+    return;
+  }
+  if (tableHandlesSyncRaf !== null) cancelAnimationFrame(tableHandlesSyncRaf);
+  tableHandlesSyncRaf = requestAnimationFrame(() => {
+    tableHandlesSyncRaf = null;
+    syncAllTableResizeHandles();
+  });
+}
+
+function getEditorTablePtScale() {
+  const ed = $("fullEditor");
+  if (ed) {
+    const raw = parseFloat(ed.style.getPropertyValue("--ed-pt-scale"));
+    if (Number.isFinite(raw) && raw > 0.2) return raw;
+  }
+  return 96 / 72;
+}
+
+function commitTableSizesToModel(itemIdx, nextColWidths, nextRowHeights, toastMsg = null) {
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const doc = extractEditorRichDoc();
+  const items = docToItems(doc);
+  const tbl = items[itemIdx];
+  if (!tbl || tbl.type !== "table") return;
+  const g = buildTableGrid(tbl);
+
+  if (nextColWidths !== undefined) {
+    tbl.colWidths = nextColWidths ? normalizeColWidths(nextColWidths, g.colCount) : null;
+  }
+  if (nextRowHeights !== undefined) {
+    tbl.rowHeights = nextRowHeights ? normalizeRowHeights(nextRowHeights, g.rowCount) : null;
+  }
+
+  const nextDoc = itemsToDoc(items, doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  isProgrammaticEdit = true;
+  try {
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    syncKnownEditorState();
+    editorCount();
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+  if (toastMsg) flash(toastMsg);
+}
+
+function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
+  const ensureTip = () => {
+    let tip = wrapDiv.querySelector(".ed-tbl-resize-tip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "ed-tbl-resize-tip";
+      tip.setAttribute("contenteditable", "false");
+      tip.hidden = true;
+      wrapDiv.appendChild(tip);
+    }
+    return tip;
+  };
+
+  handle.addEventListener("dblclick", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    editorHistory.flush(() => captureEditorState());
+    commitTableSizesToModel(itemIdx, null, undefined, "Equalized column widths");
+  });
+
+  handle.addEventListener("pointerdown", e => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+
+    const tblRect = tbl.getBoundingClientRect();
+    const tblW = Math.max(120, tblRect.width);
+    const cols = Array.from(tbl.querySelectorAll(":scope > colgroup > col"));
+    let startWidths;
+    if (tbl.dataset.colWidths) {
+      const p = tbl.dataset.colWidths.split(",").map(Number);
+      startWidths = normalizeColWidths(p, colCount);
+    }
+    if (!startWidths) {
+      const rawPcts = cols.map(c => parseFloat(c.style.width) || (100 / colCount));
+      startWidths = normalizeColWidths(rawPcts, colCount) || getEffectiveColWidths(null, colCount);
+    }
+
+    editorHistory.flush(() => captureEditorState());
+    const minPct = Math.max(6, Math.min(12, Math.round((44 / tblW) * 100)));
+    const ptScale = getEditorTablePtScale();
+    const tip = ensureTip();
+    handle.classList.add("dragging");
+    wrapDiv.classList.add("tbl-resizing");
+
+    activeTableResizeDrag = {
+      kind: "col",
+      pointerId: e.pointerId,
+      itemIdx,
+      colIdx,
+      startX: e.clientX,
+      tblW,
+      startWidths,
+      liveWidths: startWidths.slice(),
+      minPct,
+      cols,
+      ptScale,
+      tip,
+      changed: false
+    };
+
+    const showColTip = widths => {
+      let leftPct = 0;
+      for (let i = 0; i <= colIdx; i++) leftPct += widths[i];
+      const leftPx = (leftPct / 100) * tblW;
+      handle.style.left = `${leftPx.toFixed(1)}px`;
+      const cm = ((widths[colIdx] / 100) * tblW) / (ptScale * PT_PER_CM);
+      tip.hidden = false;
+      tip.textContent = `Col ${colIdx + 1}: ${cm.toFixed(1)} cm (${Math.round(widths[colIdx])}%)`;
+      tip.style.left = `${Math.max(4, Math.min(tblW - 125, leftPx - 54)).toFixed(1)}px`;
+      tip.style.top = "4px";
+    };
+    showColTip(startWidths);
+
+    const onMove = ev => {
+      if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
+      ev.preventDefault();
+      const d = activeTableResizeDrag;
+      const deltaPct = ((ev.clientX - d.startX) / d.tblW) * 100;
+      const pairSum = d.startWidths[d.colIdx] + d.startWidths[d.colIdx + 1];
+      const clampedLeft = Math.max(d.minPct, Math.min(pairSum - d.minPct, d.startWidths[d.colIdx] + deltaPct));
+      const newLeft = Math.round(clampedLeft * 100) / 100;
+      const newRight = Math.round((pairSum - newLeft) * 100) / 100;
+      const next = d.startWidths.slice();
+      next[d.colIdx] = newLeft;
+      next[d.colIdx + 1] = newRight;
+      d.liveWidths = next;
+      d.changed = true;
+      for (let i = 0; i < d.cols.length && i < next.length; i++) {
+        d.cols[i].style.width = `${next[i]}%`;
+      }
+      tbl.dataset.colWidths = next.join(",");
+      showColTip(next);
+    };
+
+    const onUp = ev => {
+      if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
+      const d = activeTableResizeDrag;
+      activeTableResizeDrag = null;
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      try { handle.releasePointerCapture(ev.pointerId); } catch (err) {}
+      handle.classList.remove("dragging");
+      wrapDiv.classList.remove("tbl-resizing");
+      d.tip.hidden = true;
+      if (d.changed) {
+        commitTableSizesToModel(d.itemIdx, d.liveWidths, undefined);
+      }
+    };
+
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  });
+}
+
+function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCount) {
+  const ensureTip = () => {
+    let tip = wrapDiv.querySelector(".ed-tbl-resize-tip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "ed-tbl-resize-tip";
+      tip.setAttribute("contenteditable", "false");
+      tip.hidden = true;
+      wrapDiv.appendChild(tip);
+    }
+    return tip;
+  };
+
+  handle.addEventListener("dblclick", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    editorHistory.flush(() => captureEditorState());
+    const doc = extractEditorRichDoc();
+    const tblModel = docHasTables(doc) ? doc.items[itemIdx] : null;
+    if (!tblModel || tblModel.type !== "table") return;
+    const nextRh = Array.isArray(tblModel.rowHeights) ? tblModel.rowHeights.slice() : new Array(rowCount).fill(null);
+    nextRh[rowIdx] = null;
+    commitTableSizesToModel(itemIdx, undefined, nextRh, `Row ${rowIdx + 1} height reset to Auto`);
+  });
+
+  handle.addEventListener("pointerdown", e => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+
+    const ptScale = getEditorTablePtScale();
+    const startHpx = Math.max(20, tr.getBoundingClientRect().height);
+    const startHpt = Math.max(16, Math.round((startHpx / ptScale) * 10) / 10);
+    const tip = ensureTip();
+    editorHistory.flush(() => captureEditorState());
+    handle.classList.add("dragging");
+    wrapDiv.classList.add("tbl-resizing");
+
+    activeTableResizeDrag = {
+      kind: "row",
+      pointerId: e.pointerId,
+      itemIdx,
+      rowIdx,
+      rowCount,
+      startY: e.clientY,
+      startHpt,
+      liveHpt: startHpt,
+      ptScale,
+      tip,
+      changed: false
+    };
+
+    const showRowTip = hPt => {
+      const yPx = tr.offsetTop + tr.offsetHeight;
+      handle.style.top = `${yPx.toFixed(1)}px`;
+      tip.hidden = false;
+      tip.textContent = `Row ${rowIdx + 1}: ${ptToCmDisplay(hPt)} cm`;
+      tip.style.left = "8px";
+      tip.style.top = `${Math.max(4, yPx - 24).toFixed(1)}px`;
+    };
+    showRowTip(startHpt);
+
+    const onMove = ev => {
+      if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
+      ev.preventDefault();
+      const d = activeTableResizeDrag;
+      const deltaPt = (ev.clientY - d.startY) / d.ptScale;
+      const nextPt = Math.max(16, Math.min(600, Math.round((d.startHpt + deltaPt) * 2) / 2));
+      d.liveHpt = nextPt;
+      d.changed = true;
+      tr.dataset.rowH = String(nextPt);
+      tr.style.height = `calc(var(--ed-pt-scale, 1.3333px) * ${nextPt})`;
+      showRowTip(nextPt);
+    };
+
+    const onUp = ev => {
+      if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
+      const d = activeTableResizeDrag;
+      activeTableResizeDrag = null;
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      try { handle.releasePointerCapture(ev.pointerId); } catch (err) {}
+      handle.classList.remove("dragging");
+      wrapDiv.classList.remove("tbl-resizing");
+      d.tip.hidden = true;
+      if (d.changed) {
+        const doc = extractEditorRichDoc();
+        const tblModel = docHasTables(doc) ? doc.items[d.itemIdx] : null;
+        const nextRh = (tblModel && Array.isArray(tblModel.rowHeights))
+          ? tblModel.rowHeights.slice()
+          : new Array(d.rowCount).fill(null);
+        while (nextRh.length < d.rowCount) nextRh.push(null);
+        nextRh[d.rowIdx] = d.liveHpt;
+        commitTableSizesToModel(d.itemIdx, undefined, nextRh);
+      }
+    };
+
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  });
+}
+
+function syncAllTableResizeHandles() {
+  if (activeTableResizeDrag) return;
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const wraps = ed.querySelectorAll(".ed-table-wrap");
+  if (!wraps.length) return;
+
+  const entries = collectEditorBlockEntries();
+  const docForGrid = extractEditorRichDoc();
+
+  wraps.forEach(wrapDiv => {
+    const tbl = wrapDiv.querySelector("table.ed-table");
+    const handlesEl = wrapDiv.querySelector(".ed-tbl-handles");
+    if (!tbl || !handlesEl) return;
+
+    // Resolve live itemIdx from DOM entries so inserting lines above the table never stales handles
+    let itemIdx = parseInt(wrapDiv.dataset.ii || tbl.dataset.ii || "0", 10);
+    for (let ei = 0; ei < entries.length; ei++) {
+      if (entries[ei].tableEl === tbl) {
+        itemIdx = entries[ei].itemIdx;
+        break;
+      }
+    }
+
+    const tblW = tbl.offsetWidth;
+    const tblH = tbl.offsetHeight;
+    if (tblW <= 10 || tblH <= 10) return;
+
+    handlesEl.style.left = `${tbl.offsetLeft}px`;
+    handlesEl.style.top = `${tbl.offsetTop}px`;
+    handlesEl.style.width = `${tblW}px`;
+    handlesEl.style.height = `${tblH}px`;
+    handlesEl.textContent = "";
+
+    const cols = Array.from(tbl.querySelectorAll(":scope > colgroup > col"));
+    const colCount = cols.length;
+    if (colCount > 1) {
+      let widths;
+      if (tbl.dataset.colWidths) {
+        widths = normalizeColWidths(tbl.dataset.colWidths.split(",").map(Number), colCount);
+      }
+      if (!widths) {
+        widths = normalizeColWidths(cols.map(c => parseFloat(c.style.width) || (100 / colCount)), colCount)
+          || getEffectiveColWidths(null, colCount);
+      }
+      const tblRect = tbl.getBoundingClientRect();
+      const edgePxByCol = new Array(colCount - 1).fill(null);
+      const tblModel = docHasTables(docForGrid) ? docForGrid.items[itemIdx] : null;
+      if (tblModel && tblModel.type === "table") {
+        const gLive = buildTableGrid(tblModel);
+        for (let ei = 0; ei < gLive.entries.length; ei++) {
+          const en = gLive.entries[ei];
+          if (en.c1 < colCount - 1 && edgePxByCol[en.c1] === null) {
+            const tdEl = findTdElementByRef(itemIdx, en.rowIdx, en.cellIdx, entries);
+            if (tdEl) {
+              const tdRect = tdEl.getBoundingClientRect();
+              if (tdRect.width > 0) edgePxByCol[en.c1] = tdRect.right - tblRect.left;
+            }
+          }
+        }
+      }
+      let cumPct = 0;
+      for (let c = 0; c < colCount - 1; c++) {
+        cumPct += widths[c];
+        const leftPx = edgePxByCol[c] !== null ? edgePxByCol[c] : ((cumPct / 100) * tblW);
+        const bar = document.createElement("div");
+        bar.className = "ed-col-resizer";
+        bar.style.left = `${leftPx.toFixed(1)}px`;
+        bar.style.height = `${tblH}px`;
+        bar.title = "Drag to resize column · Double-click to equalize";
+        bindColResizerHandle(bar, wrapDiv, tbl, itemIdx, c, colCount);
+        handlesEl.appendChild(bar);
+      }
+    }
+
+    const trs = Array.from(tbl.querySelectorAll(":scope > tbody > tr, :scope > tr"));
+    for (let r = 0; r < trs.length; r++) {
+      const tr = trs[r];
+      const y = tr.offsetTop + tr.offsetHeight;
+      if (y <= 0) continue;
+      const bar = document.createElement("div");
+      bar.className = "ed-row-resizer";
+      bar.style.top = `${y.toFixed(1)}px`;
+      bar.style.width = `${tblW}px`;
+      bar.title = "Drag to resize row · Double-click to reset auto height";
+      bindRowResizerHandle(bar, wrapDiv, tbl, tr, itemIdx, r, trs.length);
+      handlesEl.appendChild(bar);
+    }
+  });
+}
+
+function applyActiveTableColWidthPercent(pct) {
+  const ctx = getActiveTableContext();
+  if (!ctx || ctx.gridInfo.colCount <= 1) return;
+  const n = ctx.gridInfo.colCount;
+  const c0 = ctx.activeEntry.c0;
+  const clamped = Math.max(8, Math.min(92, Math.round(Number(pct) * 100) / 100));
+  if (!Number.isFinite(clamped)) return;
+  const cur = getEffectiveColWidths(ctx.table, n).slice();
+  const otherSum = cur.reduce((acc, v, i) => (i === c0 ? acc : acc + v), 0);
+  const targetOther = 100 - clamped;
+  const next = cur.map((v, i) => {
+    if (i === c0) return clamped;
+    if (otherSum > 0) return (v / otherSum) * targetOther;
+    return targetOther / (n - 1);
+  });
+  editorHistory.flush(() => captureEditorState());
+  commitTableSizesToModel(ctx.itemIdx, next, undefined);
+}
+
+function applyActiveTableRowHeightCm(cmVal) {
+  const ctx = getActiveTableContext();
+  if (!ctx) return;
+  const r0 = ctx.activeEntry.r0;
+  const nextRh = Array.isArray(ctx.table.rowHeights)
+    ? ctx.table.rowHeights.slice()
+    : new Array(ctx.gridInfo.rowCount).fill(null);
+  while (nextRh.length < ctx.gridInfo.rowCount) nextRh.push(null);
+
+  if (cmVal === "" || cmVal === null || cmVal === undefined) {
+    nextRh[r0] = null;
+  } else {
+    const cm = parseFloat(cmVal);
+    if (!Number.isFinite(cm) || cm < 0.5) return;
+    nextRh[r0] = Math.max(16, Math.min(600, Math.round(cm * PT_PER_CM * 10) / 10));
+  }
+  editorHistory.flush(() => captureEditorState());
+  commitTableSizesToModel(ctx.itemIdx, undefined, nextRh);
+}
+
+function resetActiveTableSizes() {
+  const ctx = getActiveTableContext();
+  if (!ctx) return;
+  editorHistory.flush(() => captureEditorState());
+  commitTableSizesToModel(ctx.itemIdx, null, null, "Table column widths & row heights reset");
 }
 
 // =========================================================================
@@ -6945,7 +7566,13 @@ function convertRichDocScript(doc, fromField, latinSpans) {
           }
           outRows.push(outRow);
         }
-        outItems.push({ type: "table", wrap: it.wrap, rows: outRows });
+        outItems.push({
+          type: "table",
+          wrap: it.wrap,
+          colWidths: it.colWidths ? it.colWidths.slice() : null,
+          rowHeights: it.rowHeights ? it.rowHeights.slice() : null,
+          rows: outRows
+        });
       } else {
         const pr = map.pRanges[ii];
         const locLat = pr ? extractLocalLatin(pr.start, pr.end) : [];
@@ -7108,7 +7735,14 @@ function buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc) {
           }
           rows.push(pdfRow);
         }
-        pdfItems.push({ type: "table", wrap: it.wrap, hasNowrap: tableHasNoWrapCell(it), rows });
+        pdfItems.push({
+          type: "table",
+          wrap: it.wrap,
+          hasNowrap: tableHasNoWrapCell(it),
+          colWidths: it.colWidths ? it.colWidths.slice() : null,
+          rowHeights: it.rowHeights ? it.rowHeights.slice() : null,
+          rows
+        });
       } else {
         const pr = map.pRanges[ii];
         const blk = normalizeBlockMeta(it);
@@ -7239,6 +7873,10 @@ function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans, options = {}) {
       if (it.type === "table") {
         const hasNoWrap = tableHasNoWrapCell(it);
         const tLayout = hasNoWrap ? "auto" : "fixed";
+        const cgHtml = Array.isArray(it.colWidths)
+          ? `<colgroup>${it.colWidths.map(w => `<col style="width:${w}%;">`).join("")}</colgroup>`
+          : "";
+        const cwAttr = Array.isArray(it.colWidths) ? ` data-col-widths="${it.colWidths.join(",")}"` : "";
         const rowHtmls = [];
         for (let ri = 0; ri < it.rows.length; ri++) {
           const row = it.rows[ri];
@@ -7278,9 +7916,11 @@ function buildRichHtmlForEditorDoc(doc, isLegacy, latinSpans, options = {}) {
             if (cell.rowspan > 1) tdAttrs.push(`rowspan="${cell.rowspan}"`);
             tdHtmls.push(`<td ${tdAttrs.join(" ")}>${lineHtmls.join("<br>")}</td>`);
           }
-          rowHtmls.push(`<tr>${tdHtmls.join("")}</tr>`);
+          const rh = (Array.isArray(it.rowHeights) && it.rowHeights[ri]) ? it.rowHeights[ri] : null;
+          const trAttr = rh ? ` data-row-h="${rh}" style="height:${rh}pt;"` : "";
+          rowHtmls.push(`<tr${trAttr}>${tdHtmls.join("")}</tr>`);
         }
-        htmlParts.push(`<table style="width:100%;border-collapse:collapse;table-layout:${tLayout};margin:4pt 0;" data-wrap="${it.wrap ? "1" : "0"}"><tbody>${rowHtmls.join("")}</tbody></table>`);
+        htmlParts.push(`<table style="width:100%;border-collapse:collapse;table-layout:${tLayout};margin:4pt 0;" data-wrap="${it.wrap ? "1" : "0"}"${cwAttr}>${cgHtml}<tbody>${rowHtmls.join("")}</tbody></table>`);
         continue;
       }
 
@@ -7423,12 +8063,29 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
   };
 
   const parseHtmlTableNode = tableEl => {
+    let colWidths = null;
+    if (tableEl.dataset && tableEl.dataset.colWidths) {
+      colWidths = tableEl.dataset.colWidths.split(",").map(Number);
+    } else {
+      const colEls = tableEl.querySelectorAll(":scope > colgroup > col");
+      if (colEls.length) {
+        const ws = Array.from(colEls).map(c => parseFloat(c.style && c.style.width) || 0);
+        if (ws.every(v => v > 0)) colWidths = ws;
+      }
+    }
     const trs = tableEl.querySelectorAll(":scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr");
     const rows = [];
+    const rowHeights = [];
     let anyNoWrap = false;
     for (let ri = 0; ri < trs.length; ri++) {
-      const tds = trs[ri].querySelectorAll(":scope > td, :scope > th");
-      if (!tds.length) continue;
+      const tr = trs[ri];
+      const rhRaw = (tr.dataset && tr.dataset.rowH) ? Number(tr.dataset.rowH) : (tr.style && tr.style.height ? parseCssPtValue(tr.style.height) : null);
+      const tds = tr.querySelectorAll(":scope > td, :scope > th");
+      if (!tds.length) {
+        rows.push([]);
+        rowHeights.push(rhRaw && rhRaw >= 14 ? rhRaw : null);
+        continue;
+      }
       const rowCells = [];
       for (let ci = 0; ci < tds.length; ci++) {
         const td = tds[ci];
@@ -7485,10 +8142,13 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
         const cellText = lTexts.join("\n");
         rowCells.push(normalizeTableCell({ text: cellText, align, valign, wrap, colspan, rowspan, runs: cRuns }));
       }
-      if (rowCells.length) rows.push(rowCells);
+      if (rowCells.length) {
+        rows.push(rowCells);
+        rowHeights.push(rhRaw && rhRaw >= 14 ? rhRaw : null);
+      }
     }
     if (!rows.length) return null;
-    return { type: "table", wrap: !anyNoWrap, rows };
+    return normalizeTableItem({ type: "table", wrap: !anyNoWrap, rows, colWidths, rowHeights });
   };
 
   const outItems = [];
@@ -8904,6 +9564,7 @@ function applyEditorFontSize(sizeKey, save = true) {
   );
   syncMarginControlsUI();
   scheduleEditorRulerSync(true);
+  scheduleTableHandlesSync();
   if (isEditorFindOpen() && editorFindMatches.length > 0) {
     renderEditorFindHighlights();
   }
@@ -10270,12 +10931,14 @@ function buildDocxParagraphXml(text, globalStart, runs, cleanLatin, blk, isLegac
 
 function buildDocxTableXml(tableItem, cellRanges, startCellIdx, globalRuns, cleanLatin, isLegacy, contentWidthTwips) {
   const g = buildTableGrid(tableItem);
-  const colW = Math.max(400, Math.floor(contentWidthTwips / g.colCount));
+  const effPcts = getEffectiveColWidths(tableItem, g.colCount);
+  const colTwips = effPcts.map(p => Math.max(360, Math.round((p / 100) * contentWidthTwips)));
+  const colW = colTwips[0] || Math.max(400, Math.floor(contentWidthTwips / g.colCount));
   const hasNoWrap = tableHasNoWrapCell(tableItem);
 
   let gridColsXml = "";
   for (let c = 0; c < g.colCount; c++) {
-    gridColsXml += `<w:gridCol w:w="${colW}"/>`;
+    gridColsXml += `<w:gridCol w:w="${colTwips[c]}"/>`;
   }
 
   const cellOffsetMap = new Map();
@@ -10302,7 +10965,9 @@ function buildDocxTableXml(tableItem, cellRanges, startCellIdx, globalRuns, clea
         continue;
       }
       const spanCols = Math.max(1, en.c1 - en.c0 + 1);
-      const cellW = colW * spanCols;
+      let cellW = 0;
+      for (let sc = en.c0; sc <= en.c1 && sc < colTwips.length; sc++) cellW += colTwips[sc];
+      if (cellW <= 0) cellW = colW * spanCols;
       const isTopRow = en.r0 === r;
       const isMergedVert = en.r1 > en.r0;
 
@@ -10337,7 +11002,9 @@ function buildDocxTableXml(tableItem, cellRanges, startCellIdx, globalRuns, clea
       cellsXml += `<w:tc><w:tcPr>${tcPr.join("")}</w:tcPr>${tcBody}</w:tc>`;
       c = en.c1 + 1;
     }
-    rowsXml += `<w:tr>${cellsXml}</w:tr>`;
+    const rhPt = (Array.isArray(tableItem.rowHeights) && tableItem.rowHeights[r]) ? tableItem.rowHeights[r] : null;
+    const trPrXml = rhPt ? `<w:trPr><w:trHeight w:val="${Math.round(rhPt * 20)}" w:hRule="atLeast"/></w:trPr>` : "";
+    rowsXml += `<w:tr>${trPrXml}${cellsXml}</w:tr>`;
   }
 
   const tblPr =
@@ -10698,12 +11365,29 @@ function parseDocxXmlToRichDoc(documentXml) {
   };
 
   const parseTable = tblEl => {
+    let colWidths = null;
+    const tblGrid = firstChild(tblEl, "tblGrid");
+    if (tblGrid) {
+      const gCols = directChildren(tblGrid, "gridCol");
+      const tws = gCols.map(gc => parseInt(getAttr(gc, "w") || "0", 10));
+      if (tws.length && tws.every(v => Number.isFinite(v) && v > 0)) {
+        colWidths = normalizeColWidths(tws, tws.length);
+      }
+    }
     const trEls = directChildren(tblEl, "tr");
     const gridTrack = [];
     const rows = [];
+    const rowHeights = [];
     let anyNoWrap = false;
 
     for (let ri = 0; ri < trEls.length; ri++) {
+      const trPr = firstChild(trEls[ri], "trPr");
+      const trH = firstChild(trPr, "trHeight");
+      let rhPt = null;
+      if (trH) {
+        const hv = parseInt(getAttr(trH, "val") || "0", 10);
+        if (Number.isFinite(hv) && hv >= 280) rhPt = Math.round((hv / 20) * 10) / 10;
+      }
       const tcEls = directChildren(trEls[ri], "tc");
       const rowCells = [];
       let colPos = 0;
@@ -10780,11 +11464,14 @@ function parseDocxXmlToRichDoc(documentXml) {
         }
         colPos += colspan;
       }
-      if (rowCells.length) rows.push(rowCells);
+      if (tcEls.length) {
+        rows.push(rowCells);
+        rowHeights.push(rhPt);
+      }
     }
 
     if (!rows.length) return null;
-    return { type: "table", wrap: !anyNoWrap, rows };
+    return normalizeTableItem({ type: "table", wrap: !anyNoWrap, rows, colWidths, rowHeights });
   };
 
   const items = [];
@@ -11213,9 +11900,21 @@ function populatePrintSurface(text, isLegacy, latinSpans, richDoc) {
         const tbl = document.createElement("table");
         tbl.className = "pdf-table";
         if (it.hasNowrap) tbl.dataset.hasNowrap = "1";
+        if (Array.isArray(it.colWidths) && it.colWidths.length) {
+          const cg = document.createElement("colgroup");
+          for (let c = 0; c < it.colWidths.length; c++) {
+            const col = document.createElement("col");
+            col.style.width = `${it.colWidths[c]}%`;
+            cg.appendChild(col);
+          }
+          tbl.appendChild(cg);
+        }
         const tbody = document.createElement("tbody");
         for (let ri = 0; ri < it.rows.length; ri++) {
           const tr = document.createElement("tr");
+          if (Array.isArray(it.rowHeights) && it.rowHeights[ri]) {
+            tr.style.height = `${it.rowHeights[ri]}pt`;
+          }
           const row = it.rows[ri];
           for (let ci = 0; ci < row.length; ci++) {
             const cell = row[ci];
@@ -13942,6 +14641,7 @@ document.addEventListener("DOMContentLoaded", () => {
     scheduleEditorCaretVisible({ center: true, delayed: true });
   });
   $("fullEditor").addEventListener("pointerdown", e => {
+    if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-tbl-resize-tip, .ed-pagebreak")) return;
     const td = findTdElementFromNode(e.target);
     if (!td) {
       if (activeTableCellRef || selectedTableRange) clearTableSelection(true);
@@ -13961,6 +14661,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const prevEn = g.entries.find(en => en.rowIdx === activeTableCellRef.rowIdx && en.cellIdx === activeTableCellRef.cellIdx);
       if (prevEn) {
         e.preventDefault();
+        suppressNextTableClick = true;
         selectedTableRange = {
           itemIdx: ref.itemIdx,
           r1: Math.min(prevEn.r0, curEn.r0),
@@ -14005,6 +14706,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       return;
     }
+    e.preventDefault();
+    suppressNextTableClick = true;
     selectedTableRange = {
       itemIdx: ref.itemIdx,
       r1: Math.min(tableDragAnchor.r0, curEn.r0),
@@ -14012,6 +14715,10 @@ document.addEventListener("DOMContentLoaded", () => {
       r2: Math.max(tableDragAnchor.r1, curEn.r1),
       c2: Math.max(tableDragAnchor.c1, curEn.c1)
     };
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+    } catch (err) {}
     applyActiveTableCellVisuals();
     syncTableToolbarState(doc);
   });
@@ -14035,8 +14742,15 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     clearPendingFormatSel();
+    if (suppressNextTableClick) {
+      suppressNextTableClick = false;
+      syncFormatToolbarState();
+      return;
+    }
     if (!preComposeEditorState) {
-      syncActiveTableCellFromSelection();
+      if (!selectedTableRange) {
+        syncActiveTableCellFromSelection();
+      }
       syncKnownEditorState();
       if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
         editorTypingFormat = null;
@@ -14180,6 +14894,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
+    if (activeTableCellRef) scheduleTableHandlesSync();
     if (upgraded || spansShifted || appliedTypingFmt) {
       editorHistory.commit(captureEditorState());
       updateUndoButtons();
@@ -14272,6 +14987,20 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   if ($("tblWrapCell")) $("tblWrapCell").addEventListener("click", () => toggleTableTextWrap("cell"));
   if ($("tblWrapAll")) $("tblWrapAll").addEventListener("click", () => toggleTableTextWrap("table"));
+  if ($("tblColWidthInput")) {
+    const applyColW = () => {
+      const v = parseFloat($("tblColWidthInput").value);
+      if (Number.isFinite(v)) applyActiveTableColWidthPercent(v);
+    };
+    $("tblColWidthInput").addEventListener("change", applyColW);
+    $("tblColWidthInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); applyColW(); } });
+  }
+  if ($("tblRowHeightInput")) {
+    const applyRowH = () => applyActiveTableRowHeightCm($("tblRowHeightInput").value.trim());
+    $("tblRowHeightInput").addEventListener("change", applyRowH);
+    $("tblRowHeightInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); applyRowH(); } });
+  }
+  if ($("tblResetSizeBtn")) $("tblResetSizeBtn").addEventListener("click", resetActiveTableSizes);
 
   // Compact Dropdown Menu Bar tabs, outside-tap dismiss, auto-close action items & Editable Ruler handles
   const ribbonTabs = Array.from(document.querySelectorAll("#editorFormatBar .ribbon-tab"));
@@ -15287,4 +16016,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v97
+// v98

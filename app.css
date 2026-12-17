@@ -2981,6 +2981,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 /* Rich Editable Tables inside Fullscreen Editor */
 .full-editor .ed-table-wrap {
+  position: relative;
   width: 100%;
   max-width: 100%;
   margin: 0.35em 0;
@@ -5036,5 +5037,114 @@ html.printing-pdf #printSurface.legacy-font {
     break-before: page !important;
   }
 }
-/* v97 */
+/* Interactive Resizable Table Columns & Rows (v98) */
+.full-editor .ed-tr {
+  vertical-align: top;
+}
+
+.full-editor .ed-tbl-handles {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 6;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.full-editor .ed-col-resizer {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  margin-left: -5px;
+  cursor: col-resize;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 8;
+}
+
+.full-editor .ed-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: transparent;
+  border-radius: 2px;
+  transition: background-color 0.12s ease;
+}
+
+.full-editor .ed-col-resizer:hover::after,
+.full-editor .ed-col-resizer.dragging::after {
+  background: var(--focus-ring);
+}
+
+.full-editor .ed-row-resizer {
+  position: absolute;
+  left: 0;
+  height: 10px;
+  margin-top: -5px;
+  cursor: row-resize;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 7;
+}
+
+.full-editor .ed-row-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: transparent;
+  border-radius: 2px;
+  transition: background-color 0.12s ease;
+}
+
+.full-editor .ed-row-resizer:hover::after,
+.full-editor .ed-row-resizer.dragging::after {
+  background: var(--focus-ring);
+}
+
+@media (pointer: coarse) {
+  .full-editor .ed-col-resizer {
+    width: 16px;
+    margin-left: -8px;
+  }
+  .full-editor .ed-row-resizer {
+    height: 16px;
+    margin-top: -8px;
+  }
+}
+
+.full-editor .ed-tbl-resize-tip {
+  position: absolute;
+  z-index: 12;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  font-variant-numeric: tabular-nums;
+}
+
+.full-editor .ed-tbl-resize-tip[hidden] {
+  display: none;
+}
+
+.full-editor .ed-table-wrap.tbl-resizing {
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* v98 */
 
