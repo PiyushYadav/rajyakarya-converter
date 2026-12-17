@@ -4944,10 +4944,15 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       wrapDiv.dataset.tbl = "1";
       wrapDiv.dataset.ii = String(ii);
 
+      const hasNoWrap = tableHasNoWrapCell(it);
+      if (hasNoWrap) {
+        wrapDiv.classList.add("has-nowrap");
+        wrapDiv.addEventListener("scroll", () => syncTableSelectionHandle(), { passive: true });
+      }
       const tbl = document.createElement("table");
       tbl.className = "ed-table";
       tbl.dataset.ii = String(ii);
-      if (tableHasNoWrapCell(it)) tbl.dataset.hasNowrap = "1";
+      if (hasNoWrap) tbl.dataset.hasNowrap = "1";
 
       const gInfo = buildTableGrid(it);
       const effCols = getEffectiveColWidths(it, gInfo.colCount);
@@ -5793,23 +5798,62 @@ function syncTableSelectionHandle() {
       e.preventDefault();
       updateTableDragSelectionToPoint(e.clientX, e.clientY);
     });
+    handle.addEventListener("touchmove", e => {
+      if (!tableDragAnchor || !tableDragAnchor.fromHandle || !e.touches || !e.touches.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      updateTableDragSelectionToPoint(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
     wrapDiv.appendChild(handle);
   }
 
-  // Position handle at bottom-right corner of the selected cell range (or active cell)
+  // Position handle at bottom-right corner of the selected cell range (or active cell),
+  // smoothly insetting inside the right edge on last-column cells so it is never clipped or stuck on screen edge
   const wrapRect = wrapDiv.getBoundingClientRect();
+  const tblRect = tbl.getBoundingClientRect();
   if (wrapRect.width <= 0 || wrapRect.height <= 0) return;
   const targetCells = Array.from(tbl.querySelectorAll(".ed-td-selected"));
-  const boxes = (targetCells.length > 0 ? targetCells : [activeTd]).map(td => td.getBoundingClientRect());
+  const activeBoxes = (targetCells.length > 0 ? targetCells : [activeTd]).map(td => td.getBoundingClientRect());
   let maxRight = -Infinity;
   let maxBottom = -Infinity;
-  for (let i = 0; i < boxes.length; i++) {
-    if (boxes[i].right > maxRight) maxRight = boxes[i].right;
-    if (boxes[i].bottom > maxBottom) maxBottom = boxes[i].bottom;
+  let minLeft = Infinity;
+  let minTop = Infinity;
+  for (let i = 0; i < activeBoxes.length; i++) {
+    if (activeBoxes[i].right > maxRight) maxRight = activeBoxes[i].right;
+    if (activeBoxes[i].bottom > maxBottom) maxBottom = activeBoxes[i].bottom;
+    if (activeBoxes[i].left < minLeft) minLeft = activeBoxes[i].left;
+    if (activeBoxes[i].top < minTop) minTop = activeBoxes[i].top;
   }
   if (!Number.isFinite(maxRight) || !Number.isFinite(maxBottom)) return;
-  handle.style.left = `${(maxRight - wrapRect.left + wrapDiv.scrollLeft).toFixed(1)}px`;
-  handle.style.top = `${(maxBottom - wrapRect.top + wrapDiv.scrollTop).toFixed(1)}px`;
+
+  const touch = isTouchDevice();
+  const selW = Math.max(12, maxRight - minLeft);
+  const selH = Math.max(12, maxBottom - minTop);
+  let leftPx = maxRight - wrapRect.left + wrapDiv.scrollLeft;
+  let topPx = maxBottom - wrapRect.top + wrapDiv.scrollTop;
+
+  // Detect last-column (or near right viewport/wrap edge) and pull dot comfortably inside the cell
+  const atRightEdge = (tblRect.right - maxRight) <= 4 || (wrapRect.right - maxRight) <= 12;
+  if (atRightEdge) {
+    const insetX = Math.min(touch ? 12 : 8, Math.max(6, selW * 0.35));
+    leftPx -= insetX;
+  }
+  // Keep dot cleanly inside visible horizontal scroll viewport when table scrolls horizontally
+  if (wrapDiv.classList.contains("has-nowrap")) {
+    const visRight = wrapDiv.scrollLeft + wrapDiv.clientWidth - (touch ? 14 : 10);
+    if (leftPx > visRight && (minLeft - wrapRect.left + wrapDiv.scrollLeft) < visRight) {
+      leftPx = visRight;
+    }
+  }
+  // Gently tuck bottom edge on last-row cells so handle never clips at table bottom
+  const atBottomEdge = (tblRect.bottom - maxBottom) <= 4;
+  if (atBottomEdge) {
+    const insetY = Math.min(touch ? 6 : 4, Math.max(3, selH * 0.25));
+    topPx -= insetY;
+  }
+
+  handle.style.left = `${Math.max(8, leftPx).toFixed(1)}px`;
+  handle.style.top = `${Math.max(8, topPx).toFixed(1)}px`;
   handle.hidden = false;
 }
 
@@ -15742,7 +15786,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const anchor = tableDragAnchor;
     tableDragAnchor = null;
     if (anchor.wrapEl) anchor.wrapEl.classList.remove("tbl-selecting");
-    if (anchor.handleEl) anchor.handleEl.classList.remove("dragging");
+    if (anchor.handleEl) {
+      anchor.handleEl.classList.remove("dragging");
+      try { anchor.handleEl.releasePointerCapture(anchor.pointerId); } catch (err) {}
+    }
     if (selectedTableRange) {
       if (formatPainterState) {
         applyFormatPainterAtCurrentTarget();
@@ -17095,4 +17142,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v101
+// v102

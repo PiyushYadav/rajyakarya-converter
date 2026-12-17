@@ -3001,8 +3001,14 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   width: 100%;
   max-width: 100%;
   margin: 0.35em 0;
+  overflow: visible;
+}
+
+.full-editor .ed-table-wrap.has-nowrap {
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: hidden;
+  padding-right: 16px;
+  padding-bottom: 16px;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -5321,14 +5327,14 @@ html.printing-pdf #printSurface.legacy-font {
 
 .full-editor .ed-tbl-sel-handle {
   position: absolute;
-  width: 24px;
-  height: 24px;
-  margin-left: -12px;
-  margin-top: -12px;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
   pointer-events: auto;
   touch-action: none;
   cursor: crosshair;
-  z-index: 10;
+  z-index: 14;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5338,12 +5344,12 @@ html.printing-pdf #printSurface.legacy-font {
 
 .full-editor .ed-tbl-sel-handle::after {
   content: "";
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--focus-ring);
   border: 2px solid var(--surface);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.34);
   transition: transform 0.12s ease;
 }
 
@@ -5358,16 +5364,16 @@ html.printing-pdf #printSurface.legacy-font {
 
 @media (pointer: coarse) {
   .full-editor .ed-tbl-sel-handle {
-    width: 30px;
-    height: 30px;
-    margin-left: -15px;
-    margin-top: -15px;
+    width: 36px;
+    height: 36px;
+    margin-left: -18px;
+    margin-top: -18px;
   }
 
   .full-editor .ed-tbl-sel-handle::after {
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
   }
 }
-/* v101-final */
+/* v102 */
 
