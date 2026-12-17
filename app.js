@@ -680,8 +680,11 @@ let lastEditorSel = { start: 0, end: 0 };
 let lastNonEmptyEditorSel = { start: 0, end: 0, ts: 0, collapsedAt: 0 };
 let pendingFormatSel = { start: 0, end: 0, ts: 0 };
 let activeTableCellRef = null;
+let editingTableCellRef = null;
 let selectedTableRange = null;
 let tableDragAnchor = null;
+let lastTableCellTap = { ref: null, ts: 0 };
+let touchCellTapCandidate = null;
 let inAppClipboard = null;
 let editorMargins = { ...DEFAULT_MARGINS_PT };
 let editorShowRuler = true;
@@ -6279,7 +6282,7 @@ function inspectSelectionStyle(doc, start, end) {
     }
     const cellAlign = mixedAlign ? null : firstAlign;
 
-    if (selEntries.length > 1) {
+    if (selEntries.length > 1 || isSingleSelectedTableCellNotEditing(tblCtx)) {
       let allBold = true, allItalic = true, allSingleU = true, allDoubleU = true;
       let commonSize = undefined, mixedSize = false, sawContent = false;
       for (let k = 0; k < selEntries.length; k++) {
@@ -6548,10 +6551,158 @@ function findTdElementByRef(itemIdx, rowIdx, cellIdx, entriesOverride = null) {
   return ed ? ed.querySelector(`.ed-td[data-ii="${itemIdx}"][data-ri="${rowIdx}"][data-ci="${cellIdx}"]`) : null;
 }
 
+function sameTableCellRef(a, b) {
+  return Boolean(a && b && a.itemIdx === b.itemIdx && a.rowIdx === b.rowIdx && a.cellIdx === b.cellIdx);
+}
+
+function isTouchCellSelectMode() {
+  return isTouchDevice();
+}
+
+function isSingleSelectedTableCellNotEditing(tblCtx) {
+  return Boolean(
+    isTouchCellSelectMode() &&
+    tblCtx &&
+    tblCtx.selectedEntries &&
+    tblCtx.selectedEntries.length === 1 &&
+    tblCtx.activeEntry &&
+    activeTableCellRef &&
+    !sameTableCellRef(editingTableCellRef, activeTableCellRef)
+  );
+}
+
+function syncTouchTableEditability() {
+  const ed = $("fullEditor");
+  if (!ed) return;
+  const touchMode = isTouchCellSelectMode();
+  const wraps = ed.querySelectorAll(".ed-table-wrap");
+  if (!wraps.length) return;
+
+  if (!touchMode) {
+    wraps.forEach(w => {
+      if (w.hasAttribute("contenteditable")) w.removeAttribute("contenteditable");
+    });
+    ed.querySelectorAll(".ed-td").forEach(td => {
+      if (td.hasAttribute("contenteditable")) td.removeAttribute("contenteditable");
+      td.classList.remove("ed-td-editing");
+    });
+    return;
+  }
+
+  wraps.forEach(w => {
+    if (w.getAttribute("contenteditable") !== "false") {
+      w.setAttribute("contenteditable", "false");
+    }
+  });
+  let editTd = null;
+  if (editingTableCellRef) {
+    editTd = findTdElementByRef(editingTableCellRef.itemIdx, editingTableCellRef.rowIdx, editingTableCellRef.cellIdx);
+    if (!editTd) editingTableCellRef = null;
+  }
+  ed.querySelectorAll(".ed-td").forEach(td => {
+    const isEdit = Boolean(editTd && td === editTd);
+    if (isEdit) {
+      if (td.getAttribute("contenteditable") !== "true") td.setAttribute("contenteditable", "true");
+      td.classList.add("ed-td-editing");
+    } else {
+      if (td.getAttribute("contenteditable") !== "false") td.setAttribute("contenteditable", "false");
+      td.classList.remove("ed-td-editing");
+    }
+  });
+}
+
+function exitTableCellEditMode(blurEditor = false) {
+  const hadEdit = Boolean(editingTableCellRef);
+  editingTableCellRef = null;
+  syncTouchTableEditability();
+  if (blurEditor) {
+    const ed = $("fullEditor");
+    try {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && sel.rangeCount > 0 && ed && ed.contains(sel.getRangeAt(0).startContainer)) {
+        sel.removeAllRanges();
+      }
+    } catch (e) {}
+    const ae = document.activeElement;
+    if (ae && ed && (ae === ed || ed.contains(ae)) && typeof ae.blur === "function") {
+      try { ae.blur(); } catch (e) {}
+    }
+  }
+  return hadEdit;
+}
+
+function placeCaretInsideTdAtPoint(td, clientX, clientY) {
+  if (!td || !window.getSelection) return false;
+  let range = null;
+  if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
+    try {
+      if (typeof document.caretRangeFromPoint === "function") {
+        const r = document.caretRangeFromPoint(clientX, clientY);
+        if (r && td.contains(r.startContainer)) {
+          r.collapse(true);
+          range = r;
+        }
+      } else if (typeof document.caretPositionFromPoint === "function") {
+        const pos = document.caretPositionFromPoint(clientX, clientY);
+        if (pos && pos.offsetNode && td.contains(pos.offsetNode)) {
+          const r = document.createRange();
+          r.setStart(pos.offsetNode, pos.offset);
+          r.collapse(true);
+          range = r;
+        }
+      }
+    } catch (e) {
+      range = null;
+    }
+  }
+  if (range) {
+    try {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    } catch (e) {}
+  }
+  return false;
+}
+
+function enterTableCellEditMode(ref, clientX = null, clientY = null) {
+  const ed = $("fullEditor");
+  if (!ed || !ref) return false;
+  const td = findTdElementByRef(ref.itemIdx, ref.rowIdx, ref.cellIdx);
+  if (!td) return false;
+
+  activeTableCellRef = { itemIdx: ref.itemIdx, rowIdx: ref.rowIdx, cellIdx: ref.cellIdx };
+  selectedTableRange = null;
+  editingTableCellRef = { itemIdx: ref.itemIdx, rowIdx: ref.rowIdx, cellIdx: ref.cellIdx };
+  applyActiveTableCellVisuals();
+
+  const focusTarget = isTouchCellSelectMode() ? td : ed;
+  try { focusTarget.focus({ preventScroll: true }); } catch (e) { try { focusTarget.focus(); } catch (e2) {} }
+
+  const placedAtTap = placeCaretInsideTdAtPoint(td, clientX, clientY);
+  if (!placedAtTap) {
+    const entries = collectEditorBlockEntries();
+    const cellLines = entries.filter(e => e.tdEl === td);
+    if (cellLines.length) {
+      const targetOff = cellLines[cellLines.length - 1].end;
+      setEditorSelectionOffsets(targetOff, targetOff);
+    }
+  }
+  syncKnownEditorState();
+  syncFormatToolbarState();
+  scheduleEditorCaretVisible({ center: true, delayed: true });
+  return true;
+}
+
 function clearTableSelection(clearActive = false) {
   selectedTableRange = null;
   tableDragAnchor = null;
-  if (clearActive) activeTableCellRef = null;
+  touchCellTapCandidate = null;
+  if (clearActive) {
+    activeTableCellRef = null;
+    editingTableCellRef = null;
+  }
   applyActiveTableCellVisuals();
 }
 
@@ -6592,6 +6743,7 @@ function syncActiveTableCellFromSelection() {
     return activeTableCellRef;
   }
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   applyActiveTableCellVisuals();
   return null;
@@ -6752,15 +6904,8 @@ function startTableHandleDrag(clientX, clientY, pointerId = undefined) {
   }
   if (!anchorEn) return false;
 
-  // Clear native text selection & blur editor so OS caret/text handles can NEVER trap the blue dot
-  try {
-    const sel = window.getSelection ? window.getSelection() : null;
-    if (sel && sel.rangeCount > 0) sel.removeAllRanges();
-  } catch (err) {}
-  const ed = $("fullEditor");
-  if (ed && isEditorFocused() && typeof ed.blur === "function") {
-    try { ed.blur(); } catch (err) {}
-  }
+  // Exit cell edit mode, clear native text selection & blur editor so OS caret/text handles can NEVER trap the blue dot
+  exitTableCellEditMode(true);
 
   if (handle) {
     handle.classList.add("dragging");
@@ -6892,6 +7037,7 @@ function syncTableSelectionHandle() {
 function applyActiveTableCellVisuals() {
   const ed = $("fullEditor");
   if (!ed) return;
+  syncTouchTableEditability();
   ed.querySelectorAll(".ed-td-active, .ed-td-selected").forEach(el => {
     el.classList.remove("ed-td-active", "ed-td-selected");
   });
@@ -6931,20 +7077,26 @@ function applyActiveTableCellVisuals() {
 function focusTableCell(itemIdx, rowIdx, cellIdx, atEnd = false, shouldFocus = true) {
   const ed = $("fullEditor");
   if (!ed) return;
-  activeTableCellRef = { itemIdx, rowIdx, cellIdx };
+  const ref = { itemIdx, rowIdx, cellIdx };
+  activeTableCellRef = ref;
+  const touchMode = isTouchCellSelectMode();
+  if (touchMode) {
+    editingTableCellRef = shouldFocus ? { ...ref } : null;
+  }
   const td = findTdElementByRef(itemIdx, rowIdx, cellIdx);
   if (!td) return;
+  applyActiveTableCellVisuals();
   const entries = collectEditorBlockEntries();
   const cellLines = entries.filter(e => e.tdEl === td);
   if (cellLines.length) {
     const targetOff = atEnd ? cellLines[cellLines.length - 1].end : cellLines[0].start;
     lastEditorSel = { start: targetOff, end: targetOff };
     if (shouldFocus) {
-      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+      const targetEl = touchMode ? td : ed;
+      try { targetEl.focus({ preventScroll: true }); } catch (e) { try { targetEl.focus(); } catch (e2) {} }
       setEditorSelectionOffsets(targetOff, targetOff);
     }
   }
-  applyActiveTableCellVisuals();
   syncFormatToolbarState();
 }
 
@@ -7095,7 +7247,7 @@ function insertTableInEditor(rowCount = 3, colCount = 3) {
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
-    focusTableCell(insertAt, 0, 0, false, true);
+    focusTableCell(insertAt, 0, 0, false, !isTouchCellSelectMode());
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -7167,6 +7319,7 @@ function modifyTableStructure(op) {
     if (!items.length) items.push({ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] });
     const nextDoc = itemsToDoc(items, doc.margins);
     activeTableCellRef = null;
+    editingTableCellRef = null;
     selectedTableRange = null;
     const scroller = getEditorScroller();
     const savedScroll = scroller ? scroller.scrollTop : 0;
@@ -7368,7 +7521,7 @@ function modifyTableStructure(op) {
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
-    const keepQuiet = Boolean(activeRibbonTab && isTouchDevice());
+    const keepQuiet = Boolean(isTouchCellSelectMode());
     focusTableCell(nextRef.itemIdx, nextRef.rowIdx, nextRef.cellIdx, false, !keepQuiet);
     syncKnownEditorState();
     editorCount();
@@ -7512,7 +7665,29 @@ function handleTableKeydown(event) {
   if (!sel || sel.rangeCount === 0) return false;
   const range = sel.getRangeAt(0);
   const td = findTdElementFromNode(range.startContainer);
-  if (!td) return false;
+  if (!td) {
+    // Guard against Backspace/Delete outside a table deleting a whole contenteditable="false" table
+    if (range.collapsed && (event.key === "Backspace" || event.key === "Delete")) {
+      let blk = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer;
+      while (blk && blk.parentElement !== ed) blk = blk.parentElement;
+      if (blk && blk.classList && blk.classList.contains("ed-p")) {
+        const entries = collectEditorBlockEntries();
+        const off = domPositionToEditorOffset(entries, range.startContainer, range.startOffset);
+        const curEn = entries.find(en => en.el === blk);
+        if (curEn) {
+          if (event.key === "Backspace" && off <= curEn.start && blk.previousElementSibling && blk.previousElementSibling.classList.contains("ed-table-wrap")) {
+            event.preventDefault();
+            return true;
+          }
+          if (event.key === "Delete" && off >= curEn.end && blk.nextElementSibling && blk.nextElementSibling.classList.contains("ed-table-wrap")) {
+            event.preventDefault();
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
   const ref = readTdRef(td);
   if (!ref) return false;
   activeTableCellRef = ref;
@@ -8126,6 +8301,7 @@ function commitMultiPageItems(nextItems, margins, focusPageIdx, toastMsg, undoTo
   const cleanItems = nextItems.length ? nextItems : [{ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] }];
   const nextDoc = itemsToDoc(cleanItems, margins);
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
   editorTypingFormat = null;
@@ -8383,9 +8559,9 @@ function applyEditorInlineFormat(prop, explicitValue) {
   const doc = extractEditorRichDoc();
   const curInfo = inspectSelectionStyle(doc, sel.start, sel.end);
 
-  // Multi-cell table selection: format all text inside all selected cells
+  // Multi-cell table selection OR single selected (non-editing) cell on touch: format all text & cellStyle
   const tblCtx = getActiveTableContext(doc);
-  if (tblCtx && tblCtx.selectedEntries.length > 1) {
+  if (tblCtx && (tblCtx.selectedEntries.length > 1 || isSingleSelectedTableCellNotEditing(tblCtx))) {
     editorHistory.flush(() => captureEditorState());
     let nextVal = explicitValue;
     if (prop === "bold") nextVal = !curInfo.bold;
@@ -11932,6 +12108,7 @@ function applyEditorSnapshot(snap, message, fromKeyboard = false) {
   preComposeEditorState = null;
   editorTypingFormat = null;
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
   isProgrammaticEdit = true;
@@ -13678,6 +13855,7 @@ async function importDocxFileIntoEditor(file) {
     preComposeEditorState = null;
     editorTypingFormat = null;
     activeTableCellRef = null;
+    editingTableCellRef = null;
     selectedTableRange = null;
     tableDragAnchor = null;
     clearPendingFormatSel();
@@ -14336,6 +14514,7 @@ function applyStandardTemplateInEditor(templateId = "official_order", options = 
   preComposeEditorState = null;
   editorTypingFormat = null;
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
   clearPendingFormatSel();
@@ -14528,6 +14707,7 @@ function applyCustomTemplateInEditor(tpl) {
   preComposeEditorState = null;
   editorTypingFormat = null;
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
   clearPendingFormatSel();
@@ -14841,8 +15021,11 @@ function openEditor(id, focusOpts = null) {
   clearLastNonEmptyEditorSel();
   clearPendingFormatSel();
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
+  touchCellTapCandidate = null;
+  lastTableCellTap = { ref: null, ts: 0 };
   document.body.classList.add("editor-open");
   $("editorOverlay").classList.add("open");
   $("editorOverlay").setAttribute("aria-hidden", "false");
@@ -15446,6 +15629,8 @@ function hideEditorOverlay(restoreFocus = true) {
   findInputStates.editorFindInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   findInputStates.editorReplaceInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   $("editorOverlay").classList.remove("open");
+  editingTableCellRef = null;
+  touchCellTapCandidate = null;
   if ($("editorTblSelHandle")) $("editorTblSelHandle").hidden = true;
   $("editorOverlay").setAttribute("aria-hidden", "true");
   document.body.classList.remove("editor-open");
@@ -15453,6 +15638,7 @@ function hideEditorOverlay(restoreFocus = true) {
   editorLatinSpans = [];
   editorTypingFormat = null;
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
   editorAutoSwitched = false;
@@ -15681,6 +15867,7 @@ function convertFromEditor() {
   const wasAutoDetected = Boolean(mixedUpgraded || (detected && (sourceField !== activeField || editorAutoSwitched)));
   editorTypingFormat = null;
   activeTableCellRef = null;
+  editingTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
 
@@ -16494,9 +16681,10 @@ function pasteTableDocIntoSingleActiveCell(pastedDoc, explicitSel = null) {
     const cellMap = map.cellRanges.find(cr => cr.itemIdx === itemIdx && cr.rowIdx === activeEntry.rowIdx && cr.cellIdx === activeEntry.cellIdx);
     const targetCell = activeEntry.cell;
     const cellWasEmpty = !targetCell.text;
+    const isSelectOnlyCell = isSingleSelectedTableCellNotEditing(tblCtx);
     let nextCaretOffset = cellMap ? cellMap.start + cleanTxt.length : offs.start + cleanTxt.length;
 
-    if (cellMap && !cellWasEmpty && offs.start >= cellMap.start && offs.end <= cellMap.end) {
+    if (!isSelectOnlyCell && cellMap && !cellWasEmpty && offs.start >= cellMap.start && offs.end <= cellMap.end) {
       const locS = offs.start - cellMap.start;
       const locE = offs.end - cellMap.start;
       const spliced = spliceLocalTextAndRuns(targetCell.text, targetCell.runs, locS, locE, cleanTxt);
@@ -16533,7 +16721,9 @@ function pasteTableDocIntoSingleActiveCell(pastedDoc, explicitSel = null) {
       if (activeField !== "legacy_text") editorLatinSpans = [];
       renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
       if (scroller) scroller.scrollTop = savedScroll;
-      setEditorSelectionOffsets(nextCaretOffset, nextCaretOffset);
+      if (!isSelectOnlyCell) {
+        setEditorSelectionOffsets(nextCaretOffset, nextCaretOffset);
+      }
       syncKnownEditorState();
       editorCount();
       if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -16541,7 +16731,12 @@ function pasteTableDocIntoSingleActiveCell(pastedDoc, explicitSel = null) {
       isProgrammaticEdit = false;
     }
     commitEditorSnapshot();
-    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+    if (!isSelectOnlyCell) {
+      const fTarget = (isTouchCellSelectMode() && editingTableCellRef)
+        ? (findTdElementByRef(editingTableCellRef.itemIdx, editingTableCellRef.rowIdx, editingTableCellRef.cellIdx) || ed)
+        : ed;
+      try { fTarget.focus({ preventScroll: true }); } catch (e) { try { fTarget.focus(); } catch (e2) {} }
+    }
     syncFormatToolbarState();
     flash(`Pasted into cell${scriptNote}`);
     return true;
@@ -16601,7 +16796,16 @@ function pasteIntoSelectedTableCells(payload) {
   if (!ed || !payload) return false;
   let prevDoc = extractEditorRichDoc();
   let tblCtx = getActiveTableContext(prevDoc);
-  if (!tblCtx || tblCtx.selectedEntries.length <= 1) return false;
+  const singleSelectedMode = Boolean(tblCtx && isSingleSelectedTableCellNotEditing(tblCtx));
+  if (!tblCtx || (tblCtx.selectedEntries.length <= 1 && !singleSelectedMode)) return false;
+  // If a single cell is selected and clipboard holds a multi-cell table, delegate to pasteTableDocIntoSingleActiveCell to fill grid!
+  if (singleSelectedMode && payload.richDoc) {
+    const srcTblCheck = extractSingleTableItemFromDoc(payload.richDoc);
+    if (srcTblCheck) {
+      const gCheck = buildTableGrid(srcTblCheck);
+      if (gCheck.rowCount > 1 || gCheck.colCount > 1) return false;
+    }
+  }
 
   const isRich = Boolean(payload.richDoc);
   let docToInsert = isRich ? cloneRichDoc(payload.richDoc) : null;
@@ -16744,7 +16948,7 @@ function pasteIntoSelectedTableCells(payload) {
   }
   commitEditorSnapshot();
   syncFormatToolbarState();
-  flash(`Pasted into ${cellCount} cells${scriptNote}`);
+  flash(cellCount === 1 ? `Pasted into cell${scriptNote}` : `Pasted into ${cellCount} cells${scriptNote}`);
   return true;
 }
 
@@ -16799,6 +17003,7 @@ function pasteRichDocIntoFullEditor(pastedDoc, applyBlockMeta = true, toastLabel
   const prevSnap = { value: prevDoc.text, selStart: offs.start, selEnd: offs.end };
   if (pastedHasStruct) {
     activeTableCellRef = null;
+    editingTableCellRef = null;
     selectedTableRange = null;
     tableDragAnchor = null;
   }
@@ -17185,6 +17390,7 @@ function clearTextarea(textarea) {
       editorTypingFormat = null;
       preComposeEditorState = null;
       activeTableCellRef = null;
+      editingTableCellRef = null;
       selectedTableRange = null;
       tableDragAnchor = null;
       renderEditorRichDoc(createPlainRichDoc(""), activeField === "legacy_text", []);
@@ -17598,7 +17804,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fullEditor").addEventListener("compositionstart", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
-  $("fullEditor").addEventListener("focus", () => {
+  $("fullEditor").addEventListener("focusin", () => {
     scheduleEditorCaretVisible({ center: true, delayed: true });
   });
   $("fullEditor").addEventListener("pointerdown", e => {
@@ -17606,12 +17812,34 @@ document.addEventListener("DOMContentLoaded", () => {
     clearLastNonEmptyEditorSel();
     const td = findTdElementFromNode(e.target);
     if (!td) {
-      if (activeTableCellRef || selectedTableRange) clearTableSelection(true);
+      if (activeTableCellRef || selectedTableRange || editingTableCellRef) clearTableSelection(true);
       tableDragAnchor = null;
+      touchCellTapCandidate = null;
       return;
     }
     const ref = readTdRef(td);
     if (!ref) return;
+
+    // Phone / Touch devices: single tap selects cell (no keyboard/caret); second tap or double tap enters edit mode!
+    if (e.pointerType === "touch" || isTouchCellSelectMode()) {
+      tableDragAnchor = null;
+      if (sameTableCellRef(editingTableCellRef, ref)) {
+        // Already editing this exact cell -> allow native caret placement & text selection inside it
+        touchCellTapCandidate = null;
+        return;
+      }
+      touchCellTapCandidate = {
+        ref,
+        td,
+        wasSameSelected: sameTableCellRef(activeTableCellRef, ref) && !selectedTableRange,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        ts: Date.now()
+      };
+      return;
+    }
+
     const doc = extractEditorRichDoc();
     const tbl = docHasTables(doc) ? doc.items[ref.itemIdx] : null;
     if (!tbl || tbl.type !== "table") return;
@@ -17637,10 +17865,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    const wasMultiSelected = Boolean(
-      td.classList.contains("ed-td-selected") ||
-      formatPainterState
-    );
     const tableEl = td.closest("table.ed-table");
     const wrapEl = td.closest(".ed-table-wrap");
     activeTableCellRef = ref;
@@ -17656,7 +17880,7 @@ document.addEventListener("DOMContentLoaded", () => {
       wrapEl,
       handleEl: null,
       fromHandle: false,
-      lockScroll: wasMultiSelected || e.pointerType === "mouse",
+      lockScroll: true,
       hasMovedCells: false,
       startX: e.clientX,
       startY: e.clientY
@@ -17665,24 +17889,17 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("touchmove", e => {
+    if (e.touches && e.touches.length && touchCellTapCandidate && !touchCellTapCandidate.moved) {
+      const t0 = e.touches[0];
+      if (Math.hypot(t0.clientX - touchCellTapCandidate.startX, t0.clientY - touchCellTapCandidate.startY) > 10) {
+        touchCellTapCandidate.moved = true;
+      }
+    }
     if (!tableDragAnchor || !e.touches || !e.touches.length) return;
     const t = e.touches[0];
     if (tableDragAnchor.fromHandle || tableDragAnchor.lockScroll || tableDragAnchor.hasMovedCells) {
       e.preventDefault();
       updateTableDragSelectionToPoint(t.clientX, t.clientY);
-      return;
-    }
-    // If touch drag starts inside a cell and crosses into a different cell, lock scroll & select cells
-    const dist = Math.hypot(t.clientX - tableDragAnchor.startX, t.clientY - tableDragAnchor.startY);
-    if (dist > 10) {
-      const hitTd = findTdAtClientPoint(tableDragAnchor.tableEl, t.clientX, t.clientY);
-      const hitRef = hitTd ? readTdRef(hitTd) : null;
-      if (hitRef && hitRef.itemIdx === tableDragAnchor.itemIdx && activeTableCellRef &&
-          (hitRef.rowIdx !== activeTableCellRef.rowIdx || hitRef.cellIdx !== activeTableCellRef.cellIdx)) {
-        tableDragAnchor.lockScroll = true;
-        e.preventDefault();
-        updateTableDragSelectionToPoint(t.clientX, t.clientY);
-      }
     }
   }, { passive: false });
 
@@ -17762,9 +17979,52 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (suppressNextTableClick) {
       suppressNextTableClick = false;
+      touchCellTapCandidate = null;
       syncFormatToolbarState();
       return;
     }
+
+    // Touch / Phone cell tap routing: 1st tap selects cell (no keyboard); 2nd tap or double tap enters edit mode!
+    const clickedTd = findTdElementFromNode(e.target);
+    if (clickedTd && (isTouchCellSelectMode() || touchCellTapCandidate)) {
+      const cand = touchCellTapCandidate;
+      touchCellTapCandidate = null;
+      if (cand && cand.moved) return;
+      const ref = readTdRef(clickedTd);
+      if (ref && !sameTableCellRef(editingTableCellRef, ref)) {
+        if (formatPainterState) {
+          activeTableCellRef = ref;
+          selectedTableRange = null;
+          editingTableCellRef = null;
+          applyActiveTableCellVisuals();
+          applyFormatPainterAtCurrentTarget();
+          return;
+        }
+        const now = Date.now();
+        const isDoubleTap = Boolean(sameTableCellRef(lastTableCellTap.ref, ref) && (now - lastTableCellTap.ts) < 450);
+        const isSecondTapOnSameCell = Boolean(
+          (cand && cand.wasSameSelected) ||
+          (sameTableCellRef(activeTableCellRef, ref) && !selectedTableRange)
+        );
+        if (isSecondTapOnSameCell || isDoubleTap) {
+          lastTableCellTap = { ref: null, ts: 0 };
+          enterTableCellEditMode(ref, e.clientX, e.clientY);
+          return;
+        }
+        // First tap on cell -> select ONLY (do not focus editor or open virtual keyboard)
+        activeTableCellRef = ref;
+        selectedTableRange = null;
+        lastTableCellTap = { ref: { ...ref }, ts: now };
+        exitTableCellEditMode(true);
+        applyActiveTableCellVisuals();
+        syncFormatToolbarState();
+        editorCount();
+        return;
+      }
+    } else if (!clickedTd) {
+      touchCellTapCandidate = null;
+    }
+
     if (!preComposeEditorState) {
       if (!selectedTableRange) {
         syncActiveTableCellFromSelection();
@@ -19286,4 +19546,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v108
+// v109
