@@ -6656,7 +6656,7 @@ function findTdAtClientPoint(tableEl, clientX, clientY) {
   let bestDist = Infinity;
   for (let i = 0; i < tds.length; i++) {
     const r = tds[i].getBoundingClientRect();
-    if (cx >= r.left - 1 && cx <= r.right + 1 && cy >= r.top - 1 && cy <= r.bottom + 1) {
+    if (cx >= r.left && cx < r.right && cy >= r.top && cy < r.bottom) {
       return tds[i];
     }
     const dx = cx < r.left ? (r.left - cx) : (cx > r.right ? cx - r.right : 0);
@@ -6728,125 +6728,164 @@ function updateTableDragSelectionToPoint(clientX, clientY) {
   return true;
 }
 
-function syncTableSelectionHandle() {
+function startTableHandleDrag(clientX, clientY, pointerId = undefined) {
+  if (!activeTableCellRef) return false;
+  const handle = $("editorTblSelHandle");
+  const entries = collectEditorBlockEntries();
+  const { itemIdx, rowIdx, cellIdx } = activeTableCellRef;
+  const activeTd = findTdElementByRef(itemIdx, rowIdx, cellIdx, entries);
+  if (!activeTd) return false;
+  const wrapDiv = activeTd.closest(".ed-table-wrap");
+  const tbl = activeTd.closest("table.ed-table");
+  if (!wrapDiv || !tbl) return false;
+
+  const doc = extractEditorRichDoc();
+  const tblModel = docHasTables(doc) ? doc.items[itemIdx] : null;
+  if (!tblModel || tblModel.type !== "table") return false;
+  const g = buildTableGrid(tblModel);
+  let anchorEn = null;
+  if (selectedTableRange && selectedTableRange.itemIdx === itemIdx) {
+    anchorEn = g.grid[selectedTableRange.r1] && g.grid[selectedTableRange.r1][selectedTableRange.c1];
+  }
+  if (!anchorEn) {
+    anchorEn = g.entries.find(en => en.rowIdx === rowIdx && en.cellIdx === cellIdx);
+  }
+  if (!anchorEn) return false;
+
+  // Clear native text selection & blur editor so OS caret/text handles can NEVER trap the blue dot
+  try {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+  } catch (err) {}
   const ed = $("fullEditor");
-  if (!ed) return;
-  ed.querySelectorAll(".ed-tbl-sel-handle").forEach(h => { h.hidden = true; });
-  if (!activeTableCellRef) return;
+  if (ed && isEditorFocused() && typeof ed.blur === "function") {
+    try { ed.blur(); } catch (err) {}
+  }
+
+  if (handle) {
+    handle.classList.add("dragging");
+    if (pointerId !== undefined) {
+      try { handle.setPointerCapture(pointerId); } catch (err) {}
+    }
+  }
+  wrapDiv.classList.add("tbl-selecting");
+  suppressNextTableClick = true;
+  tableDragAnchor = {
+    itemIdx,
+    r0: anchorEn.r0,
+    c0: anchorEn.c0,
+    r1: anchorEn.r1,
+    c1: anchorEn.c1,
+    pointerId,
+    tableEl: tbl,
+    wrapEl: wrapDiv,
+    handleEl: handle || null,
+    fromHandle: true,
+    lockScroll: true,
+    hasMovedCells: false,
+    startX: clientX,
+    startY: clientY
+  };
+  return true;
+}
+
+function bindTableSelectionHandleEvents() {
+  const handle = $("editorTblSelHandle");
+  if (!handle || handle.dataset.bound === "1") return;
+  handle.dataset.bound = "1";
+  let lastTouchStartTs = 0;
+
+  handle.addEventListener("touchstart", e => {
+    if (!activeTableCellRef || !e.touches || !e.touches.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    lastTouchStartTs = Date.now();
+    const t = e.touches[0];
+    startTableHandleDrag(t.clientX, t.clientY, undefined);
+  }, { passive: false });
+
+  handle.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  handle.addEventListener("pointerdown", e => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (!activeTableCellRef) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.pointerType === "touch" && tableDragAnchor && tableDragAnchor.fromHandle && (Date.now() - lastTouchStartTs) < 400) {
+      tableDragAnchor.pointerId = e.pointerId;
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+    startTableHandleDrag(e.clientX, e.clientY, e.pointerId);
+  });
+}
+
+function syncTableSelectionHandle() {
+  const handle = $("editorTblSelHandle");
+  const paper = $("editorPaper");
+  const ed = $("fullEditor");
+  if (!handle || !paper || !ed) return;
+  bindTableSelectionHandleEvents();
+
+  if (!activeTableCellRef || !$("editorOverlay") || !$("editorOverlay").classList.contains("open")) {
+    handle.hidden = true;
+    return;
+  }
 
   const entries = collectEditorBlockEntries();
   const { itemIdx, rowIdx, cellIdx } = activeTableCellRef;
   const activeTd = findTdElementByRef(itemIdx, rowIdx, cellIdx, entries);
-  if (!activeTd) return;
+  if (!activeTd) {
+    handle.hidden = true;
+    return;
+  }
   const wrapDiv = activeTd.closest(".ed-table-wrap");
   const tbl = activeTd.closest("table.ed-table");
-  if (!wrapDiv || !tbl) return;
-
-  let handle = wrapDiv.querySelector(":scope > .ed-tbl-sel-handle");
-  if (!handle) {
-    handle = document.createElement("div");
-    handle.className = "ed-tbl-sel-handle";
-    handle.setAttribute("contenteditable", "false");
-    handle.setAttribute("aria-hidden", "true");
-    handle.title = "Drag down or across to select table cells";
-    handle.addEventListener("pointerdown", e => {
-      if (e.button !== 0 && e.pointerType === "mouse") return;
-      if (!activeTableCellRef) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const doc = extractEditorRichDoc();
-      const tblModel = docHasTables(doc) ? doc.items[activeTableCellRef.itemIdx] : null;
-      if (!tblModel || tblModel.type !== "table") return;
-      const g = buildTableGrid(tblModel);
-      let anchorEn = null;
-      if (selectedTableRange && selectedTableRange.itemIdx === activeTableCellRef.itemIdx) {
-        anchorEn = g.grid[selectedTableRange.r1] && g.grid[selectedTableRange.r1][selectedTableRange.c1];
-      }
-      if (!anchorEn) {
-        anchorEn = g.entries.find(en => en.rowIdx === activeTableCellRef.rowIdx && en.cellIdx === activeTableCellRef.cellIdx);
-      }
-      if (!anchorEn) return;
-      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-      handle.classList.add("dragging");
-      wrapDiv.classList.add("tbl-selecting");
-      tableDragAnchor = {
-        itemIdx: activeTableCellRef.itemIdx,
-        r0: anchorEn.r0,
-        c0: anchorEn.c0,
-        r1: anchorEn.r1,
-        c1: anchorEn.c1,
-        pointerId: e.pointerId,
-        tableEl: tbl,
-        wrapEl: wrapDiv,
-        handleEl: handle,
-        fromHandle: true,
-        lockScroll: true,
-        hasMovedCells: false,
-        startX: e.clientX,
-        startY: e.clientY
-      };
-    });
-    handle.addEventListener("pointermove", e => {
-      if (!tableDragAnchor || !tableDragAnchor.fromHandle || e.pointerId !== tableDragAnchor.pointerId) return;
-      e.preventDefault();
-      updateTableDragSelectionToPoint(e.clientX, e.clientY);
-    });
-    handle.addEventListener("touchmove", e => {
-      if (!tableDragAnchor || !tableDragAnchor.fromHandle || !e.touches || !e.touches.length) return;
-      e.preventDefault();
-      e.stopPropagation();
-      updateTableDragSelectionToPoint(e.touches[0].clientX, e.touches[0].clientY);
-    }, { passive: false });
-    wrapDiv.appendChild(handle);
+  if (!wrapDiv || !tbl) {
+    handle.hidden = true;
+    return;
   }
 
-  // Position handle at bottom-right corner of the selected cell range (or active cell),
-  // smoothly insetting inside the right edge on last-column cells so it is never clipped or stuck on screen edge
+  const paperRect = paper.getBoundingClientRect();
   const wrapRect = wrapDiv.getBoundingClientRect();
-  const tblRect = tbl.getBoundingClientRect();
-  if (wrapRect.width <= 0 || wrapRect.height <= 0) return;
+  if (paperRect.width <= 0 || paperRect.height <= 0) {
+    handle.hidden = true;
+    return;
+  }
+
   const targetCells = Array.from(tbl.querySelectorAll(".ed-td-selected"));
   const activeBoxes = (targetCells.length > 0 ? targetCells : [activeTd]).map(td => td.getBoundingClientRect());
   let maxRight = -Infinity;
   let maxBottom = -Infinity;
   let minLeft = Infinity;
-  let minTop = Infinity;
   for (let i = 0; i < activeBoxes.length; i++) {
     if (activeBoxes[i].right > maxRight) maxRight = activeBoxes[i].right;
     if (activeBoxes[i].bottom > maxBottom) maxBottom = activeBoxes[i].bottom;
     if (activeBoxes[i].left < minLeft) minLeft = activeBoxes[i].left;
-    if (activeBoxes[i].top < minTop) minTop = activeBoxes[i].top;
   }
-  if (!Number.isFinite(maxRight) || !Number.isFinite(maxBottom)) return;
-
-  const touch = isTouchDevice();
-  const selW = Math.max(12, maxRight - minLeft);
-  const selH = Math.max(12, maxBottom - minTop);
-  let leftPx = maxRight - wrapRect.left + wrapDiv.scrollLeft;
-  let topPx = maxBottom - wrapRect.top + wrapDiv.scrollTop;
-
-  // Detect last-column (or near right viewport/wrap edge) and pull dot comfortably inside the cell
-  const atRightEdge = (tblRect.right - maxRight) <= 4 || (wrapRect.right - maxRight) <= 12;
-  if (atRightEdge) {
-    const insetX = Math.min(touch ? 12 : 8, Math.max(6, selW * 0.35));
-    leftPx -= insetX;
+  if (!Number.isFinite(maxRight) || !Number.isFinite(maxBottom)) {
+    handle.hidden = true;
+    return;
   }
-  // Keep dot cleanly inside visible horizontal scroll viewport when table scrolls horizontally
+
+  // Position cleanly at the exact bottom-right corner outside contenteditable (never covering cell text)
+  let cornerClientX = maxRight;
+  let cornerClientY = maxBottom;
   if (wrapDiv.classList.contains("has-nowrap")) {
-    const visRight = wrapDiv.scrollLeft + wrapDiv.clientWidth - (touch ? 14 : 10);
-    if (leftPx > visRight && (minLeft - wrapRect.left + wrapDiv.scrollLeft) < visRight) {
-      leftPx = visRight;
+    const visRightClient = wrapRect.right - 10;
+    if (cornerClientX > visRightClient && minLeft < visRightClient) {
+      cornerClientX = visRightClient;
     }
   }
-  // Gently tuck bottom edge on last-row cells so handle never clips at table bottom
-  const atBottomEdge = (tblRect.bottom - maxBottom) <= 4;
-  if (atBottomEdge) {
-    const insetY = Math.min(touch ? 6 : 4, Math.max(3, selH * 0.25));
-    topPx -= insetY;
-  }
 
-  handle.style.left = `${Math.max(8, leftPx).toFixed(1)}px`;
-  handle.style.top = `${Math.max(8, topPx).toFixed(1)}px`;
+  const leftPx = Math.max(10, Math.min(paperRect.width - 10, cornerClientX - paperRect.left));
+  const topPx = Math.max(10, cornerClientY - paperRect.top);
+  handle.style.left = `${leftPx.toFixed(1)}px`;
+  handle.style.top = `${topPx.toFixed(1)}px`;
   handle.hidden = false;
 }
 
@@ -15407,6 +15446,7 @@ function hideEditorOverlay(restoreFocus = true) {
   findInputStates.editorFindInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   findInputStates.editorReplaceInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   $("editorOverlay").classList.remove("open");
+  if ($("editorTblSelHandle")) $("editorTblSelHandle").hidden = true;
   $("editorOverlay").setAttribute("aria-hidden", "true");
   document.body.classList.remove("editor-open");
   activeField = null;
@@ -15781,7 +15821,10 @@ async function copyValue(value, triggerBtn, options) {
       e.clipboardData.setData("text/plain", plainStr);
     };
 
+    const prevProg = isProgrammaticEdit;
+    isProgrammaticEdit = true;
     let copied = false;
+    try {
     // Path A: Rich HTML contentEditable node with Range selection (works on iOS Safari & desktop)
     if (richHtml) {
       const box = document.createElement("div");
@@ -15848,6 +15891,9 @@ async function copyValue(value, triggerBtn, options) {
 
     restoreFocusAfter();
     return copied;
+    } finally {
+      isProgrammaticEdit = prevProg;
+    }
   };
 
   let ok = false;
@@ -16797,6 +16843,7 @@ function copyEditorContent(triggerBtn) {
   let copiedSelection = false;
   let copiedInline = false;
 
+  let copyToastLabel = "Copied entire document";
   const tblCtx = getActiveTableContext(doc);
   if (tblCtx && tblCtx.selectedEntries.length > 1) {
     const subDoc = extractTableSelectionSubDoc(tblCtx);
@@ -16805,6 +16852,7 @@ function copyEditorContent(triggerBtn) {
       val = subDoc.text;
       richHtml = buildRichHtmlForEditorDoc(subDoc, isLeg, [], { forceRich: true });
       copiedSelection = true;
+      copyToastLabel = `Copied ${tblCtx.selectedEntries.length} cells`;
     }
   } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length && !docHasStructuredItems(doc)) {
     const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
@@ -16816,6 +16864,7 @@ function copyEditorContent(triggerBtn) {
       inlineFragment: sliced.isInlineFragment
     });
     copiedSelection = true;
+    copyToastLabel = "Copied selection";
   } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length) {
     const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
     val = sliced.doc.text;
@@ -16823,6 +16872,23 @@ function copyEditorContent(triggerBtn) {
     copiedInline = !val.includes("\n");
     richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, sliced.latinSpans, { forceRich: true, inlineFragment: copiedInline });
     copiedSelection = true;
+    copyToastLabel = "Copied selection";
+  } else if (tblCtx && tblCtx.activeEntry) {
+    // Cursor is inside a single table cell with no substring highlighted -> copy that single cell!
+    const cell = tblCtx.activeEntry.cell;
+    const hasCellStyle = Boolean(cell.cellStyle && !isDefaultRunStyle(cell.cellStyle));
+    if (!cell.text && !hasCellStyle) {
+      flash("Cell is empty");
+      return;
+    }
+    const subDoc = extractTableSelectionSubDoc(tblCtx);
+    if (subDoc) {
+      copiedDoc = subDoc;
+      val = subDoc.text;
+      richHtml = buildRichHtmlForEditorDoc(subDoc, isLeg, [], { forceRich: true });
+      copiedSelection = true;
+      copyToastLabel = "Copied cell";
+    }
   } else {
     val = doc.text;
     copiedDoc = doc;
@@ -16830,7 +16896,7 @@ function copyEditorContent(triggerBtn) {
   }
 
   copyValue(val, triggerBtn, {
-    label: copiedSelection ? "Copied selection" : "Copied entire document",
+    label: copyToastLabel,
     richHtml,
     richDoc: copiedDoc,
     isInlineFragment: copiedInline,
@@ -17423,7 +17489,38 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const offs = getEditorSelectionOffsets();
-    if (!offs.inEditor || offs.end <= offs.start) return;
+    if (!offs.inEditor || offs.end <= offs.start) {
+      // Collapsed caret inside a single active table cell -> Ctrl+C / Ctrl+X copies/cuts that single cell!
+      if (tblCtx && tblCtx.activeEntry) {
+        const cell = tblCtx.activeEntry.cell;
+        const hasCellStyle = Boolean(cell.cellStyle && !isDefaultRunStyle(cell.cellStyle));
+        if (!cell.text && !hasCellStyle) return;
+        const subDoc = extractTableSelectionSubDoc(tblCtx);
+        if (!subDoc) return;
+        const richHtml = buildRichHtmlForEditorDoc(subDoc, isLeg, [], { forceRich: true });
+        e.preventDefault();
+        e.clipboardData.setData("text/plain", subDoc.text);
+        if (richHtml) e.clipboardData.setData("text/html", richHtml);
+        inAppClipboard = {
+          plain: subDoc.text,
+          html: richHtml,
+          richDoc: cloneRichDoc(subDoc),
+          isInlineFragment: false,
+          isLegacy: isLeg,
+          ts: Date.now()
+        };
+        if (window.AndroidBridge && typeof window.AndroidBridge.copyHtml === "function" && richHtml) {
+          try { window.AndroidBridge.copyHtml(subDoc.text, richHtml); } catch (err) {}
+        }
+        if (isCut) {
+          clearSelectedTableCells(false);
+          flash("Cut cell");
+        } else {
+          flash("Copied cell");
+        }
+      }
+      return;
+    }
     const sliced = sliceRichDoc(doc, offs.start, offs.end, isLeg ? editorLatinSpans : []);
     if (!sliced.doc.text) return;
     const richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
@@ -17481,7 +17578,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const ae = document.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT")) return false;
     const ctx = getActiveTableContext();
-    return Boolean(ctx && ctx.selectedEntries.length > 1);
+    return Boolean(ctx && ctx.selectedEntries.length >= 1);
   };
   document.addEventListener("paste", e => {
     if (!e.defaultPrevented && canRouteMultiCellClipboard()) {
@@ -17540,8 +17637,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    const wasAlreadyActiveOrSelected = Boolean(
-      td.classList.contains("ed-td-active") ||
+    const wasMultiSelected = Boolean(
       td.classList.contains("ed-td-selected") ||
       formatPainterState
     );
@@ -17560,7 +17656,7 @@ document.addEventListener("DOMContentLoaded", () => {
       wrapEl,
       handleEl: null,
       fromHandle: false,
-      lockScroll: wasAlreadyActiveOrSelected || e.pointerType === "mouse",
+      lockScroll: wasMultiSelected || e.pointerType === "mouse",
       hasMovedCells: false,
       startX: e.clientX,
       startY: e.clientY
@@ -17568,20 +17664,20 @@ document.addEventListener("DOMContentLoaded", () => {
     applyActiveTableCellVisuals();
   });
 
-  $("fullEditor").addEventListener("touchmove", e => {
+  document.addEventListener("touchmove", e => {
     if (!tableDragAnchor || !e.touches || !e.touches.length) return;
     const t = e.touches[0];
-    if (tableDragAnchor.lockScroll || tableDragAnchor.fromHandle || tableDragAnchor.hasMovedCells) {
+    if (tableDragAnchor.fromHandle || tableDragAnchor.lockScroll || tableDragAnchor.hasMovedCells) {
       e.preventDefault();
       updateTableDragSelectionToPoint(t.clientX, t.clientY);
       return;
     }
-    // Even on first touch drag on an inactive cell, if finger crosses into another cell, lock scroll & select!
+    // If touch drag starts inside a cell and crosses into a different cell, lock scroll & select cells
     const dist = Math.hypot(t.clientX - tableDragAnchor.startX, t.clientY - tableDragAnchor.startY);
-    if (dist > 8) {
+    if (dist > 10) {
       const hitTd = findTdAtClientPoint(tableDragAnchor.tableEl, t.clientX, t.clientY);
       const hitRef = hitTd ? readTdRef(hitTd) : null;
-      if (hitRef && hitRef.itemIdx === tableDragAnchor.itemIdx &&
+      if (hitRef && hitRef.itemIdx === tableDragAnchor.itemIdx && activeTableCellRef &&
           (hitRef.rowIdx !== activeTableCellRef.rowIdx || hitRef.cellIdx !== activeTableCellRef.cellIdx)) {
         tableDragAnchor.lockScroll = true;
         e.preventDefault();
@@ -17590,10 +17686,26 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }, { passive: false });
 
+  document.addEventListener("touchend", () => {
+    if (tableDragAnchor && tableDragAnchor.fromHandle) {
+      finishTableDragSelection();
+    }
+  });
+
+  document.addEventListener("touchcancel", () => {
+    if (tableDragAnchor && tableDragAnchor.fromHandle) {
+      finishTableDragSelection();
+    }
+  });
+
   document.addEventListener("pointermove", e => {
     if (!tableDragAnchor || (e.pointerType === "mouse" && e.buttons !== 1)) return;
     if (tableDragAnchor.pointerId !== undefined && e.pointerId !== tableDragAnchor.pointerId) return;
-    if (tableDragAnchor.fromHandle) return;
+    if (tableDragAnchor.fromHandle) {
+      e.preventDefault();
+      updateTableDragSelectionToPoint(e.clientX, e.clientY);
+      return;
+    }
     const moved = updateTableDragSelectionToPoint(e.clientX, e.clientY);
     if (moved || tableDragAnchor.hasMovedCells) {
       e.preventDefault();
@@ -17754,6 +17866,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     syncKnownEditorState();
     editorCount();
+    if (activeTableCellRef) scheduleTableHandlesSync();
     scheduleEditorRulerSync(false);
     scheduleEditorCaretVisible({ center: false });
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -19018,7 +19131,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     if (isEditorFocused()) {
-      if (!preComposeEditorState && !isProgrammaticEdit) {
+      if (!preComposeEditorState && !isProgrammaticEdit && !tableDragAnchor) {
         syncActiveTableCellFromSelection();
         syncKnownEditorState();
         if (editorTypingFormat && editorTypingFormat.offset !== lastKnownEditorState.selStart) {
@@ -19173,4 +19286,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v107
+// v108
