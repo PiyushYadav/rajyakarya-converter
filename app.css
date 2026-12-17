@@ -5301,5 +5301,73 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 11px;
   }
 }
-/* v100-synced */
+/* Vertical & 2D Table Cell Selection Ergonomics (v101) */
+.full-editor .ed-td.ed-td-active,
+.full-editor .ed-td.ed-td-selected {
+  touch-action: none;
+}
+
+.full-editor .ed-table-wrap.tbl-selecting {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.full-editor .ed-table-wrap.tbl-selecting .ed-tbl-handles,
+.full-editor .ed-table-wrap.tbl-selecting .ed-col-resizer,
+.full-editor .ed-table-wrap.tbl-selecting .ed-row-resizer {
+  pointer-events: none;
+}
+
+.full-editor .ed-tbl-sel-handle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.full-editor .ed-tbl-sel-handle::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--focus-ring);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  transition: transform 0.12s ease;
+}
+
+.full-editor .ed-tbl-sel-handle:hover::after,
+.full-editor .ed-tbl-sel-handle.dragging::after {
+  transform: scale(1.28);
+}
+
+.full-editor .ed-tbl-sel-handle[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .full-editor .ed-tbl-sel-handle {
+    width: 30px;
+    height: 30px;
+    margin-left: -15px;
+    margin-top: -15px;
+  }
+
+  .full-editor .ed-tbl-sel-handle::after {
+    width: 12px;
+    height: 12px;
+  }
+}
+/* v101-final */
 
