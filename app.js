@@ -4458,6 +4458,77 @@ function hasCustomBlockMeta(b) {
     Math.abs(b.spaceBefore || 0) >= 0.5;
 }
 
+function serializeCellStyle(st) {
+  if (!st) return "";
+  const n = normalizeRunStyle(st);
+  if (isDefaultRunStyle(n)) return "";
+  return `${n.bold ? 1 : 0},${n.italic ? 1 : 0},${n.underline || ""},${n.size ?? ""}`;
+}
+
+function parseCellStyle(str) {
+  if (!str || typeof str !== "string") return null;
+  const parts = str.split(",");
+  if (parts.length < 4) return null;
+  const st = normalizeRunStyle({
+    bold: parts[0] === "1",
+    italic: parts[1] === "1",
+    underline: (parts[2] === "single" || parts[2] === "double") ? parts[2] : null,
+    size: parts[3] ? Number(parts[3]) : null
+  });
+  return isDefaultRunStyle(st) ? null : st;
+}
+
+function getCellBaseInlineStyle(cell) {
+  if (!cell) return { bold: false, italic: false, underline: null, size: null };
+  if (cell.text && cell.runs && cell.runs.length) {
+    let probe = 0;
+    while (probe < cell.text.length && /\s/.test(cell.text[probe])) probe++;
+    if (probe >= cell.text.length) probe = 0;
+    for (let i = 0; i < cell.runs.length; i++) {
+      const r = cell.runs[i];
+      if (probe >= r.start && probe < r.end) {
+        return {
+          bold: Boolean(r.bold),
+          italic: Boolean(r.italic),
+          underline: r.underline || null,
+          size: r.size ?? null
+        };
+      }
+    }
+    return { bold: false, italic: false, underline: null, size: null };
+  }
+  if (cell.cellStyle && !isDefaultRunStyle(cell.cellStyle)) {
+    return normalizeRunStyle(cell.cellStyle);
+  }
+  return { bold: false, italic: false, underline: null, size: null };
+}
+
+function applyPlainTextKeepingCellFormat(targetCell, rawText, fallbackStyle = null) {
+  if (!targetCell) return;
+  let ownStyle = getCellBaseInlineStyle(targetCell);
+  if (isDefaultRunStyle(ownStyle) && fallbackStyle && !isDefaultRunStyle(fallbackStyle)) {
+    ownStyle = normalizeRunStyle(fallbackStyle);
+  }
+  const cleanTxt = String(rawText || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+  targetCell.text = cleanTxt;
+  if (cleanTxt.length > 0 && !isDefaultRunStyle(ownStyle)) {
+    targetCell.runs = [{
+      start: 0,
+      end: cleanTxt.length,
+      bold: Boolean(ownStyle.bold),
+      italic: Boolean(ownStyle.italic),
+      underline: ownStyle.underline || null,
+      size: ownStyle.size ?? null
+    }];
+    targetCell.cellStyle = normalizeRunStyle(ownStyle);
+  } else {
+    targetCell.runs = [];
+    if (cleanTxt.length === 0 && !isDefaultRunStyle(ownStyle)) {
+      targetCell.cellStyle = normalizeRunStyle(ownStyle);
+    }
+  }
+}
+
 function normalizeTableCell(raw, fallbackWrap = true) {
   const cleanText = String(raw && typeof raw.text === "string" ? raw.text : "")
     .replace(/\r\n?/g, "\n")
@@ -4468,7 +4539,11 @@ function normalizeTableCell(raw, fallbackWrap = true) {
   const colspan = Math.max(1, Math.min(12, Math.floor(Number(raw && raw.colspan) || 1)));
   const rowspan = Math.max(1, Math.min(30, Math.floor(Number(raw && raw.rowspan) || 1)));
   const runs = normalizeRichRuns(raw && raw.runs, cleanText.length);
-  return { text: cleanText, align, valign, wrap, colspan, rowspan, runs };
+  const rawCs = raw && raw.cellStyle ? normalizeRunStyle(raw.cellStyle) : null;
+  const cellStyle = (rawCs && !isDefaultRunStyle(rawCs)) ? rawCs : null;
+  const out = { text: cleanText, align, valign, wrap, colspan, rowspan, runs };
+  if (cellStyle) out.cellStyle = cellStyle;
+  return out;
 }
 
 function createEmptyTableCell(wrap = true) {
@@ -4617,7 +4692,8 @@ function cloneTableItem(tbl) {
         italic: Boolean(r.italic),
         underline: r.underline || null,
         size: r.size ?? null
-      }))
+      })),
+      ...(cell.cellStyle ? { cellStyle: { ...cell.cellStyle } } : {})
     })))
   };
 }
@@ -4907,7 +4983,7 @@ function serializeRichDocKey(doc) {
         parts.push(`p:${it.align}:${it.rule || ""}:${it.text.length}`);
       } else {
         const rParts = it.rows.map(row => row.map(c =>
-          `${c.colspan}x${c.rowspan}:${c.align}:${c.valign}:${c.wrap ? 1 : 0}:${c.text.length}:${c.runs.map(r => `${r.start}-${r.end}-${r.bold?1:0}${r.italic?1:0}${r.underline||""}${r.size||""}`).join(".")}`
+          `${c.colspan}x${c.rowspan}:${c.align}:${c.valign}:${c.wrap ? 1 : 0}:${c.text.length}:${serializeCellStyle(c.cellStyle)}:${c.runs.map(r => `${r.start}-${r.end}-${r.bold?1:0}${r.italic?1:0}${r.underline||""}${r.size||""}`).join(".")}`
         ).join(","));
         const cwS = Array.isArray(it.colWidths) ? it.colWidths.join(",") : "";
         const rhS = Array.isArray(it.rowHeights) ? it.rowHeights.map(v => v || "").join(",") : "";
@@ -5081,6 +5157,7 @@ function collectEditorBlockEntries() {
     const cAlign = readBlockAlign(tdEl);
     const cValign = readCellValign(tdEl);
     const cWrap = readCellWrap(tdEl);
+    const cStyle = tdEl.dataset ? parseCellStyle(tdEl.dataset.cs) : null;
     const colspan = Math.max(1, Math.min(12, parseInt(tdEl.getAttribute("colspan") || "1", 10) || 1));
     const rowspan = Math.max(1, Math.min(30, parseInt(tdEl.getAttribute("rowspan") || "1", 10) || 1));
     const cellLines = [];
@@ -5097,6 +5174,7 @@ function collectEditorBlockEntries() {
         align: cAlign,
         valign: cValign,
         wrap: cWrap,
+        cellStyle: cStyle,
         colspan,
         rowspan,
         segments: [],
@@ -5387,6 +5465,7 @@ function extractEditorRichDoc() {
             align: ce.align,
             valign: ce.valign,
             wrap: ce.wrap,
+            cellStyle: ce.cellStyle || null,
             colspan: ce.colspan,
             rowspan: ce.rowspan
           });
@@ -5436,6 +5515,7 @@ function extractEditorRichDoc() {
           align: info.align,
           valign: info.valign,
           wrap: info.wrap,
+          cellStyle: info.cellStyle || null,
           colspan: info.colspan,
           rowspan: info.rowspan,
           runs: cRuns
@@ -5807,6 +5887,8 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
           td.dataset.align = cell.align;
           td.dataset.valign = cell.valign;
           td.dataset.wrap = cell.wrap ? "1" : "0";
+          const csAttr = serializeCellStyle(cell.cellStyle);
+          if (csAttr) td.dataset.cs = csAttr;
           if (cell.colspan > 1) td.setAttribute("colspan", String(cell.colspan));
           if (cell.rowspan > 1) td.setAttribute("rowspan", String(cell.rowspan));
 
@@ -5925,9 +6007,21 @@ function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = n
       const cr = map.cellRanges[k];
       if (s >= cr.start && e <= cr.end) {
         const cellRep = rep.replace(/\t/g, "    ");
-        const spliced = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, s - cr.start, e - cr.start, cellRep, explicitStyle);
+        let effStyle = explicitStyle;
+        if (!effStyle) {
+          const isEmptyCell = cr.cell.text.length === 0;
+          const replacingAll = s === cr.start && e === cr.end;
+          if (isEmptyCell || replacingAll) {
+            const baseSt = getCellBaseInlineStyle(cr.cell);
+            if (!isDefaultRunStyle(baseSt)) effStyle = baseSt;
+          }
+        }
+        const spliced = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, s - cr.start, e - cr.start, cellRep, effStyle);
         cr.cell.text = spliced.text;
         cr.cell.runs = spliced.runs;
+        if (spliced.text.length === 0 && effStyle && !isDefaultRunStyle(effStyle)) {
+          cr.cell.cellStyle = normalizeRunStyle(effStyle);
+        }
         return itemsToDoc(items, norm.margins);
       }
     }
@@ -6134,7 +6228,19 @@ function inspectSelectionStyle(doc, start, end) {
       let commonSize = undefined, mixedSize = false, sawContent = false;
       for (let k = 0; k < selEntries.length; k++) {
         const c = selEntries[k].cell;
-        if (!c.text.replace(/\n/g, "")) continue;
+        if (!c.text.replace(/\n/g, "")) {
+          if (c.cellStyle && !isDefaultRunStyle(c.cellStyle)) {
+            sawContent = true;
+            if (!c.cellStyle.bold) allBold = false;
+            if (!c.cellStyle.italic) allItalic = false;
+            if (c.cellStyle.underline !== "single") allSingleU = false;
+            if (c.cellStyle.underline !== "double") allDoubleU = false;
+            const sz = c.cellStyle.size ?? DEFAULT_DOC_SIZE_PT;
+            if (commonSize === undefined) commonSize = sz;
+            else if (commonSize !== sz) mixedSize = true;
+          }
+          continue;
+        }
         const pts = new Set([0, c.text.length]);
         c.runs.forEach(r => { pts.add(r.start); pts.add(r.end); });
         const sorted = Array.from(pts).sort((a, b) => a - b);
@@ -6168,9 +6274,12 @@ function inspectSelectionStyle(doc, start, end) {
 
     // Single cell active -> inspect inline runs over [s, e] with cell's align
     if (e <= s) {
-      const base = (editorTypingFormat && editorTypingFormat.offset === s)
+      let base = (editorTypingFormat && editorTypingFormat.offset === s)
         ? editorTypingFormat
         : getStyleAtOffset(norm.runs, s, norm.text.length);
+      if (isDefaultRunStyle(base) && tblCtx.activeEntry && !tblCtx.activeEntry.cell.text && tblCtx.activeEntry.cell.cellStyle) {
+        base = tblCtx.activeEntry.cell.cellStyle;
+      }
       return {
         bold: Boolean(base.bold),
         italic: Boolean(base.italic),
@@ -6763,6 +6872,16 @@ function syncTableToolbarState(docOverride = null) {
   setDis("tblMergeDown", !canMergeDown);
   setDis("tblMergeSel", !canMergeSel);
   setDis("tblSplitCell", !canSplit);
+  setDis("tblCopyCell", !inTbl);
+  setDis("tblPasteCells", !inTbl);
+  if ($("tblCopyCell")) {
+    $("tblCopyCell").textContent = (inTbl && ctx.selectedEntries.length > 1) ? "Copy Cells" : "Copy Cell";
+  }
+  if ($("tblPasteCells")) {
+    $("tblPasteCells").textContent = (inTbl && ctx.selectedEntries.length > 1)
+      ? `Paste (${ctx.selectedEntries.length} Cells)`
+      : "Paste to Cells";
+  }
 
   ["tblAlignLeft", "tblAlignCenter", "tblAlignRight", "tblAlignJustify"].forEach(id => setDis(id, !inTbl));
   ["tblValignTop", "tblValignMiddle", "tblValignBottom"].forEach(id => setDis(id, !inTbl));
@@ -8173,6 +8292,8 @@ function applyEditorInlineFormat(prop, explicitValue) {
       nextVal = (Number.isFinite(n) && n !== DEFAULT_DOC_SIZE_PT) ? Math.round(n) : null;
     }
     tblCtx.selectedEntries.forEach(en => {
+      const nextCs = normalizeRunStyle({ ...getCellBaseInlineStyle(en.cell), [prop]: nextVal });
+      en.cell.cellStyle = isDefaultRunStyle(nextCs) ? null : nextCs;
       if (en.cell.text.length > 0) {
         en.cell.runs = mutateLocalRunsInRange(en.cell.text.length, en.cell.runs, 0, en.cell.text.length, st => ({
           ...st,
@@ -8257,6 +8378,14 @@ function applyEditorInlineFormat(prop, explicitValue) {
   }
   base.offset = sel.start;
   editorTypingFormat = base;
+  if (tblCtx && tblCtx.activeEntry && !tblCtx.activeEntry.cell.text) {
+    const tdEl = findTdElementByRef(tblCtx.itemIdx, tblCtx.activeEntry.rowIdx, tblCtx.activeEntry.cellIdx);
+    if (tdEl) {
+      const csStr = serializeCellStyle(base);
+      if (csStr) tdEl.dataset.cs = csStr;
+      else delete tdEl.dataset.cs;
+    }
+  }
   try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
   setEditorSelectionOffsets(sel.start, sel.start);
   syncFormatToolbarState();
@@ -8423,11 +8552,13 @@ function clearEditorSelectionFormat() {
         en.cell.align = "left";
         en.cell.valign = "top";
         en.cell.runs = [];
+        delete en.cell.cellStyle;
       });
       nextDoc = itemsToDoc(tblCtx.items, doc.margins);
     } else {
       tblCtx.activeEntry.cell.align = "left";
       tblCtx.activeEntry.cell.valign = "top";
+      delete tblCtx.activeEntry.cell.cellStyle;
       nextDoc = applyRunMutationToRange(itemsToDoc(tblCtx.items, doc.margins), sel.start, sel.end, () => ({ bold: false, italic: false, underline: null, size: null }));
     }
   } else {
@@ -8617,6 +8748,9 @@ function applyFormatPainterAtCurrentTarget() {
         } else if (fp.block) {
           en.cell.align = fp.block.align;
         }
+        const paintedCs = normalizeRunStyle(fp.inline);
+        if (!isDefaultRunStyle(paintedCs)) en.cell.cellStyle = paintedCs;
+        else delete en.cell.cellStyle;
         if (en.cell.text.length > 0) {
           en.cell.runs = mutateLocalRunsInRange(en.cell.text.length, en.cell.runs, 0, en.cell.text.length, () => ({ ...fp.inline }));
         }
@@ -15797,6 +15931,9 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
   if (!textarea || !text) return;
 
   if (textarea.id === "fullEditor") {
+    if (pasteIntoSelectedTableCells({ plainText: text })) {
+      return;
+    }
     editorHistory.flush(() => captureEditorState());
     const offs = explicitSel || getEffectiveFormatSelection();
     clearPendingFormatSel();
@@ -15983,9 +16120,453 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
   }
 }
 
+function extractTableSelectionSubDoc(tblCtx) {
+  if (!tblCtx || !tblCtx.table || !tblCtx.gridInfo || !tblCtx.selectedEntries || !tblCtx.selectedEntries.length) {
+    return null;
+  }
+  const { rect, gridInfo, table, doc } = tblCtx;
+  const subRows = [];
+  for (let r = rect.r1; r <= rect.r2; r++) {
+    const subRow = [];
+    let c = rect.c1;
+    while (c <= rect.c2) {
+      const en = gridInfo.grid[r] && gridInfo.grid[r][c];
+      if (!en) {
+        subRow.push(createEmptyTableCell(table.wrap));
+        c += 1;
+        continue;
+      }
+      if (en.r0 === r && en.c0 === c) {
+        subRow.push(normalizeTableCell({
+          ...en.cell,
+          colspan: Math.min(en.cell.colspan, rect.c2 - c + 1),
+          rowspan: Math.min(en.cell.rowspan, rect.r2 - r + 1)
+        }));
+      }
+      c = en.c1 + 1;
+    }
+    if (subRow.length) subRows.push(subRow);
+  }
+  if (!subRows.length) return null;
+  return itemsToDoc([normalizeTableItem({ type: "table", wrap: table.wrap, rows: subRows })], doc.margins);
+}
+
+function copyActiveTableCells(triggerBtn = null) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return false;
+  flushPendingEditorCompositionUpgrade();
+  const doc = extractEditorRichDoc();
+  const tblCtx = getActiveTableContext(doc);
+  if (!tblCtx || !tblCtx.selectedEntries.length) {
+    flash("Tap inside a table cell first");
+    return false;
+  }
+  const isLeg = activeField === "legacy_text";
+  const subDoc = extractTableSelectionSubDoc(tblCtx);
+  if (!subDoc) return false;
+  const richHtml = buildRichHtmlForEditorDoc(subDoc, isLeg, [], { forceRich: true });
+  const cellCount = tblCtx.selectedEntries.length;
+  copyValue(subDoc.text, triggerBtn, {
+    label: cellCount > 1 ? `Copied ${cellCount} cells` : "Copied cell",
+    richHtml,
+    richDoc: subDoc,
+    isInlineFragment: false,
+    isLegacy: isLeg,
+    allowInAppFallback: true,
+    clearTarget: null
+  });
+  return true;
+}
+
+function clearSelectedTableCells(showToast = true) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return false;
+  flushPendingEditorCompositionUpgrade();
+  const doc = extractEditorRichDoc();
+  const tblCtx = getActiveTableContext(doc);
+  if (!tblCtx || !tblCtx.selectedEntries.length) return false;
+  const anyNonEmpty = tblCtx.selectedEntries.some(en => Boolean(en.cell.text));
+  if (!anyNonEmpty) return false;
+
+  editorHistory.flush(() => captureEditorState());
+  const savedRange = selectedTableRange ? { ...selectedTableRange } : null;
+  const savedActive = activeTableCellRef ? { ...activeTableCellRef } : null;
+  tblCtx.selectedEntries.forEach(en => {
+    const prevBase = getCellBaseInlineStyle(en.cell);
+    if (!isDefaultRunStyle(prevBase)) en.cell.cellStyle = normalizeRunStyle(prevBase);
+    en.cell.text = "";
+    en.cell.runs = [];
+  });
+  const nextDoc = itemsToDoc(tblCtx.items, doc.margins);
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+
+  isProgrammaticEdit = true;
+  try {
+    editorTypingFormat = null;
+    activeTableCellRef = savedActive;
+    selectedTableRange = savedRange;
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+  if (showToast) {
+    const n = tblCtx.selectedEntries.length;
+    flash(n > 1 ? `Cleared ${n} cells` : "Cell cleared");
+  }
+  return true;
+}
+
+function extractSingleTableItemFromDoc(doc) {
+  if (!doc || !docHasTables(doc)) return null;
+  const items = docToItems(doc);
+  let foundTable = null;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.type === "table") {
+      if (foundTable) return null; // multiple tables -> fall back to plain text broadcast
+      foundTable = it;
+    } else if (it.type === "p" && it.text.trim()) {
+      return null; // non-empty text outside table -> fall back to combined broadcast
+    } else if (it.type === "pagebreak") {
+      return null;
+    }
+  }
+  return foundTable;
+}
+
+function cloneCellRunsNormalized(runs, maxLen) {
+  return normalizeRichRuns(
+    (runs || []).map(r => ({
+      start: r.start,
+      end: r.end,
+      bold: Boolean(r.bold),
+      italic: Boolean(r.italic),
+      underline: r.underline || null,
+      size: r.size ?? null
+    })),
+    maxLen
+  );
+}
+
+function pasteTableDocIntoSingleActiveCell(pastedDoc, explicitSel = null) {
+  const ed = $("fullEditor");
+  if (!ed || !pastedDoc) return false;
+  const srcTable = extractSingleTableItemFromDoc(pastedDoc);
+  if (!srcTable) return false;
+
+  let prevDoc = extractEditorRichDoc();
+  let tblCtx = getActiveTableContext(prevDoc);
+  if (!tblCtx || tblCtx.selectedEntries.length !== 1 || !tblCtx.activeEntry) return false;
+
+  const srcGrid = buildTableGrid(srcTable);
+  if (!srcGrid.entries.length) return false;
+
+  const offs = explicitSel || getEffectiveFormatSelection();
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  let docToUse = cloneRichDoc(pastedDoc);
+  let scriptNote = "";
+
+  const insText = docToUse.text || "";
+  const insDetected = detectPastedScript(insText);
+  if (activeField === "unicode_text" && insDetected === "legacy" && !HAS_DEVANAGARI_RE.test(insText)) {
+    docToUse = convertRichDocScript(docToUse, "legacy_text", []).doc;
+    scriptNote = " (converted to Unicode)";
+  } else if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(insText)) {
+    const origField = editorSnapshotBeforeOpen ? editorSnapshotBeforeOpen.field : null;
+    const nextKind = origField === "unicode_text" ? "editor" : "detected";
+    prevDoc = upgradeMixedDevlysDocToUnicode(prevDoc, editorLatinSpans);
+    editorLatinSpans = [];
+    applyEditorFieldUI("unicode_text", nextKind);
+    tblCtx = getActiveTableContext(prevDoc);
+    if (!tblCtx || !tblCtx.activeEntry) return false;
+    scriptNote = " (switched to Unicode)";
+  }
+
+  const convTable = extractSingleTableItemFromDoc(docToUse);
+  if (!convTable) return false;
+  const convGrid = buildTableGrid(convTable);
+  if (!convGrid.entries.length) return false;
+
+  editorHistory.flush(() => captureEditorState());
+  const { items, gridInfo, activeEntry, itemIdx } = tblCtx;
+
+  // 1x1 copied cell -> paste directly inside the active cell (preserving cursor splice or full cell replace)
+  if (convGrid.rowCount === 1 && convGrid.colCount === 1) {
+    const srcCell = convGrid.entries[0].cell;
+    const cleanTxt = String(srcCell.text || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+    const map = computeItemsOffsetMap(items);
+    const cellMap = map.cellRanges.find(cr => cr.itemIdx === itemIdx && cr.rowIdx === activeEntry.rowIdx && cr.cellIdx === activeEntry.cellIdx);
+    const targetCell = activeEntry.cell;
+    const cellWasEmpty = !targetCell.text;
+    let nextCaretOffset = cellMap ? cellMap.start + cleanTxt.length : offs.start + cleanTxt.length;
+
+    if (cellMap && !cellWasEmpty && offs.start >= cellMap.start && offs.end <= cellMap.end) {
+      const locS = offs.start - cellMap.start;
+      const locE = offs.end - cellMap.start;
+      const spliced = spliceLocalTextAndRuns(targetCell.text, targetCell.runs, locS, locE, cleanTxt);
+      const mergedRuns = spliced.runs.slice();
+      for (let k = 0; k < srcCell.runs.length; k++) {
+        const rn = srcCell.runs[k];
+        mergedRuns.push({ start: locS + rn.start, end: locS + rn.end, bold: rn.bold, italic: rn.italic, underline: rn.underline, size: rn.size });
+      }
+      targetCell.text = spliced.text;
+      targetCell.runs = normalizeRichRuns(mergedRuns, spliced.text.length);
+      if (locS === 0 && locE === cellMap.end - cellMap.start) {
+        targetCell.align = srcCell.align;
+        targetCell.valign = srcCell.valign;
+        targetCell.wrap = srcCell.wrap;
+      }
+      nextCaretOffset = cellMap.start + locS + cleanTxt.length;
+    } else {
+      targetCell.text = cleanTxt;
+      targetCell.runs = cloneCellRunsNormalized(srcCell.runs, cleanTxt.length);
+      const srcCs = getCellBaseInlineStyle(srcCell);
+      if (!isDefaultRunStyle(srcCs)) targetCell.cellStyle = normalizeRunStyle(srcCs);
+      else delete targetCell.cellStyle;
+      targetCell.align = srcCell.align;
+      targetCell.valign = srcCell.valign;
+      targetCell.wrap = srcCell.wrap;
+    }
+
+    const nextDoc = itemsToDoc(items, prevDoc.margins);
+    isProgrammaticEdit = true;
+    try {
+      editorTypingFormat = null;
+      activeTableCellRef = { itemIdx, rowIdx: activeEntry.rowIdx, cellIdx: activeEntry.cellIdx };
+      selectedTableRange = null;
+      if (activeField !== "legacy_text") editorLatinSpans = [];
+      renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+      if (scroller) scroller.scrollTop = savedScroll;
+      setEditorSelectionOffsets(nextCaretOffset, nextCaretOffset);
+      syncKnownEditorState();
+      editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+    syncFormatToolbarState();
+    flash(`Pasted into cell${scriptNote}`);
+    return true;
+  }
+
+  // Multi-cell copied sub-table pasted at a single active cell -> fill cells starting from (r0, c0) within table bounds
+  const startR = activeEntry.r0;
+  const startC = activeEntry.c0;
+  const touched = new Set();
+  let maxR = startR;
+  let maxC = startC;
+  for (let sr = 0; sr < convGrid.rowCount; sr++) {
+    const tr = startR + sr;
+    if (tr >= gridInfo.rowCount) break;
+    for (let sc = 0; sc < convGrid.colCount; sc++) {
+      const tc = startC + sc;
+      if (tc >= gridInfo.colCount) break;
+      const srcEn = convGrid.grid[sr] && convGrid.grid[sr][sc];
+      const dstEn = gridInfo.grid[tr] && gridInfo.grid[tr][tc];
+      if (!srcEn || !dstEn || touched.has(dstEn.cell)) continue;
+      touched.add(dstEn.cell);
+      const cleanTxt = String(srcEn.cell.text || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+      dstEn.cell.text = cleanTxt;
+      dstEn.cell.runs = cloneCellRunsNormalized(srcEn.cell.runs, cleanTxt.length);
+      dstEn.cell.align = srcEn.cell.align;
+      dstEn.cell.valign = srcEn.cell.valign;
+      dstEn.cell.wrap = srcEn.cell.wrap;
+      if (dstEn.r1 > maxR) maxR = dstEn.r1;
+      if (dstEn.c1 > maxC) maxC = dstEn.c1;
+    }
+  }
+  if (!touched.size) return false;
+
+  const nextDoc = itemsToDoc(items, prevDoc.margins);
+  isProgrammaticEdit = true;
+  try {
+    editorTypingFormat = null;
+    activeTableCellRef = { itemIdx, rowIdx: activeEntry.rowIdx, cellIdx: activeEntry.cellIdx };
+    selectedTableRange = touched.size > 1 ? { itemIdx, r1: startR, c1: startC, r2: maxR, c2: maxC } : null;
+    if (activeField !== "legacy_text") editorLatinSpans = [];
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+  flash(`Pasted into ${touched.size} ${touched.size === 1 ? "cell" : "cells"}${scriptNote}`);
+  return true;
+}
+
+function pasteIntoSelectedTableCells(payload) {
+  const ed = $("fullEditor");
+  if (!ed || !payload) return false;
+  let prevDoc = extractEditorRichDoc();
+  let tblCtx = getActiveTableContext(prevDoc);
+  if (!tblCtx || tblCtx.selectedEntries.length <= 1) return false;
+
+  const isRich = Boolean(payload.richDoc);
+  let docToInsert = isRich ? cloneRichDoc(payload.richDoc) : null;
+  let plainText = isRich ? (docToInsert.text || "") : String(payload.plainText || "").replace(/\r\n?/g, "\n");
+  const applyMeta = Boolean(payload.applyBlockMeta);
+  const savedRange = selectedTableRange ? { ...selectedTableRange } : null;
+  const savedActive = activeTableCellRef ? { ...activeTableCellRef } : null;
+  const scroller = getEditorScroller();
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+
+  editorHistory.flush(() => captureEditorState());
+
+  // Cross-script handling so pasting DevLys into Unicode (or Unicode into DevLys) stays script-consistent
+  let scriptNote = "";
+  const insDetected = detectPastedScript(plainText);
+  if (activeField === "unicode_text" && insDetected === "legacy" && !HAS_DEVANAGARI_RE.test(plainText)) {
+    if (docToInsert) {
+      docToInsert = convertRichDocScript(docToInsert, "legacy_text", []).doc;
+      plainText = docToInsert.text || "";
+    } else {
+      plainText = convertDevlysToUnicodeWithSpans(plainText, []);
+    }
+    scriptNote = " (converted to Unicode)";
+  } else if (activeField === "legacy_text" && HAS_DEVANAGARI_RE.test(plainText)) {
+    const origField = editorSnapshotBeforeOpen ? editorSnapshotBeforeOpen.field : null;
+    const nextKind = origField === "unicode_text" ? "editor" : "detected";
+    prevDoc = upgradeMixedDevlysDocToUnicode(prevDoc, editorLatinSpans);
+    editorLatinSpans = [];
+    applyEditorFieldUI("unicode_text", nextKind);
+    tblCtx = getActiveTableContext(prevDoc);
+    if (!tblCtx || tblCtx.selectedEntries.length <= 1) return false;
+    scriptNote = " (switched to Unicode)";
+  }
+
+  const { items, rect, selectedEntries } = tblCtx;
+  const cellCount = selectedEntries.length;
+
+  const applySingleCellDataToTarget = (targetCell, srcData, applyCellStyle) => {
+    const cleanTxt = String(srcData.text || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+    targetCell.text = cleanTxt;
+    targetCell.runs = cloneCellRunsNormalized(srcData.runs, cleanTxt.length);
+    const srcCs = getCellBaseInlineStyle(srcData);
+    if (!isDefaultRunStyle(srcCs)) targetCell.cellStyle = normalizeRunStyle(srcCs);
+    else delete targetCell.cellStyle;
+    if (applyCellStyle) {
+      if (VALID_ALIGNS.has(srcData.align)) targetCell.align = srcData.align;
+      if (VALID_VALIGNS.has(srcData.valign)) targetCell.valign = srcData.valign;
+      if (typeof srcData.wrap === "boolean") targetCell.wrap = srcData.wrap;
+    }
+  };
+
+  if (docToInsert) {
+    const srcTable = extractSingleTableItemFromDoc(docToInsert);
+    if (srcTable) {
+      const srcGrid = buildTableGrid(srcTable);
+      const srcR = Math.max(1, srcGrid.rowCount);
+      const srcC = Math.max(1, srcGrid.colCount);
+      if (srcR === 1 && srcC === 1 && srcGrid.entries[0]) {
+        // Single copied cell -> broadcast text, runs & cell formatting into ALL selected cells
+        const srcCell = srcGrid.entries[0].cell;
+        selectedEntries.forEach(en => applySingleCellDataToTarget(en.cell, srcCell, true));
+      } else {
+        // Multi-cell copied sub-table -> tile/map across the selected rectangle
+        selectedEntries.forEach(en => {
+          const sr = ((en.r0 - rect.r1) % srcR + srcR) % srcR;
+          const sc = ((en.c0 - rect.c1) % srcC + srcC) % srcC;
+          const srcEn = (srcGrid.grid[sr] && srcGrid.grid[sr][sc]) || srcGrid.entries[0];
+          if (srcEn && srcEn.cell) {
+            applySingleCellDataToTarget(en.cell, srcEn.cell, true);
+          }
+        });
+      }
+    } else {
+      // Non-table richDoc (e.g. text selected & copied from a cell or paragraph) -> fill ALL selected cells
+      const rawTxt = String(docToInsert.text || "").replace(/\r\n?/g, "\n");
+      let cleanTxt = rawTxt;
+      let mappedRuns = docToInsert.runs || [];
+      if (rawTxt.includes("\t")) {
+        // Remap run offsets cleanly if any tab expands to 4 spaces
+        const parts = [];
+        const offMap = new Array(rawTxt.length + 1);
+        let outLen = 0;
+        for (let i = 0; i < rawTxt.length; i++) {
+          offMap[i] = outLen;
+          if (rawTxt[i] === "\t") { parts.push("    "); outLen += 4; }
+          else { parts.push(rawTxt[i]); outLen += 1; }
+        }
+        offMap[rawTxt.length] = outLen;
+        cleanTxt = parts.join("");
+        mappedRuns = mappedRuns.map(r => ({ ...r, start: offMap[r.start] ?? r.start, end: offMap[r.end] ?? r.end }));
+      }
+      const blk0 = (docToInsert.blocks && docToInsert.blocks[0]) ? docToInsert.blocks[0] : null;
+      const singleAlign = (applyMeta && blk0 && VALID_ALIGNS.has(blk0.align) && blk0.align !== "left") ? blk0.align : null;
+      const normRuns = cloneCellRunsNormalized(mappedRuns, cleanTxt.length);
+      if (normRuns.length === 0 && !singleAlign) {
+        // Unformatted copied fragment -> keep each target cell's own formatting
+        selectedEntries.forEach(en => applyPlainTextKeepingCellFormat(en.cell, cleanTxt));
+      } else {
+        selectedEntries.forEach(en => {
+          en.cell.text = cleanTxt;
+          en.cell.runs = cloneCellRunsNormalized(normRuns, cleanTxt.length);
+          const nextCs = getCellBaseInlineStyle(en.cell);
+          if (!isDefaultRunStyle(nextCs)) en.cell.cellStyle = normalizeRunStyle(nextCs);
+          else delete en.cell.cellStyle;
+          if (singleAlign) en.cell.align = singleAlign;
+        });
+      }
+    }
+  } else {
+    // Plain text paste: keep each target cell's own formatting (bold/italic/underline/size/align/valign/wrap)
+    if (plainText.includes("\t")) {
+      const tsvRows = plainText.split("\n").map(line => line.split("\t"));
+      const srcR = Math.max(1, tsvRows.length);
+      selectedEntries.forEach(en => {
+        const sr = ((en.r0 - rect.r1) % srcR + srcR) % srcR;
+        const rowArr = tsvRows[sr] || [""];
+        const srcC = Math.max(1, rowArr.length);
+        const sc = ((en.c0 - rect.c1) % srcC + srcC) % srcC;
+        applyPlainTextKeepingCellFormat(en.cell, rowArr[sc] || "");
+      });
+    } else {
+      selectedEntries.forEach(en => applyPlainTextKeepingCellFormat(en.cell, plainText));
+    }
+  }
+
+  const nextDoc = itemsToDoc(items, prevDoc.margins);
+  isProgrammaticEdit = true;
+  try {
+    editorTypingFormat = null;
+    activeTableCellRef = savedActive;
+    selectedTableRange = savedRange;
+    if (activeField !== "legacy_text") editorLatinSpans = [];
+    renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+    if (scroller) scroller.scrollTop = savedScroll;
+    syncKnownEditorState();
+    editorCount();
+    if (isEditorFindOpen()) updateEditorFindMatches(false);
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitEditorSnapshot();
+  syncFormatToolbarState();
+  flash(`Pasted into ${cellCount} cells${scriptNote}`);
+  return true;
+}
+
 function pasteRichDocIntoFullEditor(pastedDoc, applyBlockMeta = true, toastLabel = "Pasted with formatting", explicitSel = null) {
   const ed = $("fullEditor");
   if (!ed || !pastedDoc) return false;
+  if (pasteIntoSelectedTableCells({ richDoc: pastedDoc, applyBlockMeta })) {
+    return true;
+  }
+  if (pasteTableDocIntoSingleActiveCell(pastedDoc, explicitSel)) {
+    return true;
+  }
   editorHistory.flush(() => captureEditorState());
   const offs = explicitSel || getEffectiveFormatSelection();
   clearPendingFormatSel();
@@ -16074,34 +16655,11 @@ function copyEditorContent(triggerBtn) {
 
   const tblCtx = getActiveTableContext(doc);
   if (tblCtx && tblCtx.selectedEntries.length > 1) {
-    // Copy dragged multi-cell table range as a clean standalone sub-table
-    const { rect, gridInfo, table } = tblCtx;
-    const subRows = [];
-    for (let r = rect.r1; r <= rect.r2; r++) {
-      const subRow = [];
-      let c = rect.c1;
-      while (c <= rect.c2) {
-        const en = gridInfo.grid[r] && gridInfo.grid[r][c];
-        if (!en) {
-          subRow.push(createEmptyTableCell(table.wrap));
-          c += 1;
-          continue;
-        }
-        if (en.r0 === r && en.c0 === c) {
-          subRow.push(normalizeTableCell({
-            ...en.cell,
-            colspan: Math.min(en.cell.colspan, rect.c2 - c + 1),
-            rowspan: Math.min(en.cell.rowspan, rect.r2 - r + 1)
-          }));
-        }
-        c = en.c1 + 1;
-      }
-      if (subRow.length) subRows.push(subRow);
-    }
-    if (subRows.length) {
-      copiedDoc = itemsToDoc([normalizeTableItem({ type: "table", wrap: table.wrap, rows: subRows })], doc.margins);
-      val = copiedDoc.text;
-      richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, [], { forceRich: true });
+    const subDoc = extractTableSelectionSubDoc(tblCtx);
+    if (subDoc) {
+      copiedDoc = subDoc;
+      val = subDoc.text;
+      richHtml = buildRichHtmlForEditorDoc(subDoc, isLeg, [], { forceRich: true });
       copiedSelection = true;
     }
   } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length && !docHasStructuredItems(doc)) {
@@ -16143,8 +16701,14 @@ async function pasteIntoTextarea(textarea) {
   const isFullEd = textarea.id === "fullEditor";
 
   if (isFullEd) {
-    // Capture caret/selection SYNCHRONOUSLY before any async clipboard prompt or permission check!
+    // Capture caret/selection & multi-cell table range SYNCHRONOUSLY before any async clipboard prompt!
     const targetSel = getEffectiveFormatSelection();
+    const savedTblRange = selectedTableRange ? { ...selectedTableRange } : null;
+    const savedTblCell = activeTableCellRef ? { ...activeTableCellRef } : null;
+    const restoreTblSel = () => {
+      if (savedTblCell && !activeTableCellRef) activeTableCellRef = { ...savedTblCell };
+      if (savedTblRange && !selectedTableRange) selectedTableRange = { ...savedTblRange };
+    };
     clearPendingFormatSel();
     const normNl = s => String(s || "").replace(/\r\n?/g, "\n");
 
@@ -16194,6 +16758,8 @@ async function pasteIntoTextarea(textarea) {
     }
 
     const cleanPlain = normNl(plainText);
+
+    restoreTblSel();
 
     // 3. Exact match against our lossless in-app richDoc FIRST (preserves tables, merges, colWidths, rowHeights, pagebreaks, indents)
     if (
@@ -16638,8 +17204,8 @@ document.addEventListener("DOMContentLoaded", () => {
       updateUndoButtons();
     }
   });
-  $("fullEditor").addEventListener("paste", e => {
-    if (isProgrammaticEdit) return;
+  const handleEditorNativePaste = e => {
+    if (isProgrammaticEdit || e.defaultPrevented) return;
     const htmlData = e.clipboardData && e.clipboardData.getData("text/html");
     const rawText = e.clipboardData && e.clipboardData.getData("text/plain");
     const cleanText = String(rawText || "").replace(/\r\n?/g, "\n");
@@ -16671,15 +17237,47 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!cleanText) return;
     e.preventDefault();
     applyPastedTextToField($("fullEditor"), cleanText, offs);
-  });
+  };
+  $("fullEditor").addEventListener("paste", handleEditorNativePaste);
 
   const handleEditorNativeCopyOrCut = (e, isCut) => {
-    if (isProgrammaticEdit || !e.clipboardData) return;
-    const offs = getEditorSelectionOffsets();
-    if (!offs.inEditor || offs.end <= offs.start) return;
+    if (isProgrammaticEdit || e.defaultPrevented || !e.clipboardData) return;
     flushPendingEditorCompositionUpgrade();
     const doc = extractEditorRichDoc();
     const isLeg = activeField === "legacy_text";
+
+    // Multi-cell dragged/Shift-selected table range (works with Ctrl+C / Ctrl+X even when DOM selection was cleared)
+    const tblCtx = getActiveTableContext(doc);
+    if (tblCtx && tblCtx.selectedEntries.length > 1) {
+      const subDoc = extractTableSelectionSubDoc(tblCtx);
+      if (!subDoc) return;
+      const richHtml = buildRichHtmlForEditorDoc(subDoc, isLeg, [], { forceRich: true });
+      e.preventDefault();
+      e.clipboardData.setData("text/plain", subDoc.text);
+      if (richHtml) e.clipboardData.setData("text/html", richHtml);
+      inAppClipboard = {
+        plain: subDoc.text,
+        html: richHtml,
+        richDoc: cloneRichDoc(subDoc),
+        isInlineFragment: false,
+        isLegacy: isLeg,
+        ts: Date.now()
+      };
+      if (window.AndroidBridge && typeof window.AndroidBridge.copyHtml === "function" && richHtml) {
+        try { window.AndroidBridge.copyHtml(subDoc.text, richHtml); } catch (err) {}
+      }
+      const n = tblCtx.selectedEntries.length;
+      if (isCut) {
+        clearSelectedTableCells(false);
+        flash(`Cut ${n} cells`);
+      } else {
+        flash(`Copied ${n} cells`);
+      }
+      return;
+    }
+
+    const offs = getEditorSelectionOffsets();
+    if (!offs.inEditor || offs.end <= offs.start) return;
     const sliced = sliceRichDoc(doc, offs.start, offs.end, isLeg ? editorLatinSpans : []);
     if (!sliced.doc.text) return;
     const richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
@@ -16724,6 +17322,36 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   $("fullEditor").addEventListener("copy", e => handleEditorNativeCopyOrCut(e, false));
   $("fullEditor").addEventListener("cut", e => handleEditorNativeCopyOrCut(e, true));
+
+  // Document-level clipboard routing when multi-cell table selection is active (DOM selection is cleared during cell drag)
+  const canRouteMultiCellClipboard = () => {
+    if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return false;
+    if (
+      ($("saveOverlay") && $("saveOverlay").classList.contains("open")) ||
+      ($("templateSaveOverlay") && $("templateSaveOverlay").classList.contains("open")) ||
+      ($("recentOverlay") && $("recentOverlay").classList.contains("open")) ||
+      ($("aboutOverlay") && $("aboutOverlay").classList.contains("open"))
+    ) return false;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT")) return false;
+    const ctx = getActiveTableContext();
+    return Boolean(ctx && ctx.selectedEntries.length > 1);
+  };
+  document.addEventListener("paste", e => {
+    if (!e.defaultPrevented && canRouteMultiCellClipboard()) {
+      handleEditorNativePaste(e);
+    }
+  });
+  document.addEventListener("copy", e => {
+    if (!e.defaultPrevented && canRouteMultiCellClipboard()) {
+      handleEditorNativeCopyOrCut(e, false);
+    }
+  });
+  document.addEventListener("cut", e => {
+    if (!e.defaultPrevented && canRouteMultiCellClipboard()) {
+      handleEditorNativeCopyOrCut(e, true);
+    }
+  });
   $("fullEditor").addEventListener("compositionstart", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
@@ -17120,6 +17748,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("tblMergeDown")) $("tblMergeDown").addEventListener("click", () => modifyTableStructure("mergeDown"));
   if ($("tblMergeSel")) $("tblMergeSel").addEventListener("click", () => modifyTableStructure("mergeSel"));
   if ($("tblSplitCell")) $("tblSplitCell").addEventListener("click", () => modifyTableStructure("splitCell"));
+  if ($("tblCopyCell")) $("tblCopyCell").addEventListener("click", () => copyActiveTableCells($("tblCopyCell")));
+  if ($("tblPasteCells")) $("tblPasteCells").addEventListener("click", () => pasteIntoTextarea($("fullEditor")));
   if ($("tblDelete")) $("tblDelete").addEventListener("click", () => modifyTableStructure("deleteTable"));
   document.querySelectorAll("#ribbonPanelTable [data-tbl-align]").forEach(btn => {
     btn.addEventListener("click", () => applyTableCellAlignment(btn.dataset.tblAlign));
@@ -17759,6 +18389,18 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     if (tplSaveOpen || saveOpen || aboutOpen || recentOpen) return;
+    if (editorOpen && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace")) {
+      const ae = document.activeElement;
+      const inInput = Boolean(ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT"));
+      if (!inInput && selectedTableRange) {
+        const tblCtx = getActiveTableContext();
+        if (tblCtx && tblCtx.selectedEntries.length > 1) {
+          e.preventDefault();
+          clearSelectedTableCells(true);
+          return;
+        }
+      }
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -18305,4 +18947,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v104
+// v106
