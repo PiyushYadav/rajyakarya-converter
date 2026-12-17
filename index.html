@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=115">
+  <link rel="stylesheet" href="app.css?v=116">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -262,6 +262,14 @@
 
       <!-- Dropdown 1: File -->
       <div id="ribbonPanelFile" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabFile" hidden>
+        <div class="menu-section-label">AutoSave</div>
+        <button type="button" id="editorMenuAutoSave" class="menu-item-btn menu-autosave-btn" role="menuitemcheckbox" aria-checked="false" title="First-time save, then automatically save edits while editor is open">
+          <span class="autosave-dot" aria-hidden="true"></span>
+          <span class="menu-item-text">AutoSave</span>
+          <span id="editorMenuAutoSaveHint" class="menu-item-hint">Off</span>
+        </button>
+        <div id="editorAutoSaveTargetMeta" class="menu-autosave-meta" hidden></div>
+        <div class="menu-sep" role="separator"></div>
         <div class="menu-section-label">Save &amp; Export</div>
         <button type="button" id="editorSaveDraftBtn" class="menu-item-btn" data-menu-close="1" title="Save as TXT, DOCX, PDF or Template (Ctrl+S)" aria-label="Save as TXT, DOCX, PDF or Template" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
@@ -798,6 +806,10 @@
             <div class="editor-title-wrap">
               <strong id="editorTitle">Editor</strong>
               <span id="editorDetectBadge" class="editor-detect-badge" hidden>Auto</span>
+              <button type="button" id="editorAutoSavePill" class="editor-autosave-pill" aria-pressed="false" title="Enable AutoSave (saves once, then auto-saves edits)">
+                <span class="autosave-dot" aria-hidden="true"></span>
+                <span id="editorAutoSaveText">AutoSave: Off</span>
+              </button>
             </div>
             <span id="editorCount" class="editor-count" aria-live="polite">Words: 0 · Chars: 0</span>
           </div>
@@ -1020,6 +1032,14 @@
           <span>Exports a reusable <code>.rktemplate.json</code> file in addition to the Templates menu.</span>
         </span>
       </label>
+
+      <label id="saveAutoSaveWrap" class="tpl-export-check save-autosave-check" for="saveAutoSaveCheck" hidden>
+        <input id="saveAutoSaveCheck" type="checkbox">
+        <span class="tpl-export-check-text">
+          <strong>AutoSave future edits while editor is open</strong>
+          <span id="saveAutoSaveDesc">First save sets your target; later edits save automatically after you pause typing.</span>
+        </span>
+      </label>
     </div>
 
     <div class="save-footer">
@@ -1082,8 +1102,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=115"></script>
-<script src="app.js?v=115"></script>
+<script src="converter.js?v=116"></script>
+<script src="app.js?v=116"></script>
 </body>
 </html>
-<!-- v115 -->
+<!-- v116 -->

@@ -6,6 +6,8 @@ const QUICKVIEW_PREF_KEY = "rajyakaryahindi-quickview";
 const DRAFT_KEY = "rajyakaryahindi-draft";
 const RECENT_KEY = "rajyakaryahindi-recent";
 const SAVE_FORMAT_KEY = "rajyakaryahindi-save-format";
+const EDITOR_AUTOSAVE_PREF_KEY = "rajyakaryahindi-editor-autosave";
+const EDITOR_AUTOSAVE_DEBOUNCE_MS = 1500;
 const RULER_PREF_KEY = "rajyakaryahindi-editor-ruler";
 const EDITOR_VIEW_MODE_KEY = "rajyakaryahindi-editor-view-mode";
 const CUSTOM_TEMPLATES_KEY = "rajyakaryahindi-custom-templates";
@@ -674,6 +676,29 @@ let saveSelectedSource = "unicode_text";
 let saveSelectedFormat = "txt";
 let saveNameTouched = false;
 let isSavingFile = false;
+let editorAutoSavePreferred = false;
+let saveModalPromptedForAutoSave = false;
+function createEmptyEditorAutoSaveState() {
+  return {
+    enabled: false,
+    linked: false,
+    kind: null, // "file" | "template" | "draft"
+    ext: null,
+    label: "",
+    fileHandle: null,
+    templateId: null,
+    templateName: null,
+    templateExportHandle: null,
+    recentEntryId: null,
+    lastSavedKey: "",
+    lastSavedAt: 0,
+    dirty: false,
+    saving: false,
+    rerunAfterSave: false,
+    timer: null
+  };
+}
+let editorAutoSave = createEmptyEditorAutoSaveState();
 let editorSnapshotBeforeOpen = null;
 let savedFieldRichDocs = { legacy_text: null, unicode_text: null };
 let editorTypingFormat = null;
@@ -1428,6 +1453,7 @@ function editorCount() {
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
   syncFormatToolbarState();
+  scheduleEditorAutoSave();
 }
 
 // Unified smooth scroll, font calibration, QuickView & 1:1 line-mirrored dual-pane sync engine
@@ -3859,6 +3885,7 @@ function setAppHeight() {
     }
     if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
       syncEditorViewModeBtnLabel();
+      syncEditorAutoSaveUI();
       applyEditorFontSize(null, false);
       if (activeRibbonTab) setRibbonTab(activeRibbonTab);
       if (isEditorFocused()) {
@@ -10859,6 +10886,7 @@ function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, 
 function commitEditorSnapshot() {
   editorHistory.commit(captureEditorState());
   updateUndoButtons();
+  scheduleEditorAutoSave();
 }
 
 function shouldRestoreFocusOnUndo(isEditor, fromKeyboard = false) {
@@ -12781,7 +12809,7 @@ function loadRecentDrafts() {
   }
 }
 
-function saveRecentDraft(legacyVal, unicodeVal, latinSpansVal, richDocsVal) {
+function saveRecentDraft(legacyVal, unicodeVal, latinSpansVal, richDocsVal, entryId = null) {
   const legacy = (legacyVal !== undefined ? legacyVal : $("legacy_text").value) || "";
   const unicode = (unicodeVal !== undefined ? unicodeVal : $("unicode_text").value) || "";
   let richDocs = null;
@@ -12801,10 +12829,12 @@ function saveRecentDraft(legacyVal, unicodeVal, latinSpansVal, richDocsVal) {
   const latinSpans = normalizeLatinSpans(rawSpans, legacy.length);
   try {
     const entry = { legacy, unicode, latinSpans, ts: Date.now() };
+    if (entryId) entry.autoId = entryId;
     if (richDocs) entry.richDocs = richDocs;
-    let list = loadRecentDrafts().filter(
-      item => !(item.legacy === legacy && item.unicode === unicode)
-    );
+    let list = loadRecentDrafts().filter(item => {
+      if (entryId && item.autoId && item.autoId === entryId) return false;
+      return !(item.legacy === legacy && item.unicode === unicode);
+    });
     list.unshift(entry);
     if (list.length > MAX_RECENT) list = list.slice(0, MAX_RECENT);
     try {
@@ -12976,7 +13006,8 @@ function renderRecentList() {
 
     const preview = document.createElement("div");
     preview.className = hasUnicode ? "recent-preview" : "recent-preview legacy-font";
-    preview.textContent = (hasUnicode ? item.unicode : item.legacy).trim();
+    const previewTxt = (hasUnicode ? item.unicode : item.legacy).trim();
+    preview.textContent = previewTxt || "[Formatted Table Draft]";
 
     const meta = document.createElement("div");
     meta.className = "recent-meta";
@@ -13716,7 +13747,7 @@ async function saveDocxInBrowser(filename, doc, isLegacy, latinSpans) {
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
-      return { ok: true, filename: handle.name || filename };
+      return { ok: true, filename: handle.name || filename, handle };
     } catch (err) {
       if (err && err.name === "AbortError") {
         return { ok: false, cancelled: true };
@@ -14126,6 +14157,14 @@ async function exportCurrentEditorAsDocx() {
   try {
     const res = await saveDocxInBrowser(fullFilename, doc, isLegacy, spans);
     if (res && res.ok) {
+      if (editorAutoSave.enabled) {
+        linkEditorAutoSaveSession({
+          kind: res.handle ? "file" : "draft",
+          ext: "docx",
+          label: res.filename || fullFilename,
+          fileHandle: res.handle || null
+        });
+      }
       flash(`Exported ${res.filename || fullFilename}`);
     } else if (!res || !res.cancelled) {
       flash("Could not export Word (.docx) file");
@@ -14238,6 +14277,375 @@ function getSavePayload() {
   return { text: val, isLegacy, latinSpans: spans, richDoc };
 }
 
+// =========================================================================
+// Large Editor AutoSave Engine (First-Time Save -> Continuous AutoSave)
+// =========================================================================
+function formatShortSaveTime(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  } catch (e) {
+    return "";
+  }
+}
+
+function buildEditorAutoSaveSnapshot() {
+  const ed = $("fullEditor");
+  if (!ed) return null;
+  const doc = extractEditorRichDoc();
+  const isLegacy = activeField === "legacy_text";
+  const spans = isLegacy ? normalizeLatinSpans(editorLatinSpans, doc.text.length) : [];
+  const hasContent = Boolean(doc.text.trim() || docHasStructuredItems(doc));
+  const key = [
+    isLegacy ? "L" : "U",
+    doc.text,
+    serializeRichDocKey(doc),
+    serializeLatinSpansKey(spans)
+  ].join("\u0001");
+  return { doc, isLegacy, spans, hasContent, key };
+}
+
+function persistEditorAutoSaveToLocalStorage(snap, recentId) {
+  if (!snap || !snap.hasContent) return;
+  const { doc, isLegacy, spans } = snap;
+  const hasRich = hasRichFormatting(doc);
+  let legacyTxt = "";
+  let unicodeTxt = "";
+  let latinSpans = [];
+  let richDocs = null;
+
+  if (isLegacy) {
+    legacyTxt = doc.text;
+    latinSpans = spans;
+    if (hasRich) {
+      const conv = convertRichDocScript(doc, "legacy_text", spans);
+      unicodeTxt = conv.doc.text;
+      richDocs = { legacy_text: cloneRichDoc(doc), unicode_text: conv.doc };
+    } else {
+      unicodeTxt = convertDevlysToUnicodeWithSpans(doc.text, spans);
+    }
+  } else {
+    unicodeTxt = doc.text;
+    if (hasRich) {
+      const conv = convertRichDocScript(doc, "unicode_text", []);
+      legacyTxt = conv.doc.text;
+      latinSpans = conv.latinSpans;
+      richDocs = { legacy_text: conv.doc, unicode_text: cloneRichDoc(doc) };
+    } else {
+      const res = convertUnicodeToDevlysWithSpans(doc.text);
+      legacyTxt = res.text;
+      latinSpans = res.spans;
+    }
+  }
+
+  saveRecentDraft(legacyTxt, unicodeTxt, latinSpans, richDocs, recentId || null);
+  try {
+    const draftPayload = { legacy: legacyTxt, unicode: unicodeTxt, latinSpans };
+    if (richDocs) draftPayload.richDocs = richDocs;
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draftPayload));
+  } catch (e) {}
+}
+
+async function writeToFileHandle(handle, content) {
+  const writable = await handle.createWritable();
+  await writable.write(content);
+  await writable.close();
+}
+
+function syncEditorAutoSaveUI() {
+  const pill = $("editorAutoSavePill");
+  const pillText = $("editorAutoSaveText");
+  const menuBtn = $("editorMenuAutoSave");
+  const menuHint = $("editorMenuAutoSaveHint");
+  const targetMeta = $("editorAutoSaveTargetMeta");
+  const editorOpen = Boolean($("editorOverlay") && $("editorOverlay").classList.contains("open"));
+  const st = editorAutoSave;
+  const isNarrow = window.innerWidth <= 460;
+  const timeStr = st.lastSavedAt ? formatShortSaveTime(st.lastSavedAt) : "";
+
+  let shortLabel = isNarrow ? "AutoSave" : "AutoSave: Off";
+  let hintLabel = "Off";
+  let titleText = "Turn on AutoSave (first-time save, then auto-saves edits)";
+
+  if (st.enabled && st.linked) {
+    if (st.saving) {
+      shortLabel = "Saving…";
+      hintLabel = "Saving…";
+      titleText = `Auto-saving to ${st.label}…`;
+    } else if (st.dirty) {
+      shortLabel = isNarrow ? "AutoSave" : "AutoSave: On";
+      hintLabel = "Pending…";
+      titleText = `AutoSave On · Changes pending for ${st.label} (Click to pause)`;
+    } else {
+      shortLabel = isNarrow ? "Saved" : "AutoSaved";
+      hintLabel = timeStr ? `Saved ${timeStr}` : "On";
+      titleText = `AutoSave On · Saved${timeStr ? " " + timeStr : ""} to ${st.label} (Click to pause)`;
+    }
+  } else if (st.linked && !st.enabled) {
+    shortLabel = isNarrow ? "AutoSave" : "AutoSave: Off";
+    hintLabel = "Paused";
+    titleText = `AutoSave Paused · Target: ${st.label} (Click to resume)`;
+  }
+
+  if (pill) {
+    pill.hidden = !editorOpen;
+    pill.classList.toggle("is-on", Boolean(st.enabled && st.linked));
+    pill.classList.toggle("is-saving", Boolean(st.enabled && st.linked && st.saving));
+    pill.classList.toggle("is-dirty", Boolean(st.enabled && st.linked && st.dirty && !st.saving));
+    pill.setAttribute("aria-pressed", String(Boolean(st.enabled && st.linked)));
+    pill.title = titleText;
+  }
+  if (pillText) pillText.textContent = shortLabel;
+
+  if (menuBtn) {
+    menuBtn.setAttribute("aria-checked", String(Boolean(st.enabled && st.linked)));
+    menuBtn.classList.toggle("is-saving", Boolean(st.enabled && st.linked && st.saving));
+    menuBtn.classList.toggle("is-dirty", Boolean(st.enabled && st.linked && st.dirty && !st.saving));
+    menuBtn.title = titleText;
+  }
+  if (menuHint) menuHint.textContent = hintLabel;
+
+  if (targetMeta) {
+    if (st.linked && st.label) {
+      targetMeta.hidden = false;
+      const prefix = st.enabled ? "Auto-saving to: " : "Paused target: ";
+      targetMeta.textContent = prefix + st.label;
+      targetMeta.title = targetMeta.textContent;
+    } else {
+      targetMeta.hidden = true;
+      targetMeta.textContent = "";
+    }
+  }
+}
+
+function resetEditorAutoSaveSession() {
+  clearTimeout(editorAutoSave.timer);
+  editorAutoSave = createEmptyEditorAutoSaveState();
+  saveModalPromptedForAutoSave = false;
+  syncEditorAutoSaveUI();
+}
+
+function linkEditorAutoSaveSession(config) {
+  if (!config) return;
+  clearTimeout(editorAutoSave.timer);
+  const snap = buildEditorAutoSaveSnapshot();
+  const recentId = editorAutoSave.recentEntryId || ("auto_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6));
+  editorAutoSave = {
+    enabled: true,
+    linked: true,
+    kind: config.kind || "draft",
+    ext: config.ext || "draft",
+    label: config.label || "Draft",
+    fileHandle: config.fileHandle || null,
+    templateId: config.templateId || null,
+    templateName: config.templateName || null,
+    templateExportHandle: config.templateExportHandle || null,
+    recentEntryId: recentId,
+    lastSavedKey: snap ? snap.key : "",
+    lastSavedAt: Date.now(),
+    dirty: false,
+    saving: false,
+    rerunAfterSave: false,
+    timer: null
+  };
+  if (snap && snap.hasContent) {
+    persistEditorAutoSaveToLocalStorage(snap, recentId);
+  }
+  syncEditorAutoSaveUI();
+}
+
+function toggleEditorAutoSave() {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  closeRibbonDropdown();
+  if (editorAutoSave.enabled && editorAutoSave.linked) {
+    clearTimeout(editorAutoSave.timer);
+    editorAutoSave.timer = null;
+    editorAutoSave.enabled = false;
+    editorAutoSavePreferred = false;
+    try { localStorage.setItem(EDITOR_AUTOSAVE_PREF_KEY, "0"); } catch (e) {}
+    syncEditorAutoSaveUI();
+    flash("AutoSave turned off");
+    return;
+  }
+
+  // Already saved once during this editor session -> resume immediately!
+  if (editorAutoSave.linked) {
+    editorAutoSave.enabled = true;
+    editorAutoSavePreferred = true;
+    try { localStorage.setItem(EDITOR_AUTOSAVE_PREF_KEY, "1"); } catch (e) {}
+    syncEditorAutoSaveUI();
+    runEditorAutoSaveNow({ showToast: false, force: false });
+    flash(`AutoSave resumed (${editorAutoSave.label})`);
+    return;
+  }
+
+  // First-time save required before auto-saving later
+  flushPendingEditorCompositionUpgrade();
+  const snap = buildEditorAutoSaveSnapshot();
+  if (!snap || !snap.hasContent) {
+    flash("Add content first, then save once to enable AutoSave");
+    return;
+  }
+  saveModalPromptedForAutoSave = true;
+  openSaveModal("editor");
+}
+
+function scheduleEditorAutoSave() {
+  if (!editorAutoSave.enabled || !editorAutoSave.linked) return;
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
+  editorAutoSave.dirty = true;
+  syncEditorAutoSaveUI();
+  clearTimeout(editorAutoSave.timer);
+  editorAutoSave.timer = setTimeout(() => {
+    editorAutoSave.timer = null;
+    runEditorAutoSaveNow({ showToast: false, force: false });
+  }, EDITOR_AUTOSAVE_DEBOUNCE_MS);
+}
+
+async function runEditorAutoSaveNow(options = {}) {
+  const showToast = Boolean(options && options.showToast);
+  const force = Boolean(options && options.force);
+  const syncOnly = Boolean(options && options.syncOnly);
+  if (!editorAutoSave.enabled || !editorAutoSave.linked) return false;
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return false;
+  if (preComposeEditorState || activeTableResizeDrag) {
+    if (!syncOnly) scheduleEditorAutoSave();
+    return false;
+  }
+  if (editorAutoSave.saving) {
+    editorAutoSave.rerunAfterSave = true;
+    return false;
+  }
+
+  const snap = buildEditorAutoSaveSnapshot();
+  if (!snap || !snap.hasContent) {
+    editorAutoSave.dirty = false;
+    syncEditorAutoSaveUI();
+    return false;
+  }
+  if (!force && snap.key === editorAutoSave.lastSavedKey) {
+    editorAutoSave.dirty = false;
+    syncEditorAutoSaveUI();
+    if (showToast) flash(`Saved (${editorAutoSave.label})`);
+    return true;
+  }
+
+  // Always update in-app localStorage backup & linked Recent draft synchronously first
+  persistEditorAutoSaveToLocalStorage(snap, editorAutoSave.recentEntryId);
+
+  // Update linked Custom Template synchronously when target is a template
+  let templateJsonForHandle = null;
+  if (editorAutoSave.kind === "template" && editorAutoSave.templateName) {
+    const updatedRec = {
+      format: "rajyakaryahindi-template",
+      version: 1,
+      id: editorAutoSave.templateId || ("tpl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)),
+      name: editorAutoSave.templateName,
+      field: snap.isLegacy ? "legacy_text" : "unicode_text",
+      richDoc: cloneRichDoc(snap.doc),
+      latinSpans: snap.isLegacy ? snap.spans : [],
+      ts: Date.now()
+    };
+    editorAutoSave.templateId = updatedRec.id;
+    let list = loadCustomTemplates().filter(t =>
+      t.id !== updatedRec.id && t.name.toLowerCase() !== updatedRec.name.toLowerCase()
+    );
+    list.unshift(updatedRec);
+    if (list.length > MAX_CUSTOM_TEMPLATES) list = list.slice(0, MAX_CUSTOM_TEMPLATES);
+    persistCustomTemplates(list);
+    renderCustomTemplatesMenu();
+    if (editorAutoSave.templateExportHandle) {
+      templateJsonForHandle = JSON.stringify({
+        format: "rajyakaryahindi-template",
+        version: 1,
+        name: updatedRec.name,
+        field: updatedRec.field,
+        richDoc: normalizeRichDoc(updatedRec.richDoc),
+        latinSpans: updatedRec.latinSpans,
+        ts: updatedRec.ts
+      }, null, 2);
+    }
+  }
+
+  if (syncOnly) {
+    editorAutoSave.lastSavedKey = snap.key;
+    editorAutoSave.lastSavedAt = Date.now();
+    editorAutoSave.dirty = false;
+    syncEditorAutoSaveUI();
+    return true;
+  }
+
+  const targetHandle = editorAutoSave.kind === "file"
+    ? editorAutoSave.fileHandle
+    : (editorAutoSave.kind === "template" ? editorAutoSave.templateExportHandle : null);
+
+  if (!targetHandle) {
+    editorAutoSave.lastSavedKey = snap.key;
+    editorAutoSave.lastSavedAt = Date.now();
+    editorAutoSave.dirty = false;
+    syncEditorAutoSaveUI();
+    if (showToast) flash(`Saved (${editorAutoSave.label})`);
+    return true;
+  }
+
+  editorAutoSave.saving = true;
+  syncEditorAutoSaveUI();
+  try {
+    if (editorAutoSave.kind === "file") {
+      if (editorAutoSave.ext === "docx") {
+        const blob = buildDocxBlob(snap.doc, snap.isLegacy, snap.spans);
+        await writeToFileHandle(targetHandle, blob);
+      } else {
+        const exportTxt = "﻿" + buildPlainTextForExport(snap.doc.text, snap.doc);
+        await writeToFileHandle(targetHandle, exportTxt);
+      }
+    } else if (editorAutoSave.kind === "template" && templateJsonForHandle) {
+      await writeToFileHandle(targetHandle, templateJsonForHandle);
+    }
+    editorAutoSave.lastSavedKey = snap.key;
+    editorAutoSave.lastSavedAt = Date.now();
+    editorAutoSave.dirty = false;
+    if (showToast) flash(`Saved ${editorAutoSave.label}`);
+    return true;
+  } catch (err) {
+    // Gracefully fall back to in-app Draft / Template AutoSave if file permission was revoked or file moved
+    if (editorAutoSave.kind === "file") {
+      editorAutoSave.fileHandle = null;
+      editorAutoSave.kind = "draft";
+      editorAutoSave.label = `${editorAutoSave.label} (Draft)`;
+      flash("File write access lost — auto-saving to Draft instead", {
+        actionLabel: "Relink",
+        onAction: () => {
+          hideToast();
+          saveModalPromptedForAutoSave = true;
+          openSaveModal("editor");
+        },
+        duration: 4500
+      });
+    } else {
+      editorAutoSave.templateExportHandle = null;
+    }
+    editorAutoSave.lastSavedKey = snap.key;
+    editorAutoSave.lastSavedAt = Date.now();
+    editorAutoSave.dirty = false;
+    return false;
+  } finally {
+    editorAutoSave.saving = false;
+    syncEditorAutoSaveUI();
+    if (editorAutoSave.rerunAfterSave) {
+      editorAutoSave.rerunAfterSave = false;
+      scheduleEditorAutoSave();
+    }
+  }
+}
+
+function flushEditorAutoSave(syncOnly = false) {
+  if (!editorAutoSave.enabled || !editorAutoSave.linked) return;
+  clearTimeout(editorAutoSave.timer);
+  editorAutoSave.timer = null;
+  runEditorAutoSaveNow({ showToast: false, force: false, syncOnly });
+}
+
 function syncSaveModalUI() {
   const isEditorCtx = saveModalContext === "editor";
   const sourceField = $("saveSourceField");
@@ -14312,6 +14720,26 @@ function syncSaveModalUI() {
   if ($("saveTemplateExportWrap")) {
     $("saveTemplateExportWrap").hidden = !isTpl;
   }
+  const autoWrap = $("saveAutoSaveWrap");
+  const autoDesc = $("saveAutoSaveDesc");
+  if (autoWrap) {
+    autoWrap.hidden = !isEditorCtx;
+  }
+  if (autoDesc && isEditorCtx) {
+    const canDirectFile = typeof window.showSaveFilePicker === "function" && !window.AndroidFileSaver;
+    if (isTpl) {
+      autoDesc.textContent = "After this first save, edits automatically update this saved template.";
+    } else if ((fmt === "txt" || fmt === "docx") && canDirectFile) {
+      autoDesc.textContent = "After this first save, edits automatically overwrite this file while editor is open.";
+    } else {
+      autoDesc.textContent = "First save exports your file; later edits auto-save continuously to your draft.";
+    }
+  }
+  if ($("saveModalTitle")) {
+    $("saveModalTitle").textContent = (isEditorCtx && saveModalPromptedForAutoSave)
+      ? "First-Time Save (AutoSave)"
+      : "Save File";
+  }
   const confirmBtn = $("saveFileConfirm");
   if (confirmBtn) {
     confirmBtn.disabled = isSavingFile || (!Boolean(payload.text.trim()) && !hasStructured);
@@ -14373,6 +14801,16 @@ function openSaveModal(context = "main") {
   }
 
   saveNameTouched = false;
+  if (saveModalContext !== "editor") {
+    saveModalPromptedForAutoSave = false;
+  }
+  const autoChk = $("saveAutoSaveCheck");
+  if (autoChk) {
+    autoChk.checked = Boolean(
+      saveModalContext === "editor" &&
+      (saveModalPromptedForAutoSave || editorAutoSave.enabled || editorAutoSavePreferred)
+    );
+  }
   lastFocusedBeforeSave = document.activeElement;
   const nameInput = $("saveFileName");
   if (nameInput) {
@@ -14394,6 +14832,7 @@ function openSaveModal(context = "main") {
 }
 
 function closeSaveModal(restoreFocus = true) {
+  saveModalPromptedForAutoSave = false;
   const overlay = $("saveOverlay");
   if (!overlay) return;
   overlay.classList.remove("open");
@@ -14419,7 +14858,7 @@ async function saveTxtInBrowser(filename, text) {
       const writable = await handle.createWritable();
       await writable.write(bomText);
       await writable.close();
-      return { ok: true, filename: handle.name || filename };
+      return { ok: true, filename: handle.name || filename, handle };
     } catch (err) {
       if (err && err.name === "AbortError") {
         return { ok: false, cancelled: true };
@@ -14769,6 +15208,12 @@ async function confirmSaveFile() {
     saveRecentDraft();
   }
 
+  const wantAutoSave = Boolean(
+    saveModalContext === "editor" &&
+    $("saveAutoSaveCheck") &&
+    $("saveAutoSaveCheck").checked
+  );
+
   // Save as Template option directly inside Quick Save modal
   if (fmt === "template") {
     const record = buildCustomTemplateRecord(rawName, payload);
@@ -14781,8 +15226,18 @@ async function confirmSaveFile() {
     const exportChk = $("saveTemplateExportFile");
     const shouldExportFile = Boolean(exportChk && exportChk.checked);
     if (!shouldExportFile) {
+      if (wantAutoSave) {
+        linkEditorAutoSaveSession({
+          kind: "template",
+          ext: "template",
+          label: `Template "${record.name}"`,
+          templateId: record.id,
+          templateName: record.name,
+          templateExportHandle: null
+        });
+      }
       closeSaveModal(true);
-      flash(`Saved template "${record.name}"`);
+      flash(wantAutoSave ? `Saved template "${record.name}" · AutoSave On` : `Saved template "${record.name}"`);
       return;
     }
 
@@ -14790,15 +15245,41 @@ async function confirmSaveFile() {
     syncSaveModalUI();
     try {
       const res = await exportTemplateFileToStorage(record);
+      if (wantAutoSave) {
+        linkEditorAutoSaveSession({
+          kind: "template",
+          ext: "template",
+          label: `Template "${record.name}"`,
+          templateId: record.id,
+          templateName: record.name,
+          templateExportHandle: (res && res.handle) ? res.handle : null
+        });
+      }
       closeSaveModal(true);
       if (res && res.ok) {
-        flash(`Saved template & file (${res.filename || (record.name + ".rktemplate.json")})`);
+        flash(wantAutoSave
+          ? `Saved template & file · AutoSave On`
+          : `Saved template & file (${res.filename || (record.name + ".rktemplate.json")})`);
       } else {
-        flash(`Saved "${record.name}" in Templates menu`);
+        flash(wantAutoSave
+          ? `Saved "${record.name}" · AutoSave On`
+          : `Saved "${record.name}" in Templates menu`);
       }
     } catch (err) {
+      if (wantAutoSave) {
+        linkEditorAutoSaveSession({
+          kind: "template",
+          ext: "template",
+          label: `Template "${record.name}"`,
+          templateId: record.id,
+          templateName: record.name,
+          templateExportHandle: null
+        });
+      }
       closeSaveModal(true);
-      flash(`Saved "${record.name}" in Templates menu`);
+      flash(wantAutoSave
+        ? `Saved "${record.name}" · AutoSave On`
+        : `Saved "${record.name}" in Templates menu`);
     } finally {
       isSavingFile = false;
       syncSaveModalUI();
@@ -14828,17 +15309,42 @@ async function confirmSaveFile() {
         result = await window.AndroidFileSaver.saveTxt(fullFilename, exportTxt);
       }
     } else if (ext === "pdf") {
+      if (wantAutoSave) {
+        linkEditorAutoSaveSession({
+          kind: "draft",
+          ext: "pdf",
+          label: `${baseName} (Draft)`,
+          fileHandle: null
+        });
+      }
       closeSaveModal(false);
       result = await savePdfInBrowser(fullFilename, payload.text, payload.isLegacy, payload.latinSpans, payload.richDoc);
-      flash("Choose 'Save as PDF' in the print dialog");
+      flash(wantAutoSave ? "Choose 'Save as PDF' · AutoSave On (Draft)" : "Choose 'Save as PDF' in the print dialog");
       return;
     } else {
       result = await saveTxtInBrowser(fullFilename, exportTxt);
     }
 
     if (result && result.ok) {
+      const savedLabel = result.filename || fullFilename;
+      if (wantAutoSave) {
+        const hasDirectHandle = Boolean(result.handle && (ext === "txt" || ext === "docx"));
+        linkEditorAutoSaveSession({
+          kind: hasDirectHandle ? "file" : "draft",
+          ext,
+          label: hasDirectHandle ? savedLabel : `${baseName} (Draft)`,
+          fileHandle: hasDirectHandle ? result.handle : null
+        });
+      }
       closeSaveModal(true);
-      flash(`Saved ${result.filename || fullFilename}`);
+      if (wantAutoSave) {
+        const modeTxt = (result.handle && (ext === "txt" || ext === "docx"))
+          ? `Saved ${savedLabel} · AutoSave On`
+          : `Saved ${savedLabel} · AutoSave On (Draft)`;
+        flash(modeTxt);
+      } else {
+        flash(`Saved ${savedLabel}`);
+      }
     } else if (result && result.cancelled) {
       // User cancelled system file picker — keep Save modal open so they can retry or switch format
     } else {
@@ -15046,7 +15552,7 @@ async function exportTemplateFileToStorage(record) {
       const writable = await handle.createWritable();
       await writable.write(jsonContent);
       await writable.close();
-      return { ok: true, filename: handle.name || filename };
+      return { ok: true, filename: handle.name || filename, handle };
     } catch (err) {
       if (err && err.name === "AbortError") {
         return { ok: false, cancelled: true };
@@ -15411,6 +15917,7 @@ function openEditor(id, focusOpts = null) {
   editorTypingFormat = null;
   clearLastNonEmptyEditorSel();
   clearPendingFormatSel();
+  resetEditorAutoSaveSession();
   releaseEditorKeyboardSuppression();
   activeTableCellRef = null;
   editingTableCellRef = null;
@@ -15439,6 +15946,7 @@ function openEditor(id, focusOpts = null) {
     scroller.scrollLeft = 0;
   }
   editorCount();
+  syncEditorAutoSaveUI();
   setTimeout(() => {
     applyEditorFontSize(null, false);
     renderEditorRulers(true);
@@ -16007,6 +16515,7 @@ function closeEditorFind(restoreEditorFocus = true) {
 }
 
 function hideEditorOverlay(restoreFocus = true) {
+  resetEditorAutoSaveSession();
   cancelFormatPainter(false);
   closeRibbonDropdown();
   closeEditorFind(false);
@@ -16069,6 +16578,9 @@ function saveAndCloseEditor() {
   if (activeField) {
     // Final safety check in case user tapped Done mid-IME composition before compositionend fired
     flushPendingEditorCompositionUpgrade();
+    if (editorAutoSave.enabled && editorAutoSave.linked) {
+      flushEditorAutoSave(false);
+    }
     const snap = editorSnapshotBeforeOpen;
     const origField = snap ? snap.field : activeField;
     const curRichDoc = extractEditorRichDoc();
@@ -16200,7 +16712,11 @@ function discardAndCloseEditor() {
   const changed = Boolean(snap && (resolvedField !== snap.field || currentValue !== snap.value));
   const hasContent = Boolean(currentValue && currentValue.trim());
 
-  if (changed && hasContent) {
+  const alreadyAutoSaved = Boolean(editorAutoSave.linked && editorAutoSave.lastSavedAt > 0);
+  if (editorAutoSave.enabled && editorAutoSave.linked && editorAutoSave.dirty) {
+    flushEditorAutoSave(true);
+  }
+  if (changed && hasContent && !alreadyAutoSaved) {
     if (resolvedField === "legacy_text") {
       const spans = normalizeLatinSpans(effectiveSpans, currentValue.length);
       const pairedUnicode = autoConvertEnabled
@@ -18101,6 +18617,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   } catch (e) {}
   try {
+    editorAutoSavePreferred = localStorage.getItem(EDITOR_AUTOSAVE_PREF_KEY) === "1";
+  } catch (e) {
+    editorAutoSavePreferred = false;
+  }
+  try {
     const savedRuler = localStorage.getItem(RULER_PREF_KEY);
     setEditorRulerVisible(savedRuler === null ? true : savedRuler === "1", false);
   } catch (e) {
@@ -19268,9 +19789,25 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("saveToRecentBtn")) {
     $("saveToRecentBtn").addEventListener("click", () => {
       const ctx = saveModalContext;
+      const wantAuto = Boolean(ctx === "editor" && $("saveAutoSaveCheck") && $("saveAutoSaveCheck").checked);
+      const rawName = $("saveFileName") ? $("saveFileName").value.trim() : "";
       closeSaveModal(true);
-      if (ctx === "editor") saveEditorDraftSnapshot();
-      else saveMainDraftSnapshot();
+      if (ctx === "editor") {
+        if (wantAuto) {
+          const base = sanitizeSaveBaseName(rawName, "txt");
+          linkEditorAutoSaveSession({
+            kind: "draft",
+            ext: "draft",
+            label: `${base} (Draft)`,
+            fileHandle: null
+          });
+          flash("Saved to Recent · AutoSave On");
+        } else {
+          saveEditorDraftSnapshot();
+        }
+      } else {
+        saveMainDraftSnapshot();
+      }
     });
   }
   if ($("saveFileConfirm")) {
@@ -19568,6 +20105,20 @@ document.addEventListener("DOMContentLoaded", () => {
     $("editorQatSave").addEventListener("mousedown", e => e.preventDefault());
     $("editorQatSave").addEventListener("click", () => openSaveModal("editor"));
   }
+  if ($("editorAutoSavePill")) {
+    $("editorAutoSavePill").addEventListener("mousedown", e => e.preventDefault());
+    $("editorAutoSavePill").addEventListener("click", toggleEditorAutoSave);
+  }
+  if ($("editorMenuAutoSave")) {
+    $("editorMenuAutoSave").addEventListener("mousedown", e => e.preventDefault());
+    $("editorMenuAutoSave").addEventListener("click", toggleEditorAutoSave);
+  }
+  if ($("saveAutoSaveCheck")) {
+    $("saveAutoSaveCheck").addEventListener("change", () => {
+      editorAutoSavePreferred = Boolean($("saveAutoSaveCheck").checked);
+      try { localStorage.setItem(EDITOR_AUTOSAVE_PREF_KEY, editorAutoSavePreferred ? "1" : "0"); } catch (e) {}
+    });
+  }
   if ($("editorViewModeBtn")) {
     $("editorViewModeBtn").addEventListener("mousedown", e => e.preventDefault());
     $("editorViewModeBtn").addEventListener("click", () => {
@@ -19786,9 +20337,18 @@ document.addEventListener("DOMContentLoaded", () => {
     const key = e.key.toLowerCase();
     const focusedId = document.activeElement ? document.activeElement.id : "";
     const inFindInput = focusedId === "editorFindInput" || focusedId === "editorReplaceInput";
+    if (key === "s" && e.shiftKey && editorOpen) {
+      e.preventDefault();
+      openSaveModal("editor");
+      return;
+    }
     if (key === "s" && !e.shiftKey) {
       e.preventDefault();
-      openSaveModal(editorOpen ? "editor" : "main");
+      if (editorOpen && editorAutoSave.enabled && editorAutoSave.linked) {
+        runEditorAutoSaveNow({ showToast: true, force: true });
+      } else {
+        openSaveModal(editorOpen ? "editor" : "main");
+      }
       return;
     }
     if (editorOpen && key === "f") {
@@ -20254,7 +20814,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && $("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+      if (editorAutoSave.enabled && editorAutoSave.linked) {
+        flushEditorAutoSave(false);
+      }
+    }
+  });
+
   window.addEventListener("pagehide", () => {
+    if ($("editorOverlay") && $("editorOverlay").classList.contains("open") && editorAutoSave.enabled && editorAutoSave.linked) {
+      flushEditorAutoSave(true);
+      return;
+    }
     flushAutoConvert();
     saveDraft();
     saveRecentDraft();
@@ -20330,4 +20902,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v115
+// v116

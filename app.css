@@ -5671,6 +5671,125 @@ html.printing-pdf #printSurface.legacy-font {
     margin: 8px -12px;
   }
 }
-/* v115 */
+/* Large Editor AutoSave Toggle Pill, File Menu Status & Save Dialog Option (v116) */
+.autosave-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--auto-dot-off);
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, transform 0.16s ease;
+}
+
+.editor-autosave-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--auto-off-bg);
+  border: 1px solid var(--border);
+  color: var(--auto-off-text);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  flex-shrink: 0;
+  max-width: 170px;
+  overflow: hidden;
+}
+
+.editor-autosave-pill span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-autosave-pill:hover:not(:disabled) {
+  background: var(--auto-off-hover);
+  color: var(--text);
+}
+
+.editor-autosave-pill.is-on,
+.editor-autosave-pill[aria-pressed="true"] {
+  background: var(--auto-on-bg);
+  color: var(--auto-on-text);
+  border-color: var(--auto-on-border);
+}
+
+.editor-autosave-pill.is-on:hover:not(:disabled),
+.editor-autosave-pill[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--auto-on-hover);
+  color: var(--auto-on-text);
+}
+
+.editor-autosave-pill.is-on .autosave-dot,
+.editor-autosave-pill[aria-pressed="true"] .autosave-dot,
+.menu-autosave-btn[aria-checked="true"] .autosave-dot {
+  background: var(--auto-dot-on);
+}
+
+.editor-autosave-pill.is-saving .autosave-dot,
+.menu-autosave-btn.is-saving .autosave-dot {
+  background: var(--focus-ring);
+  animation: qvPendingPulse 0.9s ease-in-out infinite;
+}
+
+.editor-autosave-pill.is-dirty .autosave-dot,
+.menu-autosave-btn.is-dirty .autosave-dot {
+  background: var(--stale-dot);
+}
+
+.menu-autosave-btn[aria-checked="true"] {
+  background: var(--auto-on-bg);
+  color: var(--auto-on-text);
+}
+
+.menu-autosave-btn[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--auto-on-hover);
+}
+
+.menu-autosave-btn[aria-checked="true"] .menu-item-hint {
+  color: var(--auto-on-text);
+}
+
+.menu-autosave-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 2px 9px 3px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-autosave-meta[hidden] {
+  display: none;
+}
+
+.save-autosave-check {
+  border-color: var(--primary-soft-border);
+}
+
+@media (max-width: 460px) {
+  .editor-autosave-pill {
+    height: 19px;
+    padding: 0 6px;
+    font-size: 9.5px;
+    max-width: 112px;
+  }
+}
+
+@media (max-width: 360px) {
+  .editor-autosave-pill {
+    max-width: 92px;
+    padding: 0 5px;
+    font-size: 9px;
+  }
+}
+/* v116 */
+
 
 
