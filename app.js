@@ -59,18 +59,601 @@ const STANDARD_TEMPLATES = {
   official_order: {
     id: "official_order",
     label: "Official Order (आदेश)",
-    lines: [
-      "dk;kZy; %",
-      "Øekad %                                                                                         fnukad %",
-      "&  vkns'k %&",
-      "        Jheku~ -------------------------------------------  ds vkns'k Øekad % ------------------------------------------- fnukad % ----------------------- fd vuqikyuk esa"
-    ],
-    blocks: [
-      { align: "left", rule: "double", indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 },
-      { align: "left", rule: null, indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 },
-      { align: "center", rule: null, indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 },
-      { align: "left", rule: null, indentLeft: 0, firstIndent: 0, indentRight: 0, spaceBefore: 0 }
-    ]
+    field: "legacy_text",
+    richDoc: {
+      "text": "dk;kZy; %\nØekad %                                                                                         fnukad %\n&  vkns'k %&\n        Jheku~ -------------------------------------------  ds vkns'k Øekad % ------------------------------------------- fnukad % ----------------------- fd vuqikyuk esa\n\nØ-la-\tdkfeZd uke e; in\t\t\tfo-fo-\n1\t2\t3\t4\t5\n1-\t\t\t\t\n2-\t\t\t\t\n3-\t\t\t\t\n",
+      "blocks": [
+        {
+          "align": "left",
+          "rule": "double",
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "center",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        },
+        {
+          "align": "center",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0
+        }
+      ],
+      "runs": [
+        {
+          "start": 0,
+          "end": 9,
+          "bold": false,
+          "italic": false,
+          "underline": null,
+          "size": 18
+        },
+        {
+          "start": 115,
+          "end": 127,
+          "bold": false,
+          "italic": false,
+          "underline": "single",
+          "size": null
+        },
+        {
+          "start": 300,
+          "end": 305,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 306,
+          "end": 322,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 325,
+          "end": 331,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 332,
+          "end": 333,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 334,
+          "end": 335,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 336,
+          "end": 337,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 338,
+          "end": 339,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        },
+        {
+          "start": 340,
+          "end": 341,
+          "bold": true,
+          "italic": false,
+          "underline": null,
+          "size": null
+        }
+      ],
+      "margins": {
+        "top": 72,
+        "right": 72,
+        "bottom": 72,
+        "left": 72
+      },
+      "items": [
+        {
+          "type": "p",
+          "text": "dk;kZy; %",
+          "align": "left",
+          "rule": "double",
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0,
+          "runs": [
+            {
+              "start": 0,
+              "end": 9,
+              "bold": false,
+              "italic": false,
+              "underline": null,
+              "size": 18
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Øekad %                                                                                         fnukad %",
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0,
+          "runs": []
+        },
+        {
+          "type": "p",
+          "text": "&  vkns'k %&",
+          "align": "center",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0,
+          "runs": [
+            {
+              "start": 0,
+              "end": 12,
+              "bold": false,
+              "italic": false,
+              "underline": "single",
+              "size": null
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "text": "        Jheku~ -------------------------------------------  ds vkns'k Øekad % ------------------------------------------- fnukad % ----------------------- fd vuqikyuk esa",
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0,
+          "runs": []
+        },
+        {
+          "type": "p",
+          "text": "",
+          "align": "left",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0,
+          "runs": []
+        },
+        {
+          "type": "table",
+          "wrap": true,
+          "rows": [
+            [
+              {
+                "text": "Ø-la-",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 5,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              },
+              {
+                "text": "dkfeZd uke e; in",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 16,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "fo-fo-",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 6,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              }
+            ],
+            [
+              {
+                "text": "1",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 1,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              },
+              {
+                "text": "2",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 1,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              },
+              {
+                "text": "3",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 1,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              },
+              {
+                "text": "4",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 1,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              },
+              {
+                "text": "5",
+                "align": "center",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": [
+                  {
+                    "start": 0,
+                    "end": 1,
+                    "bold": true,
+                    "italic": false,
+                    "underline": null,
+                    "size": null
+                  }
+                ]
+              }
+            ],
+            [
+              {
+                "text": "1-",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              }
+            ],
+            [
+              {
+                "text": "2-",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              }
+            ],
+            [
+              {
+                "text": "3-",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              },
+              {
+                "text": "",
+                "align": "left",
+                "valign": "top",
+                "wrap": true,
+                "colspan": 1,
+                "rowspan": 1,
+                "runs": []
+              }
+            ]
+          ],
+          "colWidths": [
+            7.2,
+            21.92,
+            20.74,
+            18.61,
+            31.53
+          ],
+          "rowHeights": [
+            16,
+            null,
+            16,
+            null,
+            null
+          ]
+        },
+        {
+          "type": "p",
+          "text": "",
+          "align": "center",
+          "rule": null,
+          "indentLeft": 0,
+          "firstIndent": 0,
+          "indentRight": 0,
+          "spaceBefore": 0,
+          "runs": []
+        }
+      ]
+    }
   }
 };
 
@@ -3042,6 +3625,7 @@ function setAppHeight() {
       refreshMainPaneMirror(lastMasterPane, true);
     }
     if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+      syncEditorViewModeBtnLabel();
       applyEditorFontSize(null, false);
       if (activeRibbonTab) setRibbonTab(activeRibbonTab);
       if (isEditorFocused()) {
@@ -9591,6 +10175,19 @@ function setEditorRulerVisible(show, save = true) {
   }
 }
 
+function syncEditorViewModeBtnLabel() {
+  const modeBtn = $("editorViewModeBtn");
+  if (!modeBtn) return;
+  const isMobile = editorViewMode === "mobile";
+  const compact = window.innerWidth <= 355;
+  modeBtn.textContent = isMobile ? (compact ? "PDF" : "PDF Preview") : (compact ? "Mobile" : "Mobile View");
+  modeBtn.setAttribute("aria-pressed", String(isMobile));
+  modeBtn.title = isMobile
+    ? "Switch to PDF Preview"
+    : "Switch to Mobile View";
+  modeBtn.setAttribute("aria-label", modeBtn.title);
+}
+
 function setEditorViewMode(mode, save = true) {
   const next = mode === "mobile" ? "mobile" : "print";
   editorViewMode = next;
@@ -9598,16 +10195,7 @@ function setEditorViewMode(mode, save = true) {
   const stage = $("editorStage");
   if (stage) stage.classList.toggle("mobile-view", isMobile);
 
-  const modeBtn = $("editorViewModeBtn");
-  if (modeBtn) {
-    const compact = window.innerWidth <= 400;
-    modeBtn.textContent = isMobile ? (compact ? "Page" : "Page View") : (compact ? "Mobile" : "Mobile View");
-    modeBtn.setAttribute("aria-pressed", String(isMobile));
-    modeBtn.title = isMobile
-      ? "Switch to Page View"
-      : "Switch to Mobile View";
-    modeBtn.setAttribute("aria-label", modeBtn.title);
-  }
+  syncEditorViewModeBtnLabel();
   const vmMob = $("viewModeMobile");
   const vmPrt = $("viewModePrint");
   if (vmMob) {
@@ -13079,35 +13667,23 @@ async function confirmSaveFile() {
 
 function buildStandardTemplatePayload(templateId, targetField) {
   const tpl = STANDARD_TEMPLATES[templateId] || STANDARD_TEMPLATES.official_order;
-  const lines = tpl.lines;
-  const text = lines.join("\n");
-  const l1Start = 0;
-  const l1End = lines[0].length;
-  const l3Start = l1End + 1 + lines[1].length + 1;
-  const l3End = l3Start + lines[2].length;
-  const baseDoc = normalizeRichDoc({
-    text,
-    blocks: tpl.blocks.map(b => normalizeBlockMeta(b)),
-    runs: [
-      { start: l1Start, end: l1End, bold: false, italic: false, underline: null, size: 18 },
-      { start: l3Start, end: l3End, bold: false, italic: false, underline: "single", size: null }
-    ],
-    margins: { ...DEFAULT_MARGINS_PT }
-  }, text);
+  const srcField = tpl.field === "unicode_text" ? "unicode_text" : "legacy_text";
+  const baseDoc = normalizeRichDoc(cloneRichDoc(tpl.richDoc));
 
-  if (targetField === "unicode_text") {
-    const conv = convertRichDocScript(baseDoc, "legacy_text", []);
+  if (targetField !== srcField) {
+    const conv = convertRichDocScript(baseDoc, srcField, []);
     const firstNl = conv.doc.text.indexOf("\n");
     return {
       doc: conv.doc,
-      latinSpans: [],
+      latinSpans: targetField === "legacy_text" ? conv.latinSpans : [],
       caretPos: firstNl === -1 ? conv.doc.text.length : firstNl
     };
   }
+  const firstNl = baseDoc.text.indexOf("\n");
   return {
     doc: baseDoc,
     latinSpans: [],
-    caretPos: l1End
+    caretPos: firstNl === -1 ? baseDoc.text.length : firstNl
   };
 }
 
@@ -16524,13 +17100,13 @@ document.addEventListener("DOMContentLoaded", () => {
     $("editorViewModeBtn").addEventListener("click", () => {
       const next = editorViewMode === "mobile" ? "print" : "mobile";
       setEditorViewMode(next, true);
-      flash(next === "mobile" ? "Mobile View" : "Page View");
+      flash(next === "mobile" ? "Mobile View" : "PDF Preview");
     });
   }
   document.querySelectorAll("[data-view-mode]").forEach(btn => {
     btn.addEventListener("click", () => {
       setEditorViewMode(btn.dataset.viewMode, true);
-      flash(btn.dataset.viewMode === "mobile" ? "Mobile View" : "Page View");
+      flash(btn.dataset.viewMode === "mobile" ? "Mobile View" : "PDF Preview");
     });
   });
   if ($("editorTemplateOrder")) $("editorTemplateOrder").addEventListener("click", () => applyStandardTemplateInEditor("official_order"));
@@ -17142,4 +17718,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v102
+// v103
