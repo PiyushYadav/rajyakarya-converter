@@ -361,6 +361,22 @@ main {
   flex-shrink: 0;
 }
 
+@media (max-width: 740px) {
+  .cmd-label,
+  .cmd-sep {
+    display: none;
+  }
+
+  .segmented .cmd-btn,
+  #recentBtn,
+  #saveDraftBtn,
+  #templateBtn {
+    width: 36px;
+    padding: 0;
+    min-height: 34px;
+  }
+}
+
 .cmd-group {
   display: inline-flex;
   align-items: center;
@@ -5146,5 +5162,144 @@ html.printing-pdf #printSurface.legacy-font {
   user-select: none;
   -webkit-user-select: none;
 }
-/* v98 */
+/* Format Painter & Responsive Template/Ribbon Bounds Safeguards (v99) */
+.ribbon-tab .tab-short {
+  display: none;
+}
+
+.qat-painter-btn.active,
+.qat-painter-btn[aria-pressed="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+  box-shadow: inset 0 0 0 1px var(--primary-soft-border);
+}
+
+.qat-painter-btn.painter-locked {
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--focus-glow);
+}
+
+.qat-painter-btn.painter-locked:hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: #ffffff;
+}
+
+#editorMenuFormatPainter[aria-pressed="true"] {
+  background: var(--primary-soft-bg);
+  color: var(--primary-soft-text);
+}
+
+.full-editor.format-painter-active {
+  cursor: copy;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.full-editor.format-painter-active .ed-td {
+  cursor: copy;
+}
+
+@media (max-width: 460px) {
+  .ribbon-tab .tab-full {
+    display: none;
+  }
+
+  .ribbon-tab .tab-short {
+    display: inline;
+  }
+
+  .ribbon-tab-list {
+    justify-content: space-between;
+    gap: 1px;
+  }
+
+  .ribbon-tab {
+    padding: 0 5px;
+    font-size: 11px;
+    height: 26px;
+  }
+
+  .qat-btn,
+  .editor-cancel-btn {
+    width: 24px;
+    height: 25px;
+  }
+
+  .qat-mode-pill {
+    padding: 0 6px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 380px) {
+  .ribbon-tabs-row {
+    padding: 2px 4px;
+  }
+
+  .ribbon-tab {
+    padding: 0 3.5px;
+    font-size: 10.5px;
+  }
+
+  .qat-btn,
+  .editor-cancel-btn {
+    width: 22px;
+    height: 24px;
+  }
+
+  .qat-btn .ic,
+  .editor-cancel-btn .ic {
+    width: 13px;
+    height: 13px;
+  }
+
+  .qat-mode-pill {
+    padding: 0 5px;
+    font-size: 9.5px;
+  }
+
+  .editor-done-btn {
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .segmented .cmd-btn,
+  #recentBtn,
+  #saveDraftBtn,
+  #templateBtn {
+    width: 29px;
+  }
+
+  .toggle-btn {
+    min-width: 76px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+
+  #clear {
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 340px) {
+  .ribbon-tab {
+    padding: 0 2.5px;
+    font-size: 10px;
+  }
+
+  .segmented .cmd-btn,
+  #recentBtn,
+  #saveDraftBtn,
+  #templateBtn {
+    width: 26px;
+  }
+
+  .toggle-btn {
+    min-width: 70px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+}
+/* v99 */
 
