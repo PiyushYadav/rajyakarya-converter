@@ -1145,6 +1145,7 @@ function updateCount(options) {
   if ($("legacyCount")) $("legacyCount").textContent = l + (l === 1 ? " char" : " chars");
   if ($("unicodeCount")) $("unicodeCount").textContent = u + (u === 1 ? " char" : " chars");
   syncActionButtonStates();
+  syncMainPaneRichViews();
   const shouldSyncQV = !options || options.syncQuickView !== false;
   if (shouldSyncQV) {
     updateQuickView(true, options && options.instantScroll);
@@ -1154,9 +1155,11 @@ function updateCount(options) {
 function syncActionButtonStates() {
   const legacyVal = $("legacy_text").value;
   const unicodeVal = $("unicode_text").value;
-  const legacyReady = Boolean(legacyVal || (autoConvertEnabled && autoConvertPendingSource === "unicode_text" && unicodeVal));
-  const unicodeReady = Boolean(unicodeVal || (autoConvertEnabled && autoConvertPendingSource === "legacy_text" && legacyVal));
-  const hasAny = Boolean(legacyVal || unicodeVal);
+  const legStruct = paneHasStructuredDoc("legacy_text");
+  const uniStruct = paneHasStructuredDoc("unicode_text");
+  const legacyReady = Boolean(legacyVal || legStruct || (autoConvertEnabled && autoConvertPendingSource === "unicode_text" && (unicodeVal || uniStruct)));
+  const unicodeReady = Boolean(unicodeVal || uniStruct || (autoConvertEnabled && autoConvertPendingSource === "legacy_text" && (legacyVal || legStruct)));
+  const hasAny = Boolean(legacyVal || unicodeVal || legStruct || uniStruct);
 
   const legCopy = document.querySelector('[data-copy="legacy_text"]');
   const uniCopy = document.querySelector('[data-copy="unicode_text"]');
@@ -1169,12 +1172,12 @@ function syncActionButtonStates() {
   if (uniCopy) uniCopy.disabled = !unicodeReady;
   if (legShare) legShare.disabled = !legacyReady;
   if (uniShare) uniShare.disabled = !unicodeReady;
-  if (legClear) legClear.disabled = !legacyVal;
-  if (uniClear) uniClear.disabled = !unicodeVal;
-  if ($("toUnicode")) $("toUnicode").disabled = !legacyVal.trim();
-  if ($("toLegacy")) $("toLegacy").disabled = !unicodeVal.trim();
+  if (legClear) legClear.disabled = !(legacyVal || legStruct);
+  if (uniClear) uniClear.disabled = !(unicodeVal || uniStruct);
+  if ($("toUnicode")) $("toUnicode").disabled = !(legacyVal.trim() || legStruct);
+  if ($("toLegacy")) $("toLegacy").disabled = !(unicodeVal.trim() || uniStruct);
   if ($("clear")) $("clear").disabled = !hasAny;
-  if ($("saveDraftBtn")) $("saveDraftBtn").disabled = !Boolean(legacyVal.trim() || unicodeVal.trim());
+  if ($("saveDraftBtn")) $("saveDraftBtn").disabled = !Boolean(legacyVal.trim() || unicodeVal.trim() || legStruct || uniStruct);
 
   const qvCopy = $("quickViewCopy");
   if (qvCopy) {
@@ -1432,8 +1435,219 @@ function mirrorIdForPane(paneId) {
   return paneId === "legacy_text" ? "legacy_mirror" : "unicode_mirror";
 }
 
+function richViewIdForPane(paneId) {
+  return paneId === "legacy_text" ? "legacy_rich_view" : "unicode_rich_view";
+}
+
 function cardForPane(paneId) {
   return document.querySelector(paneId === "legacy_text" ? ".card-legacy" : ".card-unicode");
+}
+
+function paneHasStructuredDoc(paneId) {
+  const doc = savedFieldRichDocs[paneId];
+  const el = $(paneId);
+  return Boolean(doc && el && doc.text === el.value && docHasStructuredItems(doc));
+}
+
+function buildPreviewSpanEl(text, style, isLatin) {
+  const hasStyle = !isDefaultRunStyle(style) || isLatin;
+  if (!hasStyle) return document.createTextNode(text);
+  const span = document.createElement("span");
+  span.className = isLatin ? "pv-run pv-latin" : "pv-run";
+  if (style.bold) span.dataset.b = "1";
+  if (style.italic) span.dataset.i = "1";
+  if (style.underline) span.dataset.u = style.underline;
+  if (style.size != null) {
+    const ratio = Math.max(0.75, Math.min(2.2, style.size / DEFAULT_DOC_SIZE_PT));
+    span.style.fontSize = isLatin
+      ? `${(ratio / devlysOpticalScale).toFixed(3)}em`
+      : `${ratio.toFixed(3)}em`;
+  } else if (isLatin) {
+    span.style.fontSize = `${(1 / devlysOpticalScale).toFixed(3)}em`;
+  }
+  span.textContent = text;
+  return span;
+}
+
+function renderPaneRichView(paneId) {
+  const card = cardForPane(paneId);
+  const viewEl = $(richViewIdForPane(paneId));
+  const el = $(paneId);
+  if (!card || !viewEl || !el) return false;
+
+  if (!paneHasStructuredDoc(paneId)) {
+    card.classList.remove("pane-rich-mode");
+    viewEl.hidden = true;
+    if (viewEl.dataset.renderKey) {
+      viewEl.dataset.renderKey = "";
+      viewEl.textContent = "";
+    }
+    return false;
+  }
+
+  const doc = normalizeRichDoc(savedFieldRichDocs[paneId], el.value);
+  const isLegacy = paneId === "legacy_text";
+  const spans = isLegacy ? normalizeLatinSpans(legacyLatinSpans, doc.text.length) : [];
+  const renderKey = [
+    paneId,
+    doc.text,
+    serializeRichDocKey(doc),
+    isLegacy ? serializeLatinSpansKey(spans) : ""
+  ].join("\u0001");
+
+  clearPaneLineMirror(paneId, false);
+  card.classList.add("pane-rich-mode");
+  viewEl.hidden = false;
+
+  if (viewEl.dataset.renderKey === renderKey) {
+    return true;
+  }
+
+  const items = docToItems(doc);
+  const map = computeItemsOffsetMap(items);
+  const frag = document.createDocumentFragment();
+  const indentScalePx = 0.72;
+  let cellMapIdx = 0;
+  let pageNum = 1;
+
+  for (let ii = 0; ii < items.length; ii++) {
+    const it = items[ii];
+    if (it.type === "pagebreak") {
+      pageNum += 1;
+      const pbDiv = document.createElement("div");
+      pbDiv.className = "pv-pagebreak";
+      const l1 = document.createElement("span");
+      l1.className = "pv-pb-line";
+      const pill = document.createElement("span");
+      pill.className = "pv-pb-pill";
+      pill.textContent = `Page ${pageNum}`;
+      const l2 = document.createElement("span");
+      l2.className = "pv-pb-line";
+      pbDiv.appendChild(l1);
+      pbDiv.appendChild(pill);
+      pbDiv.appendChild(l2);
+      frag.appendChild(pbDiv);
+      continue;
+    }
+
+    if (it.type === "table") {
+      const wrapDiv = document.createElement("div");
+      wrapDiv.className = "pv-table-wrap";
+      const tbl = document.createElement("table");
+      tbl.className = "pv-table";
+      if (tableHasNoWrapCell(it)) tbl.dataset.hasNowrap = "1";
+
+      const gInfo = buildTableGrid(it);
+      const effCols = getEffectiveColWidths(it, gInfo.colCount);
+      const colgroup = document.createElement("colgroup");
+      for (let c = 0; c < gInfo.colCount; c++) {
+        const col = document.createElement("col");
+        col.style.width = `${effCols[c]}%`;
+        colgroup.appendChild(col);
+      }
+      tbl.appendChild(colgroup);
+
+      const tbody = document.createElement("tbody");
+      for (let ri = 0; ri < it.rows.length; ri++) {
+        const tr = document.createElement("tr");
+        const rh = (Array.isArray(it.rowHeights) && it.rowHeights[ri]) ? it.rowHeights[ri] : null;
+        if (rh) tr.style.height = `${Math.max(22, Math.round(rh * 1.15))}px`;
+        const row = it.rows[ri];
+        for (let ci = 0; ci < row.length; ci++) {
+          const cell = row[ci];
+          const cMap = map.cellRanges[cellMapIdx++];
+          const cGlobalStart = cMap ? cMap.start : 0;
+          const td = document.createElement("td");
+          td.className = "pv-td";
+          td.dataset.ii = String(ii);
+          td.dataset.ri = String(ri);
+          td.dataset.ci = String(ci);
+          td.dataset.align = cell.align;
+          td.dataset.valign = cell.valign;
+          td.dataset.wrap = cell.wrap ? "1" : "0";
+          if (cell.colspan > 1) td.setAttribute("colspan", String(cell.colspan));
+          if (cell.rowspan > 1) td.setAttribute("rowspan", String(cell.rowspan));
+
+          const cLines = cell.text.split("\n");
+          let localOff = 0;
+          for (let li = 0; li < cLines.length; li++) {
+            const lineTxt = cLines[li];
+            const lineDiv = document.createElement("div");
+            lineDiv.className = "pv-cell-line";
+            if (lineTxt.length === 0) {
+              lineDiv.appendChild(document.createElement("br"));
+            } else {
+              const segs = splitParagraphIntoStyledRuns(lineTxt, cGlobalStart + localOff, map.runs, spans);
+              for (let k = 0; k < segs.length; k++) {
+                lineDiv.appendChild(buildPreviewSpanEl(segs[k].text, segs[k].style, segs[k].isLatin));
+              }
+            }
+            td.appendChild(lineDiv);
+            localOff += lineTxt.length + 1;
+          }
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      wrapDiv.appendChild(tbl);
+      frag.appendChild(wrapDiv);
+      continue;
+    }
+
+    const pInfo = map.pRanges[ii];
+    const pStart = pInfo ? pInfo.start : 0;
+    const pEnd = pInfo ? pInfo.end : pStart;
+    const blk = normalizeBlockMeta(it);
+    const div = document.createElement("div");
+    div.className = "pv-p";
+    div.dataset.start = String(pStart);
+    div.dataset.end = String(pEnd);
+    div.dataset.align = blk.align;
+    if (blk.rule) div.dataset.rule = blk.rule;
+    if (blk.indentLeft) div.style.marginLeft = `${Math.round(blk.indentLeft * indentScalePx)}px`;
+    if (blk.firstIndent) div.style.textIndent = `${Math.round(blk.firstIndent * indentScalePx)}px`;
+    if (blk.indentRight) div.style.marginRight = `${Math.round(blk.indentRight * indentScalePx)}px`;
+    if (blk.spaceBefore) div.style.marginTop = `${Math.round(blk.spaceBefore * indentScalePx)}px`;
+    if (it.text.length === 0) {
+      div.appendChild(document.createElement("br"));
+    } else {
+      const segs = splitParagraphIntoStyledRuns(it.text, pStart, map.runs, spans);
+      for (let k = 0; k < segs.length; k++) {
+        div.appendChild(buildPreviewSpanEl(segs[k].text, segs[k].style, segs[k].isLatin));
+      }
+    }
+    frag.appendChild(div);
+  }
+
+  const hint = document.createElement("div");
+  hint.className = "pv-edit-hint";
+  hint.setAttribute("aria-hidden", "true");
+  hint.textContent = "Tap any cell or line to edit in fullscreen";
+  frag.appendChild(hint);
+
+  viewEl.textContent = "";
+  viewEl.appendChild(frag);
+  viewEl.dataset.renderKey = renderKey;
+  return true;
+}
+
+function syncMainPaneRichViews() {
+  const legRich = renderPaneRichView("legacy_text");
+  const uniRich = renderPaneRichView("unicode_text");
+  return legRich || uniRich;
+}
+
+function syncRichViewScroll(sourcePaneId) {
+  const srcView = $(richViewIdForPane(sourcePaneId));
+  const targetPaneId = otherPaneId(sourcePaneId);
+  const dstView = $(richViewIdForPane(targetPaneId));
+  if (!srcView || !dstView || srcView.hidden || dstView.hidden) return;
+  const srcMax = srcView.scrollHeight - srcView.clientHeight;
+  const dstMax = dstView.scrollHeight - dstView.clientHeight;
+  if (dstMax <= 0) return;
+  const frac = srcMax > 0 ? Math.max(0, Math.min(1, srcView.scrollTop / srcMax)) : 0;
+  animateElementScroll(dstView, Math.round(frac * dstMax), { follow: true });
 }
 
 function isOppositePaneVisible(sourceId) {
@@ -2925,13 +3139,18 @@ function syncSourceFromPassiveMirrorScroll(passivePaneId) {
 // Bidirectional 1:1 visual-line mirror & smooth scroll sync between #legacy_text and #unicode_text
 function syncOppositePane(sourceId, mode = "caret", instant = false) {
   if (!sourceId) return;
+  syncMainPaneRichViews();
+  const targetId = otherPaneId(sourceId);
+  if (paneHasStructuredDoc(sourceId) || paneHasStructuredDoc(targetId)) {
+    clearAllPaneLineMirrors(false);
+    return;
+  }
   if (!isOppositePaneVisible(sourceId)) {
     clearAllPaneLineMirrors(false);
     return;
   }
 
   const sourceEl = $(sourceId);
-  const targetId = otherPaneId(sourceId);
   const targetEl = $(targetId);
   const targetCard = cardForPane(targetId);
   const targetMirrorEl = $(mirrorIdForPane(targetId));
@@ -3137,7 +3356,12 @@ function schedulePaneSync(sourceId, mode = "caret", instant = false) {
 }
 
 function refreshMainPaneMirror(preferredSourceId, instant = true) {
+  const hasRich = syncMainPaneRichViews();
   const sourceId = preferredSourceId || lastMasterPane || "legacy_text";
+  if (hasRich) {
+    clearAllPaneLineMirrors(false);
+    return;
+  }
   if (isOppositePaneVisible(sourceId)) {
     schedulePaneSync(sourceId, "caret", instant);
   } else {
@@ -3546,7 +3770,8 @@ function setMobileFocusMode(fieldId) {
   clearTimeout(kbFocusBlurTimer);
   const editorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
   const isMobile = window.innerWidth < 900;
-  const nextField = (!editorOpen && isMobile && (fieldId === "legacy_text" || fieldId === "unicode_text")) ? fieldId : null;
+  const rawField = (!editorOpen && isMobile && (fieldId === "legacy_text" || fieldId === "unicode_text")) ? fieldId : null;
+  const nextField = (rawField && !paneHasStructuredDoc(rawField)) ? rawField : null;
   const fieldChanged = nextField !== activeMobileField;
   activeMobileField = nextField;
 
@@ -3879,8 +4104,18 @@ function createMainDeltaHistory() {
       this.timer = null;
       this.pending = null;
       if (!entry) return false;
-      if (entry.kind === "field" && entry.before === entry.after) return false;
-      if (entry.kind === "both" && entry.beforeLegacy === entry.afterLegacy && entry.beforeUnicode === entry.afterUnicode) {
+      if (
+        entry.kind === "field" &&
+        entry.before === entry.after &&
+        serializeRichDocKey(entry.beforeRichDoc) === serializeRichDocKey(entry.afterRichDoc)
+      ) return false;
+      if (
+        entry.kind === "both" &&
+        entry.beforeLegacy === entry.afterLegacy &&
+        entry.beforeUnicode === entry.afterUnicode &&
+        serializeRichDocKey(entry.beforeRichDocs && entry.beforeRichDocs.legacy_text) === serializeRichDocKey(entry.afterRichDocs && entry.afterRichDocs.legacy_text) &&
+        serializeRichDocKey(entry.beforeRichDocs && entry.beforeRichDocs.unicode_text) === serializeRichDocKey(entry.afterRichDocs && entry.afterRichDocs.unicode_text)
+      ) {
         return false;
       }
       this.stack.length = this.index + 1;
@@ -9768,6 +10003,19 @@ function updateUndoButtons() {
   if ($("editorQatRedo")) $("editorQatRedo").disabled = !editorHistory.canRedo();
 }
 
+function snapshotSavedRichDocsPair() {
+  const legVal = $("legacy_text") ? $("legacy_text").value : "";
+  const uniVal = $("unicode_text") ? $("unicode_text").value : "";
+  return {
+    legacy_text: (savedFieldRichDocs.legacy_text && savedFieldRichDocs.legacy_text.text === legVal && hasRichFormatting(savedFieldRichDocs.legacy_text))
+      ? cloneRichDoc(savedFieldRichDocs.legacy_text)
+      : null,
+    unicode_text: (savedFieldRichDocs.unicode_text && savedFieldRichDocs.unicode_text.text === uniVal && hasRichFormatting(savedFieldRichDocs.unicode_text))
+      ? cloneRichDoc(savedFieldRichDocs.unicode_text)
+      : null
+  };
+}
+
 function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
   mainHistory.commitEntry({
     kind: "field",
@@ -9776,6 +10024,8 @@ function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
     after: afterSnap.value,
     beforeLatinSpans: beforeSnap.latinSpans || null,
     afterLatinSpans: afterSnap.latinSpans || null,
+    beforeRichDoc: beforeSnap.richDoc ? cloneRichDoc(beforeSnap.richDoc) : null,
+    afterRichDoc: afterSnap.richDoc ? cloneRichDoc(afterSnap.richDoc) : null,
     beforeSelStart: beforeSnap.selStart,
     beforeSelEnd: beforeSnap.selEnd,
     afterSelStart: afterSnap.selStart,
@@ -9784,7 +10034,7 @@ function commitFieldEdit(fieldId, beforeSnap, afterSnap) {
   updateUndoButtons();
 }
 
-function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, activeId, beforeLatinSpans, afterLatinSpans) {
+function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, activeId, beforeLatinSpans, afterLatinSpans, beforeRichDocs = null, afterRichDocs = null) {
   const el = activeId ? $(activeId) : null;
   mainHistory.commitEntry({
     kind: "both",
@@ -9794,6 +10044,18 @@ function commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, 
     afterUnicode,
     beforeLatinSpans: Array.isArray(beforeLatinSpans) ? normalizeLatinSpans(beforeLatinSpans, beforeLegacy.length) : null,
     afterLatinSpans: Array.isArray(afterLatinSpans) ? normalizeLatinSpans(afterLatinSpans, afterLegacy.length) : null,
+    beforeRichDocs: beforeRichDocs
+      ? {
+        legacy_text: beforeRichDocs.legacy_text ? cloneRichDoc(beforeRichDocs.legacy_text) : null,
+        unicode_text: beforeRichDocs.unicode_text ? cloneRichDoc(beforeRichDocs.unicode_text) : null
+      }
+      : null,
+    afterRichDocs: afterRichDocs
+      ? {
+        legacy_text: afterRichDocs.legacy_text ? cloneRichDoc(afterRichDocs.legacy_text) : null,
+        unicode_text: afterRichDocs.unicode_text ? cloneRichDoc(afterRichDocs.unicode_text) : null
+      }
+      : snapshotSavedRichDocsPair(),
     activeId: activeId || null,
     beforeSelStart: el ? (el.selectionStart ?? el.value.length) : null,
     beforeSelEnd: el ? (el.selectionEnd ?? el.value.length) : null,
@@ -9837,6 +10099,15 @@ function applyMainDelta(entry, direction, message, fromKeyboard = false) {
       const nextUnicode = isUndo ? entry.beforeUnicode : entry.afterUnicode;
       $("legacy_text").value = nextLegacy;
       $("unicode_text").value = nextUnicode;
+      const savedBothRich = isUndo ? entry.beforeRichDocs : entry.afterRichDocs;
+      savedFieldRichDocs = {
+        legacy_text: (savedBothRich && savedBothRich.legacy_text && savedBothRich.legacy_text.text === nextLegacy)
+          ? cloneRichDoc(savedBothRich.legacy_text)
+          : null,
+        unicode_text: (savedBothRich && savedBothRich.unicode_text && savedBothRich.unicode_text.text === nextUnicode)
+          ? cloneRichDoc(savedBothRich.unicode_text)
+          : null
+      };
       const savedBothSpans = isUndo ? entry.beforeLatinSpans : entry.afterLatinSpans;
       if (!nextLegacy) {
         legacyLatinSpans = [];
@@ -9849,7 +10120,7 @@ function applyMainDelta(entry, direction, message, fromKeyboard = false) {
         legacyLatinSpans = [];
       }
       focusId = entry.activeId;
-      if (shouldFocus && focusId && $(focusId)) {
+      if (shouldFocus && focusId && $(focusId) && !paneHasStructuredDoc(focusId)) {
         const el = $(focusId);
         const s = isUndo ? entry.beforeSelStart : entry.afterSelStart;
         const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
@@ -9874,13 +10145,15 @@ function applyMainDelta(entry, direction, message, fromKeyboard = false) {
         const s = isUndo ? entry.beforeSelStart : entry.afterSelStart;
         const e = isUndo ? entry.beforeSelEnd : entry.afterSelEnd;
         el.value = nextVal;
+        const savedRich = isUndo ? entry.beforeRichDoc : entry.afterRichDoc;
+        savedFieldRichDocs[fieldId] = (savedRich && savedRich.text === nextVal) ? cloneRichDoc(savedRich) : null;
         if (fieldId === "legacy_text") {
           const savedSpans = isUndo ? entry.beforeLatinSpans : entry.afterLatinSpans;
           legacyLatinSpans = Array.isArray(savedSpans)
             ? normalizeLatinSpans(savedSpans, nextVal.length)
             : shiftLatinSpansForEdit(legacyLatinSpans, prevVal, nextVal, null, null);
         }
-        if (shouldFocus) {
+        if (shouldFocus && !paneHasStructuredDoc(fieldId)) {
           try { el.focus({ preventScroll: true }); } catch (err) { el.focus(); }
           if (typeof s === "number" && typeof e === "number") {
             const maxLen = nextVal.length;
@@ -9890,11 +10163,7 @@ function applyMainDelta(entry, direction, message, fromKeyboard = false) {
       }
       // Keep opposite pane / QuickView synced when Auto: On; leave converted text untouched when Auto: Off
       if (autoConvertEnabled) {
-        if (fieldId === "legacy_text") {
-          runDevlysToUnicodePane();
-        } else {
-          runUnicodeToDevlysPane();
-        }
+        convertMainPaneWithRichPreservation(fieldId);
         panesInSync = true;
         unsyncedSourceField = null;
       } else {
@@ -11657,7 +11926,7 @@ function runManualConvert(sourceId) {
   if (!sourceId) return;
   const sourceEl = $(sourceId);
   if (!sourceEl) return;
-  if (!sourceEl.value.trim()) {
+  if (!sourceEl.value.trim() && !paneHasStructuredDoc(sourceId)) {
     flash("Nothing to convert");
     return;
   }
@@ -11720,21 +11989,38 @@ function loadRecentDrafts() {
   }
 }
 
-function saveRecentDraft(legacyVal, unicodeVal, latinSpansVal) {
+function saveRecentDraft(legacyVal, unicodeVal, latinSpansVal, richDocsVal) {
   const legacy = (legacyVal !== undefined ? legacyVal : $("legacy_text").value) || "";
   const unicode = (unicodeVal !== undefined ? unicodeVal : $("unicode_text").value) || "";
-  if (!legacy.trim() && !unicode.trim()) return;
+  let richDocs = null;
+  const srcRich = richDocsVal !== undefined ? richDocsVal : (legacyVal === undefined ? savedFieldRichDocs : null);
+  if (srcRich && typeof srcRich === "object") {
+    const legR = (srcRich.legacy_text && srcRich.legacy_text.text === legacy && hasRichFormatting(srcRich.legacy_text))
+      ? cloneRichDoc(srcRich.legacy_text) : null;
+    const uniR = (srcRich.unicode_text && srcRich.unicode_text.text === unicode && hasRichFormatting(srcRich.unicode_text))
+      ? cloneRichDoc(srcRich.unicode_text) : null;
+    if (legR || uniR) richDocs = { legacy_text: legR, unicode_text: uniR };
+  }
+  const hasStruct = Boolean(richDocs && ((richDocs.legacy_text && docHasStructuredItems(richDocs.legacy_text)) || (richDocs.unicode_text && docHasStructuredItems(richDocs.unicode_text))));
+  if (!legacy.trim() && !unicode.trim() && !hasStruct) return;
   const rawSpans = latinSpansVal !== undefined
     ? latinSpansVal
     : (legacyVal === undefined ? legacyLatinSpans : []);
   const latinSpans = normalizeLatinSpans(rawSpans, legacy.length);
   try {
+    const entry = { legacy, unicode, latinSpans, ts: Date.now() };
+    if (richDocs) entry.richDocs = richDocs;
     let list = loadRecentDrafts().filter(
       item => !(item.legacy === legacy && item.unicode === unicode)
     );
-    list.unshift({ legacy, unicode, latinSpans, ts: Date.now() });
+    list.unshift(entry);
     if (list.length > MAX_RECENT) list = list.slice(0, MAX_RECENT);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    } catch (quotaErr) {
+      delete entry.richDocs;
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    }
   } catch (e) {}
 }
 
@@ -11777,13 +12063,26 @@ function saveEditorDraftSnapshot() {
     ? "unicode_text"
     : (detected === "legacy" ? "legacy_text" : activeField);
 
+  const curDoc = extractEditorRichDoc();
   if (resolvedField === "legacy_text") {
     const spans = normalizeLatinSpans(editorLatinSpans, val.length);
-    const pairedUnicode = convertDevlysToUnicodeWithSpans(val, spans);
-    saveRecentDraft(val, pairedUnicode, spans);
+    const legDoc = (curDoc.text === val && hasRichFormatting(curDoc)) ? cloneRichDoc(curDoc) : null;
+    if (legDoc) {
+      const conv = convertRichDocScript(legDoc, "legacy_text", spans);
+      saveRecentDraft(val, conv.doc.text, spans, { legacy_text: legDoc, unicode_text: conv.doc });
+    } else {
+      const pairedUnicode = convertDevlysToUnicodeWithSpans(val, spans);
+      saveRecentDraft(val, pairedUnicode, spans);
+    }
   } else {
-    const res = convertUnicodeToDevlysWithSpans(val);
-    saveRecentDraft(res.text, val, res.spans);
+    const uniDoc = (curDoc.text === val && hasRichFormatting(curDoc)) ? cloneRichDoc(curDoc) : null;
+    if (uniDoc) {
+      const conv = convertRichDocScript(uniDoc, "unicode_text", []);
+      saveRecentDraft(conv.doc.text, val, conv.latinSpans, { legacy_text: conv.doc, unicode_text: uniDoc });
+    } else {
+      const res = convertUnicodeToDevlysWithSpans(val);
+      saveRecentDraft(res.text, val, res.spans);
+    }
   }
 
   flash("Saved to Recent drafts", {
@@ -11893,9 +12192,14 @@ function renderRecentList() {
     const leftMeta = document.createElement("span");
     leftMeta.className = "recent-meta-left";
 
+    const itemHasTbl = Boolean(item.richDocs && (
+      (item.richDocs.legacy_text && docHasTables(item.richDocs.legacy_text)) ||
+      (item.richDocs.unicode_text && docHasTables(item.richDocs.unicode_text))
+    ));
     const badge = document.createElement("span");
     badge.className = "recent-badge";
-    badge.textContent = (hasUnicode && hasLegacy) ? "Both" : (hasUnicode ? "Unicode" : "DevLys");
+    const baseLbl = (hasUnicode && hasLegacy) ? "Both" : (hasUnicode ? "Unicode" : "DevLys");
+    badge.textContent = itemHasTbl ? `${baseLbl} · Table` : baseLbl;
 
     const chars = Math.max((item.unicode || "").length, (item.legacy || "").length);
     const countSpan = document.createElement("span");
@@ -11920,6 +12224,7 @@ function renderRecentList() {
       const beforeLegacy = $("legacy_text").value;
       const beforeUnicode = $("unicode_text").value;
       const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
+      const beforeRichDocs = snapshotSavedRichDocsPair();
       const afterLegacy = item.legacy || "";
       const afterUnicode = item.unicode || "";
       isProgrammaticEdit = true;
@@ -11927,6 +12232,15 @@ function renderRecentList() {
         $("legacy_text").value = afterLegacy;
         $("unicode_text").value = afterUnicode;
         legacyLatinSpans = normalizeLatinSpans(item.latinSpans, afterLegacy.length);
+        savedFieldRichDocs = { legacy_text: null, unicode_text: null };
+        if (item.richDocs && typeof item.richDocs === "object") {
+          if (item.richDocs.legacy_text && item.richDocs.legacy_text.text === afterLegacy) {
+            savedFieldRichDocs.legacy_text = normalizeRichDoc(item.richDocs.legacy_text, afterLegacy);
+          }
+          if (item.richDocs.unicode_text && item.richDocs.unicode_text.text === afterUnicode) {
+            savedFieldRichDocs.unicode_text = normalizeRichDoc(item.richDocs.unicode_text, afterUnicode);
+          }
+        }
         panesInSync = inferPanesInSync();
         unsyncedSourceField = null;
         if (panesInSync && legacyLatinSpans.length && afterUnicode.trim()) {
@@ -11938,7 +12252,7 @@ function renderRecentList() {
       } finally {
         isProgrammaticEdit = false;
       }
-      commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, lastMasterPane, beforeLatinSpans, legacyLatinSpans);
+      commitBothEdit(beforeLegacy, beforeUnicode, afterLegacy, afterUnicode, lastMasterPane, beforeLatinSpans, legacyLatinSpans, beforeRichDocs, snapshotSavedRichDocsPair());
       const wasEditorOpen = $("editorOverlay") && $("editorOverlay").classList.contains("open");
       if (wasEditorOpen) {
         hideEditorOverlay(false);
@@ -13213,8 +13527,8 @@ function openSaveModal(context = "main") {
     saveSelectedSource = activeField === "legacy_text" ? "legacy_text" : "unicode_text";
   } else {
     if (autoConvertEnabled) flushAutoConvert();
-    const hasUni = Boolean($("unicode_text").value.trim());
-    const hasLeg = Boolean($("legacy_text").value.trim());
+    const hasUni = Boolean($("unicode_text").value.trim() || paneHasStructuredDoc("unicode_text"));
+    const hasLeg = Boolean($("legacy_text").value.trim() || paneHasStructuredDoc("legacy_text"));
     if (!hasUni && !hasLeg) {
       flash("Nothing to save");
       return;
@@ -14178,7 +14492,7 @@ async function importTemplateFromFile(file) {
 }
 
 // Fullscreen editor (Cancel discards cleanly + backs up to Recent if changed; Done saves & smart-routes)
-function openEditor(id) {
+function openEditor(id, focusOpts = null) {
   draftNeedsFreshStart = false;
   flushAutoConvert();
   clearTimeout(kbFocusBlurTimer);
@@ -14236,7 +14550,16 @@ function openEditor(id) {
   setTimeout(() => {
     applyEditorFontSize(null, false);
     renderEditorRulers(true);
-    if (window.innerWidth >= 900) {
+    if (focusOpts && focusOpts.cellRef) {
+      const cr = focusOpts.cellRef;
+      focusTableCell(cr.itemIdx, cr.rowIdx, cr.cellIdx, true, true);
+      scheduleEditorCaretVisible({ center: true });
+    } else if (focusOpts && typeof focusOpts.caretOffset === "number") {
+      const clampedOff = Math.max(0, Math.min(initDoc.text.length, focusOpts.caretOffset));
+      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
+      setEditorSelectionOffsets(clampedOff, clampedOff);
+      scheduleEditorCaretVisible({ center: true });
+    } else if (window.innerWidth >= 900) {
       try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
       setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
     }
@@ -14828,7 +15151,17 @@ function hideEditorOverlay(restoreFocus = true) {
   syncInertState();
   setAppHeight();
   if (restoreFocus && lastFocusedBeforeEditor && typeof lastFocusedBeforeEditor.focus === "function") {
-    lastFocusedBeforeEditor.focus();
+    const lfId = lastFocusedBeforeEditor.id;
+    if ((lfId === "legacy_text" || lfId === "unicode_text") && paneHasStructuredDoc(lfId)) {
+      if (!isTouchDevice()) {
+        const rv = $(richViewIdForPane(lfId));
+        if (rv) {
+          try { rv.focus({ preventScroll: true }); } catch (e) {}
+        }
+      }
+    } else {
+      lastFocusedBeforeEditor.focus();
+    }
   }
   lastFocusedBeforeEditor = null;
 }
@@ -14868,10 +15201,14 @@ function saveAndCloseEditor() {
     const beforeLegacy = $("legacy_text").value;
     const beforeUnicode = $("unicode_text").value;
     const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
+    const beforeRichDocs = snapshotSavedRichDocsPair();
     const prevValue = $(targetField).value;
     const prevSelStart = (snap && snap.field === targetField) ? snap.selStart : prevValue.length;
     const prevSelEnd = (snap && snap.field === targetField) ? snap.selEnd : prevValue.length;
-    const changed = prevValue !== nextValue || !snap || targetField !== snap.field;
+    const prevRichKey = serializeRichDocKey(beforeRichDocs[targetField]);
+    const nextRichKey = serializeRichDocKey(finalRichDoc);
+    const richChanged = prevRichKey !== nextRichKey;
+    const changed = prevValue !== nextValue || richChanged || !snap || targetField !== snap.field;
 
     isProgrammaticEdit = true;
     try {
@@ -14895,25 +15232,27 @@ function saveAndCloseEditor() {
     }
 
     if (autoRouted) {
-      commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetField, beforeLatinSpans, legacyLatinSpans);
+      commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetField, beforeLatinSpans, legacyLatinSpans, beforeRichDocs, snapshotSavedRichDocsPair());
       saveRecentDraft();
       const targetLabel = targetField === "unicode_text" ? "Unicode" : "DevLys 010";
       const otherLabel = targetField === "unicode_text" ? "DevLys 010" : "Unicode";
       routedToastMsg = autoConvertEnabled
         ? `Detected ${targetLabel} — moved & converted to ${otherLabel}`
         : `Detected ${targetLabel} — placed in ${targetLabel} box`;
-    } else if (changed && prevValue !== nextValue) {
+    } else if (changed && (prevValue !== nextValue || richChanged)) {
       commitFieldEdit(
         targetField,
         {
           value: prevValue,
           latinSpans: targetField === "legacy_text" ? beforeLatinSpans : null,
+          richDoc: beforeRichDocs[targetField],
           selStart: prevSelStart,
           selEnd: prevSelEnd
         },
         {
           value: nextValue,
           latinSpans: targetField === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, nextValue.length) : null,
+          richDoc: finalRichDoc,
           selStart: nextValue.length,
           selEnd: nextValue.length
         }
@@ -15388,6 +15727,71 @@ function detectPastedScript(text) {
   return null;
 }
 
+// Front-page rich paste handler (preserves tables, merges, colWidths, rules & auto-converts both panes)
+function applyRichDocToMainPane(textarea, richDoc) {
+  if (!textarea || !richDoc) return;
+  const norm = normalizeRichDoc(richDoc);
+  const origId = textarea.id;
+  const detected = detectPastedScript(norm.text);
+  let targetId = origId;
+  let routed = false;
+  if (origId === "legacy_text" && detected === "unicode") {
+    targetId = "unicode_text";
+    routed = true;
+  } else if (origId === "unicode_text" && detected === "legacy") {
+    targetId = "legacy_text";
+    routed = true;
+  }
+
+  const targetEl = $(targetId);
+  if (!targetEl) return;
+
+  draftNeedsFreshStart = false;
+  mainHistory.flush();
+  lastQuickViewInputTs = Date.now();
+  lastManualScrollTs = 0;
+
+  if ($("legacy_text").value.trim() || $("unicode_text").value.trim() || paneHasStructuredDoc("legacy_text") || paneHasStructuredDoc("unicode_text")) {
+    saveRecentDraft();
+  }
+
+  const beforeLegacy = $("legacy_text").value;
+  const beforeUnicode = $("unicode_text").value;
+  const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
+  const beforeRichDocs = snapshotSavedRichDocsPair();
+
+  isProgrammaticEdit = true;
+  try {
+    targetEl.value = norm.text;
+    savedFieldRichDocs[targetId] = cloneRichDoc(norm);
+    if (targetId === "legacy_text") legacyLatinSpans = [];
+    lastMasterPane = targetId;
+    if (autoConvertEnabled) {
+      scheduleAutoConvert(targetId, true);
+    } else {
+      panesInSync = inferPanesInSync();
+      unsyncedSourceField = panesInSync ? null : targetId;
+      syncAllKnownFieldStates();
+      updateCount();
+      saveDraft();
+    }
+  } finally {
+    isProgrammaticEdit = false;
+  }
+
+  commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetId, beforeLatinSpans, legacyLatinSpans, beforeRichDocs, snapshotSavedRichDocsPair());
+  saveRecentDraft();
+  refreshMainPaneMirror(targetId, true);
+
+  const otherLabel = otherPaneId(targetId) === "unicode_text" ? "Unicode" : "DevLys 010";
+  const targetLabel = targetId === "unicode_text" ? "Unicode" : "DevLys 010";
+  if (autoConvertEnabled) {
+    flash(routed ? `Detected ${targetLabel} — converted with table to ${otherLabel}` : "Pasted & converted with table");
+  } else {
+    flash(routed ? `Detected ${targetLabel} — pasted with table` : "Pasted with table");
+  }
+}
+
 // Unified paste handler: wrong-box routing, smart stale-draft replacement, instant conversion & 1-tap Copy toast
 function applyPastedTextToField(textarea, text, explicitSel = null) {
   if (!textarea || !text) return;
@@ -15457,11 +15861,13 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
     const beforeLegacy = $("legacy_text").value;
     const beforeUnicode = $("unicode_text").value;
     const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
+    const beforeRichDocs = snapshotSavedRichDocsPair();
     isProgrammaticEdit = true;
     try {
       $("legacy_text").value = "";
       $("unicode_text").value = "";
       legacyLatinSpans = [];
+      savedFieldRichDocs = { legacy_text: null, unicode_text: null };
       targetEl.value = text;
       try { targetEl.setSelectionRange(text.length, text.length); } catch (e) {}
       lastMasterPane = targetId;
@@ -15479,7 +15885,7 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
     } finally {
       isProgrammaticEdit = false;
     }
-    commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetId, beforeLatinSpans, legacyLatinSpans);
+    commitBothEdit(beforeLegacy, beforeUnicode, $("legacy_text").value, $("unicode_text").value, targetId, beforeLatinSpans, legacyLatinSpans, beforeRichDocs, snapshotSavedRichDocsPair());
   } else {
     const start = routed ? targetEl.value.length : origStart;
     const end = routed ? targetEl.value.length : origEnd;
@@ -15487,6 +15893,8 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
     const beforeSnap = {
       value: targetEl.value,
       latinSpans: targetId === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, targetEl.value.length) : null,
+      richDoc: (savedFieldRichDocs[targetId] && savedFieldRichDocs[targetId].text === targetEl.value)
+        ? cloneRichDoc(savedFieldRichDocs[targetId]) : null,
       selStart: shouldReplaceRouted ? 0 : start,
       selEnd: shouldReplaceRouted ? targetEl.value.length : end
     };
@@ -15495,11 +15903,13 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
       if (shouldReplaceRouted) {
         if (targetEl.value.trim()) saveRecentDraft();
         if (targetId === "legacy_text") legacyLatinSpans = [];
+        savedFieldRichDocs[targetId] = null;
         targetEl.value = text;
         try { targetEl.setSelectionRange(text.length, text.length); } catch (e) {}
       } else {
         const prefix = (routed && targetEl.value && !/\s$/.test(targetEl.value)) ? "\n" : "";
         targetEl.setRangeText(prefix + text, start, end, "end");
+        savedFieldRichDocs[targetId] = null;
         if (targetId === "legacy_text") {
           legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, beforeSnap.value, targetEl.value, start, end);
         }
@@ -15843,15 +16253,64 @@ async function pasteIntoTextarea(textarea) {
     return;
   }
 
-  // Main workspace textareas
+  // Main workspace textareas (preserve tables & page breaks on Paste button too)
   try {
+    const normNl = s => String(s || "").replace(/\r\n?/g, "\n");
     let text = "";
+    let htmlText = "";
+    let sysReadOk = false;
     if (window.AndroidBridge && typeof window.AndroidBridge.readClipboard === "function") {
       text = String(window.AndroidBridge.readClipboard() || "");
-    } else {
-      text = await navigator.clipboard.readText();
+      sysReadOk = true;
+    } else if (window.isSecureContext !== false && navigator.clipboard) {
+      if (typeof navigator.clipboard.read === "function") {
+        try {
+          const items = await navigator.clipboard.read();
+          sysReadOk = true;
+          for (let i = 0; i < items.length; i++) {
+            const types = items[i].types || [];
+            if (!htmlText && types.includes("text/html")) {
+              const b = await items[i].getType("text/html");
+              htmlText = await b.text();
+            }
+            if (!text && types.includes("text/plain")) {
+              const b = await items[i].getType("text/plain");
+              text = await b.text();
+            }
+          }
+        } catch (e) {
+          sysReadOk = false;
+        }
+      }
+      if (!sysReadOk && typeof navigator.clipboard.readText === "function") {
+        text = await navigator.clipboard.readText();
+        sysReadOk = true;
+      }
+    }
+
+    const cleanPlain = normNl(text);
+    if (
+      cleanPlain &&
+      inAppClipboard &&
+      inAppClipboard.richDoc &&
+      normNl(inAppClipboard.plain) === cleanPlain &&
+      docHasStructuredItems(inAppClipboard.richDoc)
+    ) {
+      applyRichDocToMainPane(textarea, inAppClipboard.richDoc);
+      return;
+    }
+    if (htmlText) {
+      const parsed = parseRichHtmlToDoc(htmlText, textarea.id === "legacy_text");
+      if (parsed && parsed.doc && docHasStructuredItems(parsed.doc)) {
+        applyRichDocToMainPane(textarea, parsed.doc);
+        return;
+      }
     }
     if (!text) {
+      if (inAppClipboard && inAppClipboard.richDoc && docHasStructuredItems(inAppClipboard.richDoc)) {
+        applyRichDocToMainPane(textarea, inAppClipboard.richDoc);
+        return;
+      }
       if (inAppClipboard && inAppClipboard.plain) {
         applyPastedTextToField(textarea, inAppClipboard.plain);
         return;
@@ -15861,6 +16320,10 @@ async function pasteIntoTextarea(textarea) {
     }
     applyPastedTextToField(textarea, text);
   } catch (error) {
+    if (inAppClipboard && inAppClipboard.richDoc && docHasStructuredItems(inAppClipboard.richDoc)) {
+      applyRichDocToMainPane(textarea, inAppClipboard.richDoc);
+      return;
+    }
     if (inAppClipboard && inAppClipboard.plain) {
       applyPastedTextToField(textarea, inAppClipboard.plain);
       return;
@@ -15875,7 +16338,7 @@ function clearAllTextareas() {
   lastMismatchToast = { field: null, value: "" };
   if (autoConvertEnabled) flushAutoConvert();
   cancelPendingConversions();
-  if (!$("legacy_text").value && !$("unicode_text").value) return;
+  if (!$("legacy_text").value && !$("unicode_text").value && !paneHasStructuredDoc("legacy_text") && !paneHasStructuredDoc("unicode_text")) return;
   saveRecentDraft();
   mainHistory.flush();
   const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
@@ -15884,6 +16347,7 @@ function clearAllTextareas() {
   const beforeLegacy = $("legacy_text").value;
   const beforeUnicode = $("unicode_text").value;
   const beforeLatinSpans = normalizeLatinSpans(legacyLatinSpans, beforeLegacy.length);
+  const beforeRichDocs = snapshotSavedRichDocsPair();
   isProgrammaticEdit = true;
   try {
     $("legacy_text").value = "";
@@ -15899,7 +16363,7 @@ function clearAllTextareas() {
   } finally {
     isProgrammaticEdit = false;
   }
-  commitBothEdit(beforeLegacy, beforeUnicode, "", "", activeId, beforeLatinSpans, []);
+  commitBothEdit(beforeLegacy, beforeUnicode, "", "", activeId, beforeLatinSpans, [], beforeRichDocs, { legacy_text: null, unicode_text: null });
   restoreMobileFocusIfNeeded();
   flash("Cleared — tap Undo to restore");
 }
@@ -15912,7 +16376,9 @@ function clearTextarea(textarea) {
     return;
   }
   const curVal = isFullEd ? getEditorText() : textarea.value;
-  const hasEdTbl = isFullEd && Boolean(textarea.querySelector(".ed-table, .ed-pagebreak"));
+  const hasEdTbl = isFullEd
+    ? Boolean(textarea.querySelector(".ed-table, .ed-pagebreak"))
+    : paneHasStructuredDoc(textarea.id);
   if (!curVal && !hasEdTbl) return;
 
   const beforeSnap = isFullEd
@@ -15920,6 +16386,8 @@ function clearTextarea(textarea) {
     : {
       value: textarea.value,
       latinSpans: textarea.id === "legacy_text" ? normalizeLatinSpans(legacyLatinSpans, textarea.value.length) : null,
+      richDoc: (savedFieldRichDocs[textarea.id] && savedFieldRichDocs[textarea.id].text === textarea.value)
+        ? cloneRichDoc(savedFieldRichDocs[textarea.id]) : null,
       selStart: textarea.selectionStart ?? textarea.value.length,
       selEnd: textarea.selectionEnd ?? textarea.value.length
     };
@@ -17524,11 +17992,130 @@ document.addEventListener("DOMContentLoaded", () => {
     }, { passive: true });
     el.addEventListener("paste", e => {
       if (isProgrammaticEdit) return;
-      const text = e.clipboardData && e.clipboardData.getData("text/plain");
-      if (!text) return;
+      const htmlData = e.clipboardData && e.clipboardData.getData("text/html");
+      const rawText = e.clipboardData && e.clipboardData.getData("text/plain");
+      const cleanText = String(rawText || "").replace(/\r\n?/g, "\n");
+      if (
+        cleanText &&
+        inAppClipboard &&
+        inAppClipboard.richDoc &&
+        String(inAppClipboard.plain || "").replace(/\r\n?/g, "\n") === cleanText &&
+        docHasStructuredItems(inAppClipboard.richDoc)
+      ) {
+        e.preventDefault();
+        applyRichDocToMainPane(el, inAppClipboard.richDoc);
+        return;
+      }
+      if (htmlData) {
+        const parsed = parseRichHtmlToDoc(htmlData, id === "legacy_text");
+        if (parsed && parsed.doc && docHasStructuredItems(parsed.doc)) {
+          e.preventDefault();
+          applyRichDocToMainPane(el, parsed.doc);
+          return;
+        }
+      }
+      if (!rawText) return;
       e.preventDefault();
-      applyPastedTextToField(el, text);
+      applyPastedTextToField(el, rawText);
     });
+
+    // Front-page Rich Table Preview interactions (tap cell/line to edit in fullscreen, synced scrolling, drag to select)
+    const richViewEl = $(richViewIdForPane(id));
+    if (richViewEl) {
+      let rvDownX = 0;
+      let rvDownY = 0;
+      let rvMoved = false;
+      const markRichScroll = () => {
+        const now = Date.now();
+        cancelElementScrollAnim(richViewEl);
+        programmaticScrollMeta.delete(richViewEl);
+        paneScrollMaster = { id: richViewEl.id, ts: now };
+      };
+      richViewEl.addEventListener("wheel", markRichScroll, { passive: true });
+      richViewEl.addEventListener("pointerdown", e => {
+        rvDownX = e.clientX;
+        rvDownY = e.clientY;
+        rvMoved = false;
+        markRichScroll();
+      }, { passive: true });
+      richViewEl.addEventListener("pointermove", e => {
+        if (Math.abs(e.clientX - rvDownX) > 7 || Math.abs(e.clientY - rvDownY) > 7) {
+          rvMoved = true;
+        }
+      }, { passive: true });
+      richViewEl.addEventListener("scroll", () => {
+        if (isProgrammaticScrollEvent(richViewEl)) return;
+        const now = Date.now();
+        const otherRichId = richViewIdForPane(otherPaneId(id));
+        if (paneScrollMaster.id === otherRichId && (now - paneScrollMaster.ts) < 220) {
+          return;
+        }
+        paneScrollMaster = { id: richViewEl.id, ts: now };
+        syncRichViewScroll(id);
+      }, { passive: true });
+      richViewEl.addEventListener("click", e => {
+        if (rvMoved) {
+          rvMoved = false;
+          return;
+        }
+        const selObj = window.getSelection ? window.getSelection() : null;
+        if (selObj && selObj.toString().length > 0) return;
+        const td = e.target && e.target.closest ? e.target.closest(".pv-td") : null;
+        if (td && td.dataset) {
+          const ii = parseInt(td.dataset.ii, 10);
+          const ri = parseInt(td.dataset.ri, 10);
+          const ci = parseInt(td.dataset.ci, 10);
+          if (Number.isFinite(ii) && Number.isFinite(ri) && Number.isFinite(ci)) {
+            openEditor(id, { cellRef: { itemIdx: ii, rowIdx: ri, cellIdx: ci } });
+            return;
+          }
+        }
+        const pEl = e.target && e.target.closest ? e.target.closest(".pv-p") : null;
+        if (pEl && pEl.dataset && pEl.dataset.end !== undefined) {
+          const caretOffset = parseInt(pEl.dataset.end, 10);
+          if (Number.isFinite(caretOffset)) {
+            openEditor(id, { caretOffset });
+            return;
+          }
+        }
+        openEditor(id);
+      });
+      richViewEl.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openEditor(id);
+        }
+      });
+      richViewEl.addEventListener("paste", e => {
+        if (isProgrammaticEdit) return;
+        const htmlData = e.clipboardData && e.clipboardData.getData("text/html");
+        const rawText = e.clipboardData && e.clipboardData.getData("text/plain");
+        const cleanText = String(rawText || "").replace(/\r\n?/g, "\n");
+        if (
+          cleanText &&
+          inAppClipboard &&
+          inAppClipboard.richDoc &&
+          String(inAppClipboard.plain || "").replace(/\r\n?/g, "\n") === cleanText &&
+          docHasStructuredItems(inAppClipboard.richDoc)
+        ) {
+          e.preventDefault();
+          applyRichDocToMainPane(el, inAppClipboard.richDoc);
+          return;
+        }
+        if (htmlData) {
+          const parsed = parseRichHtmlToDoc(htmlData, id === "legacy_text");
+          if (parsed && parsed.doc && docHasStructuredItems(parsed.doc)) {
+            e.preventDefault();
+            applyRichDocToMainPane(el, parsed.doc);
+            return;
+          }
+        }
+        if (rawText) {
+          e.preventDefault();
+          applyPastedTextToField(el, rawText);
+        }
+      });
+    }
     el.addEventListener("click", () => {
       draftNeedsFreshStart = false;
       syncKnownFieldState(id);
@@ -17718,4 +18305,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v103
+// v104
