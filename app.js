@@ -685,6 +685,7 @@ let selectedTableRange = null;
 let tableDragAnchor = null;
 let lastTableCellTap = { ref: null, ts: 0 };
 let touchCellTapCandidate = null;
+let suppressEditorFocusUntil = 0;
 let inAppClipboard = null;
 let editorMargins = { ...DEFAULT_MARGINS_PT };
 let editorShowRuler = true;
@@ -6611,6 +6612,22 @@ function syncTouchTableEditability() {
   });
 }
 
+function suppressEditorKeyboardForTableTouch(durationMs = 600) {
+  suppressEditorFocusUntil = Math.max(suppressEditorFocusUntil, Date.now() + durationMs);
+  const ed = $("fullEditor");
+  if (ed && isTouchCellSelectMode()) {
+    ed.setAttribute("inputmode", "none");
+  }
+}
+
+function releaseEditorKeyboardSuppression() {
+  suppressEditorFocusUntil = 0;
+  const ed = $("fullEditor");
+  if (ed && ed.hasAttribute("inputmode")) {
+    ed.removeAttribute("inputmode");
+  }
+}
+
 function exitTableCellEditMode(blurEditor = false) {
   const hadEdit = Boolean(editingTableCellRef);
   editingTableCellRef = null;
@@ -6672,6 +6689,7 @@ function enterTableCellEditMode(ref, clientX = null, clientY = null) {
   const td = findTdElementByRef(ref.itemIdx, ref.rowIdx, ref.cellIdx);
   if (!td) return false;
 
+  releaseEditorKeyboardSuppression();
   activeTableCellRef = { itemIdx: ref.itemIdx, rowIdx: ref.rowIdx, cellIdx: ref.cellIdx };
   selectedTableRange = null;
   editingTableCellRef = { itemIdx: ref.itemIdx, rowIdx: ref.rowIdx, cellIdx: ref.cellIdx };
@@ -6904,7 +6922,8 @@ function startTableHandleDrag(clientX, clientY, pointerId = undefined) {
   }
   if (!anchorEn) return false;
 
-  // Exit cell edit mode, clear native text selection & blur editor so OS caret/text handles can NEVER trap the blue dot
+  // Exit cell edit mode, suppress keyboard, clear native text selection & blur editor so OS caret/text handles can NEVER trap the blue dot
+  suppressEditorKeyboardForTableTouch(700);
   exitTableCellEditMode(true);
 
   if (handle) {
@@ -7553,7 +7572,7 @@ function applyTableCellAlignment(align) {
   const nextDoc = itemsToDoc(ctx.items, ctx.doc.margins);
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
-  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
+  const keepMenuQuiet = Boolean((activeRibbonTab && isTouchDevice()) || isSingleSelectedTableCellNotEditing(ctx));
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
@@ -7592,7 +7611,7 @@ function applyTableCellValign(valign) {
   const nextDoc = itemsToDoc(ctx.items, ctx.doc.margins);
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
-  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
+  const keepMenuQuiet = Boolean((activeRibbonTab && isTouchDevice()) || isSingleSelectedTableCellNotEditing(ctx));
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
@@ -7636,7 +7655,7 @@ function toggleTableTextWrap(scope = "cell") {
   const nextDoc = itemsToDoc(ctx.items, ctx.doc.margins);
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
-  const keepMenuQuiet = Boolean(activeRibbonTab && isTouchDevice());
+  const keepMenuQuiet = Boolean((activeRibbonTab && isTouchDevice()) || isSingleSelectedTableCellNotEditing(ctx));
   isProgrammaticEdit = true;
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
@@ -7811,9 +7830,31 @@ function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
     return tip;
   };
 
+  handle.addEventListener("touchstart", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    suppressNextTableClick = true;
+    suppressEditorKeyboardForTableTouch(700);
+    exitTableCellEditMode(true);
+  }, { passive: false });
+
+  handle.addEventListener("mousedown", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    suppressNextTableClick = true;
+    suppressEditorKeyboardForTableTouch(700);
+  });
+
+  handle.addEventListener("click", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    suppressEditorKeyboardForTableTouch(400);
+  });
+
   handle.addEventListener("dblclick", e => {
     e.preventDefault();
     e.stopPropagation();
+    suppressEditorKeyboardForTableTouch(500);
     editorHistory.flush(() => captureEditorState());
     commitTableSizesToModel(itemIdx, null, undefined, "Equalized column widths");
   });
@@ -7822,6 +7863,12 @@ function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.preventDefault();
     e.stopPropagation();
+    suppressNextTableClick = true;
+    const isTouch = e.pointerType === "touch" || isTouchCellSelectMode();
+    if (isTouch) {
+      suppressEditorKeyboardForTableTouch(700);
+      exitTableCellEditMode(true);
+    }
     try { handle.setPointerCapture(e.pointerId); } catch (err) {}
 
     const tblRect = tbl.getBoundingClientRect();
@@ -7837,16 +7884,16 @@ function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
       startWidths = normalizeColWidths(rawPcts, colCount) || getEffectiveColWidths(null, colCount);
     }
 
-    editorHistory.flush(() => captureEditorState());
     const minPct = Math.max(6, Math.min(12, Math.round((44 / tblW) * 100)));
     const ptScale = getEditorTablePtScale();
     const tip = ensureTip();
-    handle.classList.add("dragging");
+    if (!isTouch) handle.classList.add("dragging");
     wrapDiv.classList.add("tbl-resizing");
 
     activeTableResizeDrag = {
       kind: "col",
       pointerId: e.pointerId,
+      isTouch,
       itemIdx,
       colIdx,
       startX: e.clientX,
@@ -7857,6 +7904,7 @@ function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
       cols,
       ptScale,
       tip,
+      historyFlushed: false,
       changed: false
     };
 
@@ -7871,12 +7919,18 @@ function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
       tip.style.left = `${Math.max(4, Math.min(tblW - 125, leftPx - 54)).toFixed(1)}px`;
       tip.style.top = "4px";
     };
-    showColTip(startWidths);
+    if (!isTouch) showColTip(startWidths);
 
     const onMove = ev => {
       if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
       ev.preventDefault();
       const d = activeTableResizeDrag;
+      if (d.isTouch && !d.changed && Math.abs(ev.clientX - d.startX) < 4) return;
+      if (!d.historyFlushed) {
+        editorHistory.flush(() => captureEditorState());
+        d.historyFlushed = true;
+        handle.classList.add("dragging");
+      }
       const deltaPct = ((ev.clientX - d.startX) / d.tblW) * 100;
       const pairSum = d.startWidths[d.colIdx] + d.startWidths[d.colIdx + 1];
       const clampedLeft = Math.max(d.minPct, Math.min(pairSum - d.minPct, d.startWidths[d.colIdx] + deltaPct));
@@ -7898,21 +7952,22 @@ function bindColResizerHandle(handle, wrapDiv, tbl, itemIdx, colIdx, colCount) {
       if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
       const d = activeTableResizeDrag;
       activeTableResizeDrag = null;
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", onUp);
-      handle.removeEventListener("pointercancel", onUp);
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
       try { handle.releasePointerCapture(ev.pointerId); } catch (err) {}
       handle.classList.remove("dragging");
       wrapDiv.classList.remove("tbl-resizing");
       d.tip.hidden = true;
+      if (d.isTouch) suppressEditorKeyboardForTableTouch(500);
       if (d.changed) {
         commitTableSizesToModel(d.itemIdx, d.liveWidths, undefined);
       }
     };
 
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", onUp);
-    handle.addEventListener("pointercancel", onUp);
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
   });
 }
 
@@ -7929,9 +7984,31 @@ function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCoun
     return tip;
   };
 
+  handle.addEventListener("touchstart", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    suppressNextTableClick = true;
+    suppressEditorKeyboardForTableTouch(700);
+    exitTableCellEditMode(true);
+  }, { passive: false });
+
+  handle.addEventListener("mousedown", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    suppressNextTableClick = true;
+    suppressEditorKeyboardForTableTouch(700);
+  });
+
+  handle.addEventListener("click", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    suppressEditorKeyboardForTableTouch(400);
+  });
+
   handle.addEventListener("dblclick", e => {
     e.preventDefault();
     e.stopPropagation();
+    suppressEditorKeyboardForTableTouch(500);
     editorHistory.flush(() => captureEditorState());
     const doc = extractEditorRichDoc();
     const tblModel = docHasTables(doc) ? doc.items[itemIdx] : null;
@@ -7945,19 +8022,25 @@ function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCoun
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.preventDefault();
     e.stopPropagation();
+    suppressNextTableClick = true;
+    const isTouch = e.pointerType === "touch" || isTouchCellSelectMode();
+    if (isTouch) {
+      suppressEditorKeyboardForTableTouch(700);
+      exitTableCellEditMode(true);
+    }
     try { handle.setPointerCapture(e.pointerId); } catch (err) {}
 
     const ptScale = getEditorTablePtScale();
     const startHpx = Math.max(20, tr.getBoundingClientRect().height);
     const startHpt = Math.max(16, Math.round((startHpx / ptScale) * 10) / 10);
     const tip = ensureTip();
-    editorHistory.flush(() => captureEditorState());
-    handle.classList.add("dragging");
+    if (!isTouch) handle.classList.add("dragging");
     wrapDiv.classList.add("tbl-resizing");
 
     activeTableResizeDrag = {
       kind: "row",
       pointerId: e.pointerId,
+      isTouch,
       itemIdx,
       rowIdx,
       rowCount,
@@ -7966,6 +8049,7 @@ function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCoun
       liveHpt: startHpt,
       ptScale,
       tip,
+      historyFlushed: false,
       changed: false
     };
 
@@ -7977,12 +8061,18 @@ function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCoun
       tip.style.left = "8px";
       tip.style.top = `${Math.max(4, yPx - 24).toFixed(1)}px`;
     };
-    showRowTip(startHpt);
+    if (!isTouch) showRowTip(startHpt);
 
     const onMove = ev => {
       if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
       ev.preventDefault();
       const d = activeTableResizeDrag;
+      if (d.isTouch && !d.changed && Math.abs(ev.clientY - d.startY) < 4) return;
+      if (!d.historyFlushed) {
+        editorHistory.flush(() => captureEditorState());
+        d.historyFlushed = true;
+        handle.classList.add("dragging");
+      }
       const deltaPt = (ev.clientY - d.startY) / d.ptScale;
       const nextPt = Math.max(16, Math.min(600, Math.round((d.startHpt + deltaPt) * 2) / 2));
       d.liveHpt = nextPt;
@@ -7996,13 +8086,14 @@ function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCoun
       if (!activeTableResizeDrag || ev.pointerId !== activeTableResizeDrag.pointerId) return;
       const d = activeTableResizeDrag;
       activeTableResizeDrag = null;
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", onUp);
-      handle.removeEventListener("pointercancel", onUp);
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
       try { handle.releasePointerCapture(ev.pointerId); } catch (err) {}
       handle.classList.remove("dragging");
       wrapDiv.classList.remove("tbl-resizing");
       d.tip.hidden = true;
+      if (d.isTouch) suppressEditorKeyboardForTableTouch(500);
       if (d.changed) {
         const doc = extractEditorRichDoc();
         const tblModel = docHasTables(doc) ? doc.items[d.itemIdx] : null;
@@ -8015,9 +8106,9 @@ function bindRowResizerHandle(handle, wrapDiv, tbl, tr, itemIdx, rowIdx, rowCoun
       }
     };
 
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", onUp);
-    handle.addEventListener("pointercancel", onUp);
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
   });
 }
 
@@ -15020,6 +15111,7 @@ function openEditor(id, focusOpts = null) {
   editorTypingFormat = null;
   clearLastNonEmptyEditorSel();
   clearPendingFormatSel();
+  releaseEditorKeyboardSuppression();
   activeTableCellRef = null;
   editingTableCellRef = null;
   selectedTableRange = null;
@@ -15629,6 +15721,7 @@ function hideEditorOverlay(restoreFocus = true) {
   findInputStates.editorFindInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   findInputStates.editorReplaceInput = { lastSnap: { value: "", selStart: 0, selEnd: 0 }, preCompose: null, script: null };
   $("editorOverlay").classList.remove("open");
+  releaseEditorKeyboardSuppression();
   editingTableCellRef = null;
   touchCellTapCandidate = null;
   if ($("editorTblSelHandle")) $("editorTblSelHandle").hidden = true;
@@ -17805,13 +17898,61 @@ document.addEventListener("DOMContentLoaded", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
   $("fullEditor").addEventListener("focusin", () => {
+    if (Date.now() < suppressEditorFocusUntil && !editingTableCellRef) {
+      const ed = $("fullEditor");
+      try {
+        const sel = window.getSelection ? window.getSelection() : null;
+        if (sel && sel.rangeCount > 0 && ed && ed.contains(sel.getRangeAt(0).startContainer)) {
+          sel.removeAllRanges();
+        }
+      } catch (err) {}
+      const ae = document.activeElement;
+      if (ae && ed && (ae === ed || ed.contains(ae)) && typeof ae.blur === "function") {
+        try { ae.blur(); } catch (err) {}
+      }
+      return;
+    }
     scheduleEditorCaretVisible({ center: true, delayed: true });
   });
+
+  $("fullEditor").addEventListener("mousedown", e => {
+    const t = e.target;
+    if (t && t.closest && t.closest(".ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-tbl-sel-handle, .ed-pagebreak")) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressEditorKeyboardForTableTouch(600);
+      return;
+    }
+    if (isTouchCellSelectMode() && t && t.closest && t.closest(".ed-table-wrap")) {
+      const td = findTdElementFromNode(t);
+      const ref = td ? readTdRef(td) : null;
+      if (!ref || !sameTableCellRef(editingTableCellRef, ref)) {
+        // Prevent synthetic mouse focus on #fullEditor when tapping cell borders or non-editing cells
+        e.preventDefault();
+        suppressEditorKeyboardForTableTouch(500);
+      }
+    }
+  });
+
   $("fullEditor").addEventListener("pointerdown", e => {
-    if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-tbl-resize-tip, .ed-tbl-sel-handle, .ed-pagebreak")) return;
+    if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-tbl-sel-handle, .ed-pagebreak")) {
+      suppressEditorKeyboardForTableTouch(700);
+      return;
+    }
     clearLastNonEmptyEditorSel();
+    const wrapHit = e.target && e.target.closest ? e.target.closest(".ed-table-wrap") : null;
     const td = findTdElementFromNode(e.target);
     if (!td) {
+      if (wrapHit && (e.pointerType === "touch" || isTouchCellSelectMode())) {
+        // Tapped outer border or gap of a table on touch -> NEVER focus editor or open keyboard!
+        suppressEditorKeyboardForTableTouch(650);
+        suppressNextTableClick = true;
+        exitTableCellEditMode(true);
+        tableDragAnchor = null;
+        touchCellTapCandidate = null;
+        return;
+      }
+      releaseEditorKeyboardSuppression();
       if (activeTableCellRef || selectedTableRange || editingTableCellRef) clearTableSelection(true);
       tableDragAnchor = null;
       touchCellTapCandidate = null;
@@ -17825,17 +17966,26 @@ document.addEventListener("DOMContentLoaded", () => {
       tableDragAnchor = null;
       if (sameTableCellRef(editingTableCellRef, ref)) {
         // Already editing this exact cell -> allow native caret placement & text selection inside it
+        releaseEditorKeyboardSuppression();
         touchCellTapCandidate = null;
         return;
+      }
+      const wasSameSelected = sameTableCellRef(activeTableCellRef, ref) && !selectedTableRange;
+      const now = Date.now();
+      const willEnterEdit = wasSameSelected || Boolean(sameTableCellRef(lastTableCellTap.ref, ref) && (now - lastTableCellTap.ts) < 450);
+      if (!willEnterEdit) {
+        suppressEditorKeyboardForTableTouch(600);
+      } else {
+        releaseEditorKeyboardSuppression();
       }
       touchCellTapCandidate = {
         ref,
         td,
-        wasSameSelected: sameTableCellRef(activeTableCellRef, ref) && !selectedTableRange,
+        wasSameSelected,
         startX: e.clientX,
         startY: e.clientY,
         moved: false,
-        ts: Date.now()
+        ts: now
       };
       return;
     }
@@ -17964,6 +18114,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("fullEditor").addEventListener("click", e => {
+    if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-col-resizer, .ed-row-resizer, .ed-tbl-resize-tip, .ed-tbl-sel-handle")) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressEditorKeyboardForTableTouch(400);
+      return;
+    }
     const pbDelBtn = e.target && e.target.closest ? e.target.closest(".ed-pb-del") : null;
     if (pbDelBtn && pbDelBtn.dataset.pbDel !== undefined) {
       e.preventDefault();
@@ -18023,6 +18179,13 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else if (!clickedTd) {
       touchCellTapCandidate = null;
+      if (isTouchCellSelectMode() && e.target && e.target.closest && e.target.closest(".ed-table-wrap")) {
+        e.preventDefault();
+        suppressEditorKeyboardForTableTouch(500);
+        exitTableCellEditMode(true);
+        return;
+      }
+      releaseEditorKeyboardSuppression();
     }
 
     if (!preComposeEditorState) {
@@ -19546,4 +19709,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v109
+// v110

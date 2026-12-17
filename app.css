@@ -5095,6 +5095,7 @@ html.printing-pdf #printSurface.legacy-font {
   z-index: 6;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .full-editor .ed-col-resizer {
@@ -5157,12 +5158,12 @@ html.printing-pdf #printSurface.legacy-font {
 
 @media (pointer: coarse) {
   .full-editor .ed-col-resizer {
-    width: 16px;
-    margin-left: -8px;
+    width: 12px;
+    margin-left: -6px;
   }
   .full-editor .ed-row-resizer {
-    height: 16px;
-    margin-top: -8px;
+    height: 12px;
+    margin-top: -6px;
   }
 }
 
@@ -5673,6 +5674,6 @@ html.printing-pdf #printSurface.legacy-font {
     margin: 8px -12px;
   }
 }
-/* v109 */
+/* v110 */
 
 
