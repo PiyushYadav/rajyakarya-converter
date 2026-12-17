@@ -5496,12 +5496,12 @@ function getEffectiveFormatSelection() {
   if (offs.inEditor && offs.end > offs.start) {
     return { start: offs.start, end: offs.end };
   }
-  const withinWindow = activeRibbonTab !== null || (Date.now() - pendingFormatSel.ts) < 1500;
-  if (withinWindow && pendingFormatSel.end > pendingFormatSel.start) {
+  const withinWindow = activeRibbonTab !== null || (Date.now() - pendingFormatSel.ts) < 3500;
+  if (withinWindow && pendingFormatSel.ts > 0) {
     const maxLen = getEditorText().length;
     const s = Math.max(0, Math.min(maxLen, pendingFormatSel.start));
     const e = Math.max(s, Math.min(maxLen, pendingFormatSel.end));
-    if (e > s) return { start: s, end: e };
+    if (e > s || !offs.inEditor) return { start: s, end: e };
   }
   return { start: offs.start, end: offs.end };
 }
@@ -8576,7 +8576,7 @@ function insertRichDocIntoEditor(baseDoc, start, end, pastedDoc, applyBlockMeta 
     const insItems = docToItems(normIns);
     const map = computeItemsOffsetMap(baseItems);
 
-    // Pasting plain/inline rich text inside a single table cell
+    // Pasting plain/inline rich text inside a single table cell OR a single paragraph
     if (!docHasStructuredItems(normIns)) {
       for (let k = 0; k < map.cellRanges.length; k++) {
         const cr = map.cellRanges[k];
@@ -8590,6 +8590,58 @@ function insertRichDocIntoEditor(baseDoc, start, end, pastedDoc, applyBlockMeta 
           }
           cr.cell.text = spliced.text;
           cr.cell.runs = normalizeRichRuns(mergedRuns, spliced.text.length);
+          return itemsToDoc(baseItems, normBase.margins);
+        }
+      }
+      for (let ii = 0; ii < map.pRanges.length; ii++) {
+        const pr = map.pRanges[ii];
+        if (pr.type !== "p") continue;
+        if (s >= pr.start && e <= pr.end) {
+          const locS = s - pr.start;
+          const locE = e - pr.start;
+          const spliced = spliceLocalTextAndRuns(pr.item.text, pr.item.runs, locS, locE, normIns.text);
+          const combinedRuns = spliced.runs.slice();
+          for (let r = 0; r < normIns.runs.length; r++) {
+            const rn = normIns.runs[r];
+            combinedRuns.push({ start: locS + rn.start, end: locS + rn.end, bold: rn.bold, italic: rn.italic, underline: rn.underline, size: rn.size });
+          }
+          const finalRuns = normalizeRichRuns(combinedRuns, spliced.text.length);
+          const lines = spliced.text.split("\n");
+          if (lines.length === 1) {
+            pr.item.text = spliced.text;
+            pr.item.runs = finalRuns;
+            if (applyBlockMeta && locS === 0 && hasCustomBlockMeta(normIns.blocks[0])) {
+              Object.assign(pr.item, normalizeBlockMeta(normIns.blocks[0]));
+            }
+          } else {
+            const baseMeta = normalizeBlockMeta(pr.item);
+            const newPs = [];
+            let lOff = 0;
+            for (let li = 0; li < lines.length; li++) {
+              const lt = lines[li];
+              const lRuns = [];
+              for (let r = 0; r < finalRuns.length; r++) {
+                const rn = finalRuns[r];
+                const rs = Math.max(lOff, rn.start) - lOff;
+                const reIdx = Math.min(lOff + lt.length, rn.end) - lOff;
+                if (reIdx > rs) lRuns.push({ start: rs, end: reIdx, bold: rn.bold, italic: rn.italic, underline: rn.underline, size: rn.size });
+              }
+              const insBlk = normIns.blocks[Math.min(li, normIns.blocks.length - 1)];
+              const useMeta = (li === 0 && locS > 0 && !applyBlockMeta)
+                ? baseMeta
+                : (applyBlockMeta && insBlk ? normalizeBlockMeta(insBlk) : normalizeBlockMeta({
+                    align: baseMeta.align,
+                    rule: li === 0 ? baseMeta.rule : null,
+                    indentLeft: baseMeta.indentLeft,
+                    firstIndent: baseMeta.firstIndent,
+                    indentRight: baseMeta.indentRight,
+                    spaceBefore: li === 0 ? baseMeta.spaceBefore : 0
+                  }));
+              newPs.push({ type: "p", text: lt, ...useMeta, runs: normalizeRichRuns(lRuns, lt.length) });
+              lOff += lt.length + 1;
+            }
+            baseItems.splice(ii, 1, ...newPs);
+          }
           return itemsToDoc(baseItems, normBase.margins);
         }
       }
@@ -14057,6 +14109,7 @@ async function copyValue(value, triggerBtn, options) {
       plain: plainStr,
       html: richHtml,
       richDoc: (options && options.richDoc) ? cloneRichDoc(options.richDoc) : null,
+      isInlineFragment: Boolean(options && options.isInlineFragment),
       isLegacy: Boolean(options && options.isLegacy),
       ts: Date.now()
     };
@@ -14064,48 +14117,99 @@ async function copyValue(value, triggerBtn, options) {
 
   const execFallbackCopy = () => {
     const prevActive = document.activeElement;
+    const wasInFullEditor = Boolean(prevActive && $("fullEditor") && (prevActive === $("fullEditor") || $("fullEditor").contains(prevActive)));
+    const prevEditorOffs = wasInFullEditor ? getEditorSelectionOffsets() : null;
     const isTextInput = Boolean(prevActive && (prevActive.tagName === "TEXTAREA" || prevActive.tagName === "INPUT"));
     const prevSelStart = isTextInput ? prevActive.selectionStart : null;
     const prevSelEnd = isTextInput ? prevActive.selectionEnd : null;
-    const temp = document.createElement("textarea");
-    temp.value = plainStr;
-    temp.style.position = "fixed";
-    temp.style.top = "0";
-    temp.style.left = "-9999px";
-    temp.style.width = "2em";
-    temp.style.height = "2em";
-    temp.style.opacity = "0";
-    temp.style.pointerEvents = "none";
-    document.body.appendChild(temp);
-    temp.focus({ preventScroll: true });
-    temp.select();
-    try { temp.setSelectionRange(0, temp.value.length); } catch (e) {}
-    let copied = false;
+
+    const restoreFocusAfter = () => {
+      if (wasInFullEditor && $("fullEditor")) {
+        try { $("fullEditor").focus({ preventScroll: true }); } catch (e) {}
+        if (prevEditorOffs) {
+          setEditorSelectionOffsets(prevEditorOffs.start, prevEditorOffs.end);
+        }
+      } else if (prevActive && prevActive !== document.body && typeof prevActive.focus === "function") {
+        try { prevActive.focus({ preventScroll: true }); } catch (e) { try { prevActive.focus(); } catch (e2) {} }
+        if (isTextInput && typeof prevSelStart === "number" && typeof prevSelEnd === "number") {
+          try { prevActive.setSelectionRange(prevSelStart, prevSelEnd); } catch (e) {}
+        }
+      }
+    };
+
     const onCopy = e => {
       if (!e.clipboardData) return;
       e.preventDefault();
       if (richHtml) e.clipboardData.setData("text/html", richHtml);
       e.clipboardData.setData("text/plain", plainStr);
     };
-    document.addEventListener("copy", onCopy, true);
-    try {
-      copied = document.execCommand("copy");
-    } catch (e) {
-      copied = false;
-    } finally {
-      document.removeEventListener("copy", onCopy, true);
-      document.body.removeChild(temp);
-      if (prevActive && prevActive !== document.body && typeof prevActive.focus === "function") {
-        try {
-          prevActive.focus({ preventScroll: true });
-        } catch (e) {
-          try { prevActive.focus(); } catch (e2) {}
+
+    let copied = false;
+    // Path A: Rich HTML contentEditable node with Range selection (works on iOS Safari & desktop)
+    if (richHtml) {
+      const box = document.createElement("div");
+      box.contentEditable = "true";
+      box.setAttribute("aria-hidden", "true");
+      box.style.position = "fixed";
+      box.style.top = "0";
+      box.style.left = "0";
+      box.style.width = "2px";
+      box.style.height = "2px";
+      box.style.opacity = "0.01";
+      box.style.overflow = "hidden";
+      box.style.fontSize = "16px";
+      box.innerHTML = richHtml;
+      document.body.appendChild(box);
+      document.addEventListener("copy", onCopy, true);
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(box);
+        const sel = window.getSelection ? window.getSelection() : null;
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
         }
-        if (isTextInput && typeof prevSelStart === "number" && typeof prevSelEnd === "number") {
-          try { prevActive.setSelectionRange(prevSelStart, prevSelEnd); } catch (e) {}
-        }
+        copied = document.execCommand("copy");
+      } catch (e) {
+        copied = false;
+      } finally {
+        document.removeEventListener("copy", onCopy, true);
+        if (box.parentNode) box.parentNode.removeChild(box);
       }
     }
+
+    // Path B: Plain textarea selection fallback (compatible with iOS Safari & legacy WebViews)
+    if (!copied) {
+      const temp = document.createElement("textarea");
+      temp.value = plainStr;
+      temp.setAttribute("aria-hidden", "true");
+      temp.style.position = "fixed";
+      temp.style.top = "0";
+      temp.style.left = "0";
+      temp.style.width = "2px";
+      temp.style.height = "2px";
+      temp.style.opacity = "0.01";
+      temp.style.fontSize = "16px";
+      temp.style.border = "0";
+      temp.style.padding = "0";
+      document.body.appendChild(temp);
+      temp.contentEditable = "true";
+      temp.readOnly = false;
+      try { temp.focus({ preventScroll: true }); } catch (e) { temp.focus(); }
+      temp.select();
+      try { temp.setSelectionRange(0, temp.value.length); } catch (e) {}
+      document.addEventListener("copy", onCopy, true);
+      try {
+        copied = document.execCommand("copy");
+      } catch (e) {
+        copied = false;
+      } finally {
+        document.removeEventListener("copy", onCopy, true);
+        if (temp.parentNode) temp.parentNode.removeChild(temp);
+      }
+    }
+
+    restoreFocusAfter();
     return copied;
   };
 
@@ -14122,21 +14226,25 @@ async function copyValue(value, triggerBtn, options) {
       ok = false;
     }
   }
+  const isSecure = window.isSecureContext !== false || hasNativeBridge;
   const canUseAsyncRich = Boolean(
     !ok &&
-    (window.isSecureContext !== false || hasNativeBridge) &&
+    isSecure &&
     navigator.clipboard &&
     typeof navigator.clipboard.write === "function" &&
     typeof ClipboardItem === "function"
   );
   const canUseAsyncPlain = Boolean(
     !ok &&
-    (window.isSecureContext !== false || hasNativeBridge) &&
+    isSecure &&
     navigator.clipboard &&
     typeof navigator.clipboard.writeText === "function"
   );
 
-  if (!ok && richHtml) {
+  // On non-secure contexts (e.g. HTTP LAN testing), run execFallbackCopy synchronously inside user gesture
+  if (!ok && !canUseAsyncRich && !canUseAsyncPlain) {
+    ok = execFallbackCopy();
+  } else if (!ok && richHtml) {
     if (canUseAsyncRich) {
       try {
         await navigator.clipboard.write([
@@ -14150,14 +14258,16 @@ async function copyValue(value, triggerBtn, options) {
         ok = false;
       }
     }
-    if (!ok) {
-      ok = execFallbackCopy();
-    }
     if (!ok && canUseAsyncPlain) {
       try {
         await navigator.clipboard.writeText(plainStr);
         ok = true;
-      } catch (e) {}
+      } catch (e) {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      ok = execFallbackCopy();
     }
   } else if (!ok) {
     if (canUseAsyncPlain) {
@@ -14259,12 +14369,12 @@ function detectPastedScript(text) {
 }
 
 // Unified paste handler: wrong-box routing, smart stale-draft replacement, instant conversion & 1-tap Copy toast
-function applyPastedTextToField(textarea, text) {
+function applyPastedTextToField(textarea, text, explicitSel = null) {
   if (!textarea || !text) return;
 
   if (textarea.id === "fullEditor") {
     editorHistory.flush(() => captureEditorState());
-    const offs = getEffectiveFormatSelection();
+    const offs = explicitSel || getEffectiveFormatSelection();
     clearPendingFormatSel();
     const start = offs.start;
     const end = offs.end;
@@ -14443,11 +14553,11 @@ function applyPastedTextToField(textarea, text) {
   }
 }
 
-function pasteRichDocIntoFullEditor(pastedDoc, applyBlockMeta = true, toastLabel = "Pasted with formatting") {
+function pasteRichDocIntoFullEditor(pastedDoc, applyBlockMeta = true, toastLabel = "Pasted with formatting", explicitSel = null) {
   const ed = $("fullEditor");
   if (!ed || !pastedDoc) return false;
   editorHistory.flush(() => captureEditorState());
-  const offs = getEffectiveFormatSelection();
+  const offs = explicitSel || getEffectiveFormatSelection();
   clearPendingFormatSel();
   const prevDoc = extractEditorRichDoc();
   const prevSnap = { value: prevDoc.text, selStart: offs.start, selEnd: offs.end };
@@ -14485,33 +14595,72 @@ function copyEditorContent(triggerBtn) {
   const isLeg = activeField === "legacy_text";
   const sel = getEffectiveFormatSelection();
   clearPendingFormatSel();
-  let val;
+  let val = "";
   let richHtml = null;
   let copiedDoc = doc;
   let copiedSelection = false;
-  if (sel.end > sel.start && sel.end - sel.start < doc.text.length && !docHasStructuredItems(doc)) {
+  let copiedInline = false;
+
+  const tblCtx = getActiveTableContext(doc);
+  if (tblCtx && tblCtx.selectedEntries.length > 1) {
+    // Copy dragged multi-cell table range as a clean standalone sub-table
+    const { rect, gridInfo, table } = tblCtx;
+    const subRows = [];
+    for (let r = rect.r1; r <= rect.r2; r++) {
+      const subRow = [];
+      let c = rect.c1;
+      while (c <= rect.c2) {
+        const en = gridInfo.grid[r] && gridInfo.grid[r][c];
+        if (!en) {
+          subRow.push(createEmptyTableCell(table.wrap));
+          c += 1;
+          continue;
+        }
+        if (en.r0 === r && en.c0 === c) {
+          subRow.push(normalizeTableCell({
+            ...en.cell,
+            colspan: Math.min(en.cell.colspan, rect.c2 - c + 1),
+            rowspan: Math.min(en.cell.rowspan, rect.r2 - r + 1)
+          }));
+        }
+        c = en.c1 + 1;
+      }
+      if (subRow.length) subRows.push(subRow);
+    }
+    if (subRows.length) {
+      copiedDoc = itemsToDoc([normalizeTableItem({ type: "table", wrap: table.wrap, rows: subRows })], doc.margins);
+      val = copiedDoc.text;
+      richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, [], { forceRich: true });
+      copiedSelection = true;
+    }
+  } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length && !docHasStructuredItems(doc)) {
     const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
     val = sliced.doc.text;
     copiedDoc = sliced.doc;
+    copiedInline = sliced.isInlineFragment;
     richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
       forceRich: true,
       inlineFragment: sliced.isInlineFragment
     });
     copiedSelection = true;
   } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length) {
-    val = doc.text.slice(sel.start, sel.end);
-    copiedDoc = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []).doc;
-    richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, [], { forceRich: true, inlineFragment: !val.includes("\n") });
+    const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
+    val = sliced.doc.text;
+    copiedDoc = sliced.doc;
+    copiedInline = !val.includes("\n");
+    richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, sliced.latinSpans, { forceRich: true, inlineFragment: copiedInline });
     copiedSelection = true;
   } else {
     val = doc.text;
     copiedDoc = doc;
     richHtml = buildRichHtmlForEditorDoc(doc, isLeg, isLeg ? editorLatinSpans : [], { forceRich: true });
   }
+
   copyValue(val, triggerBtn, {
     label: copiedSelection ? "Copied selection with formatting" : "Copied with formatting",
     richHtml,
     richDoc: copiedDoc,
+    isInlineFragment: copiedInline,
     isLegacy: isLeg,
     allowInAppFallback: true,
     clearTarget: copiedSelection ? null : "fullEditor"
@@ -14523,33 +14672,17 @@ async function pasteIntoTextarea(textarea) {
   const isFullEd = textarea.id === "fullEditor";
 
   if (isFullEd) {
+    // Capture caret/selection SYNCHRONOUSLY before any async clipboard prompt or permission check!
+    const targetSel = getEffectiveFormatSelection();
+    clearPendingFormatSel();
+    const normNl = s => String(s || "").replace(/\r\n?/g, "\n");
+
     let htmlText = "";
     let plainText = "";
     let systemReadSucceeded = false;
 
-    // 1. Single-call navigator.clipboard.read() extracts BOTH text/html and text/plain in one gesture
-    if (navigator.clipboard && typeof navigator.clipboard.read === "function") {
-      try {
-        const items = await navigator.clipboard.read();
-        systemReadSucceeded = true;
-        for (let i = 0; i < items.length; i++) {
-          const types = items[i].types || [];
-          if (!htmlText && types.includes("text/html")) {
-            const b = await items[i].getType("text/html");
-            htmlText = await b.text();
-          }
-          if (!plainText && types.includes("text/plain")) {
-            const b = await items[i].getType("text/plain");
-            plainText = await b.text();
-          }
-        }
-      } catch (e) {
-        systemReadSucceeded = false;
-      }
-    }
-
-    // 2. Fallback to AndroidBridge / readText() if read() was unavailable or threw
-    if (!systemReadSucceeded && window.AndroidBridge && typeof window.AndroidBridge.readClipboard === "function") {
+    // 1. Native Android APK clipboard bridge first (synchronous, zero prompt, never fails on WebView)
+    if (window.AndroidBridge && typeof window.AndroidBridge.readClipboard === "function") {
       try {
         plainText = String(window.AndroidBridge.readClipboard() || "");
         systemReadSucceeded = true;
@@ -14557,54 +14690,83 @@ async function pasteIntoTextarea(textarea) {
         systemReadSucceeded = false;
       }
     }
-    if (!systemReadSucceeded && navigator.clipboard && typeof navigator.clipboard.readText === "function") {
-      try {
-        plainText = await navigator.clipboard.readText();
-        systemReadSucceeded = true;
-      } catch (e) {
-        systemReadSucceeded = false;
+
+    // 2. Browser async clipboard: read() gets both HTML + plain text in one gesture; fallback to readText()
+    if (!systemReadSucceeded && window.isSecureContext !== false && navigator.clipboard) {
+      if (typeof navigator.clipboard.read === "function") {
+        try {
+          const items = await navigator.clipboard.read();
+          systemReadSucceeded = true;
+          for (let i = 0; i < items.length; i++) {
+            const types = items[i].types || [];
+            if (!htmlText && types.includes("text/html")) {
+              const b = await items[i].getType("text/html");
+              htmlText = await b.text();
+            }
+            if (!plainText && types.includes("text/plain")) {
+              const b = await items[i].getType("text/plain");
+              plainText = await b.text();
+            }
+          }
+        } catch (e) {
+          systemReadSucceeded = false;
+        }
+      }
+      if (!systemReadSucceeded && typeof navigator.clipboard.readText === "function") {
+        try {
+          plainText = await navigator.clipboard.readText();
+          systemReadSucceeded = true;
+        } catch (e) {
+          systemReadSucceeded = false;
+        }
       }
     }
 
-    // 3. Parse rich HTML if present (tables / pagebreaks / bold / italic / underline / sizes)
-    if (htmlText) {
-      const parsed = parseRichHtmlToDoc(htmlText, activeField === "legacy_text");
-      if (parsed && parsed.doc && (parsed.doc.text || docHasStructuredItems(parsed.doc))) {
-        pasteRichDocIntoFullEditor(parsed.doc, parsed.hasExplicitBlocks, "Pasted with formatting");
-        return;
-      }
-    }
+    const cleanPlain = normNl(plainText);
 
-    // 4. Plain text (preserving full rich formatting/tables/pages if it matches our in-app copy)
-    if (plainText) {
-      if (
-        inAppClipboard &&
-        inAppClipboard.richDoc &&
-        inAppClipboard.plain === plainText &&
-        (hasRichFormatting(inAppClipboard.richDoc) || docHasStructuredItems(inAppClipboard.richDoc))
-      ) {
-        pasteRichDocIntoFullEditor(inAppClipboard.richDoc, true, "Pasted with formatting");
-        return;
-      }
-      applyPastedTextToField(textarea, plainText);
+    // 3. Exact match against our lossless in-app richDoc FIRST (preserves tables, merges, colWidths, rowHeights, pagebreaks, indents)
+    if (
+      cleanPlain &&
+      inAppClipboard &&
+      inAppClipboard.richDoc &&
+      normNl(inAppClipboard.plain) === cleanPlain &&
+      (hasRichFormatting(inAppClipboard.richDoc) || docHasStructuredItems(inAppClipboard.richDoc))
+    ) {
+      pasteRichDocIntoFullEditor(inAppClipboard.richDoc, !inAppClipboard.isInlineFragment, "Pasted with formatting", targetSel);
       return;
     }
 
-    // 5. In-app clipboard fallback for restricted WebViews / file:// / Firefox
-    if (inAppClipboard && (inAppClipboard.richDoc || inAppClipboard.plain)) {
-      if (inAppClipboard.richDoc && (hasRichFormatting(inAppClipboard.richDoc) || docHasStructuredItems(inAppClipboard.richDoc))) {
-        pasteRichDocIntoFullEditor(inAppClipboard.richDoc, true, "Pasted with formatting");
-        return;
-      }
-      if (inAppClipboard.plain) {
-        applyPastedTextToField(textarea, inAppClipboard.plain);
+    // 4. Parse external rich HTML (MS Word, Google Docs, web pages, tables)
+    if (htmlText) {
+      const parsed = parseRichHtmlToDoc(htmlText, activeField === "legacy_text");
+      if (parsed && parsed.doc && (parsed.doc.text || docHasStructuredItems(parsed.doc))) {
+        pasteRichDocIntoFullEditor(parsed.doc, parsed.hasExplicitBlocks, "Pasted with formatting", targetSel);
         return;
       }
     }
 
-    // 6. Legacy execCommand("paste") fallback before prompting
+    // 5. External plain text
+    if (cleanPlain) {
+      applyPastedTextToField(textarea, cleanPlain, targetSel);
+      return;
+    }
+
+    // 6. In-app clipboard fallback when OS clipboard read is blocked or empty (HTTP LAN / iOS Safari / Firefox)
+    if (inAppClipboard && (inAppClipboard.richDoc || inAppClipboard.plain)) {
+      if (inAppClipboard.richDoc && (hasRichFormatting(inAppClipboard.richDoc) || docHasStructuredItems(inAppClipboard.richDoc))) {
+        pasteRichDocIntoFullEditor(inAppClipboard.richDoc, !inAppClipboard.isInlineFragment, "Pasted with formatting", targetSel);
+        return;
+      }
+      if (inAppClipboard.plain) {
+        applyPastedTextToField(textarea, inAppClipboard.plain, targetSel);
+        return;
+      }
+    }
+
+    // 7. Legacy execCommand("paste") fallback before prompting
     try {
       textarea.focus({ preventScroll: true });
+      setEditorSelectionOffsets(targetSel.start, targetSel.end);
       if (!systemReadSucceeded && document.execCommand && document.execCommand("paste")) {
         return;
       }
@@ -15327,16 +15489,27 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Rich Formatting Toolbar listeners (preserve selection across desktop mousedown & mobile touchstart)
-  const snapshotSelForFormat = () => {
+  let lastTouchSelSnapTs = 0;
+  const snapshotSelForFormat = ev => {
+    const now = Date.now();
+    const isTouch = Boolean(ev && ev.type === "touchstart");
+    const isMouse = Boolean(ev && ev.type === "mousedown");
     const offs = getEditorSelectionOffsets();
+    // On mobile touch, touchend collapses native selection right before emulated mousedown fires:
+    // never let an emulated mousedown clobber a fresh non-collapsed touch selection!
+    if (isMouse && (now - lastTouchSelSnapTs) < 650 && pendingFormatSel.end > pendingFormatSel.start && offs.end <= offs.start) {
+      pendingFormatSel.ts = now;
+      return;
+    }
     if (offs.inEditor || offs.end > offs.start) {
-      pendingFormatSel = { start: offs.start, end: offs.end, ts: Date.now() };
+      pendingFormatSel = { start: offs.start, end: offs.end, ts: now };
+      if (isTouch) lastTouchSelSnapTs = now;
     }
   };
   document.querySelectorAll("#editorFormatBar .fmt-btn, #editorFormatBar .menu-item-btn").forEach(btn => {
     btn.addEventListener("mousedown", e => {
       e.preventDefault();
-      snapshotSelForFormat();
+      snapshotSelForFormat(e);
     });
     btn.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
   });
@@ -15430,7 +15603,7 @@ document.addEventListener("DOMContentLoaded", () => {
   ribbonTabs.forEach((btn, idx) => {
     btn.addEventListener("mousedown", e => {
       e.preventDefault();
-      snapshotSelForFormat();
+      snapshotSelForFormat(e);
     });
     btn.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     btn.addEventListener("click", e => {
@@ -15794,7 +15967,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("editorQatCopy")) {
     $("editorQatCopy").addEventListener("mousedown", e => {
       e.preventDefault();
-      snapshotSelForFormat();
+      snapshotSelForFormat(e);
     });
     $("editorQatCopy").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("editorQatCopy").addEventListener("click", () => copyEditorContent($("editorQatCopy")));
@@ -15802,7 +15975,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("editorQatPaste")) {
     $("editorQatPaste").addEventListener("mousedown", e => {
       e.preventDefault();
-      snapshotSelForFormat();
+      snapshotSelForFormat(e);
     });
     $("editorQatPaste").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("editorQatPaste").addEventListener("click", () => pasteIntoTextarea($("fullEditor")));
@@ -15811,7 +15984,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let lastPainterTapTs = 0;
     $("editorQatFormatPainter").addEventListener("mousedown", e => {
       e.preventDefault();
-      snapshotSelForFormat();
+      snapshotSelForFormat(e);
     });
     $("editorQatFormatPainter").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("editorQatFormatPainter").addEventListener("click", () => {
@@ -15828,7 +16001,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("editorMenuFormatPainter")) {
     $("editorMenuFormatPainter").addEventListener("mousedown", e => {
       e.preventDefault();
-      snapshotSelForFormat();
+      snapshotSelForFormat(e);
     });
     $("editorMenuFormatPainter").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("editorMenuFormatPainter").addEventListener("click", () => toggleFormatPainter(false));
@@ -16467,4 +16640,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v99
+// v100
