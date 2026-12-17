@@ -672,6 +672,7 @@ let isSavingTemplate = false;
 let saveModalContext = "main";
 let saveSelectedSource = "unicode_text";
 let saveSelectedFormat = "txt";
+let saveNameTouched = false;
 let isSavingFile = false;
 let editorSnapshotBeforeOpen = null;
 let savedFieldRichDocs = { legacy_text: null, unicode_text: null };
@@ -14201,12 +14202,15 @@ async function importDocxFileIntoEditor(file) {
 
 function sanitizeSaveBaseName(raw, ext) {
   let name = String(raw || "").trim();
+  const lower = name.toLowerCase();
   const suffix = "." + ext;
-  if (name.toLowerCase().endsWith(suffix)) {
+  if (lower.endsWith(".rktemplate.json")) {
+    name = name.slice(0, -16);
+  } else if (lower.endsWith(suffix)) {
     name = name.slice(0, -suffix.length);
-  } else if (name.toLowerCase().endsWith(".docx")) {
+  } else if (lower.endsWith(".docx") || lower.endsWith(".json")) {
     name = name.slice(0, -5);
-  } else if (name.toLowerCase().endsWith(".txt") || name.toLowerCase().endsWith(".pdf")) {
+  } else if (lower.endsWith(".txt") || lower.endsWith(".pdf")) {
     name = name.slice(0, -4);
   }
   name = name
@@ -14246,8 +14250,8 @@ function syncSaveModalUI() {
   }
 
   if (!isEditorCtx && uniBtn && legBtn) {
-    const hasUni = Boolean($("unicode_text").value.trim());
-    const hasLeg = Boolean($("legacy_text").value.trim());
+    const hasUni = Boolean($("unicode_text").value.trim() || paneHasStructuredDoc("unicode_text"));
+    const hasLeg = Boolean($("legacy_text").value.trim() || paneHasStructuredDoc("legacy_text"));
     uniBtn.disabled = !hasUni;
     legBtn.disabled = !hasLeg;
     if (saveSelectedSource === "unicode_text" && !hasUni && hasLeg) {
@@ -14272,10 +14276,14 @@ function syncSaveModalUI() {
     metaEl.textContent = `${words} ${words === 1 ? "word" : "words"} · ${chars} ${chars === 1 ? "char" : "chars"}${pgTxt}`;
   }
 
-  const fmt = (saveSelectedFormat === "pdf" || saveSelectedFormat === "docx") ? saveSelectedFormat : "txt";
+  const fmt = (saveSelectedFormat === "pdf" || saveSelectedFormat === "docx" || saveSelectedFormat === "template")
+    ? saveSelectedFormat
+    : "txt";
+  const isTpl = fmt === "template";
   const txtCard = $("saveFormatTxt");
   const docxCard = $("saveFormatDocx");
   const pdfCard = $("saveFormatPdf");
+  const tplCard = $("saveFormatTemplate");
   if (txtCard) {
     txtCard.classList.toggle("active", fmt === "txt");
     txtCard.setAttribute("aria-checked", String(fmt === "txt"));
@@ -14288,20 +14296,51 @@ function syncSaveModalUI() {
     pdfCard.classList.toggle("active", fmt === "pdf");
     pdfCard.setAttribute("aria-checked", String(fmt === "pdf"));
   }
+  if (tplCard) {
+    tplCard.classList.toggle("active", isTpl);
+    tplCard.setAttribute("aria-checked", String(isTpl));
+  }
+  if ($("saveFileNameLabel")) {
+    $("saveFileNameLabel").textContent = isTpl ? "Template name" : "File name";
+  }
+  if ($("saveFileName")) {
+    $("saveFileName").placeholder = isTpl ? "e.g. School Order Format" : "RajyaKaryaHindi-draft";
+  }
   if ($("saveFileExt")) {
-    $("saveFileExt").textContent = "." + fmt;
+    $("saveFileExt").textContent = isTpl ? ".json" : ("." + fmt);
+  }
+  if ($("saveTemplateExportWrap")) {
+    $("saveTemplateExportWrap").hidden = !isTpl;
   }
   const confirmBtn = $("saveFileConfirm");
   if (confirmBtn) {
     confirmBtn.disabled = isSavingFile || (!Boolean(payload.text.trim()) && !hasStructured);
-    confirmBtn.textContent = isSavingFile ? "Saving…" : `Save .${fmt}`;
+    confirmBtn.textContent = isSavingFile ? "Saving…" : (isTpl ? "Save Template" : `Save .${fmt}`);
   }
 }
 
+function getDefaultSaveModalName(fmt = saveSelectedFormat) {
+  if (fmt === "template") {
+    const payload = getSavePayload();
+    return suggestTemplateNameFromDoc(payload.text, payload.isLegacy);
+  }
+  return buildDefaultSaveBaseName();
+}
+
 function setSaveFormat(fmt, savePref = true) {
-  saveSelectedFormat = (fmt === "pdf" || fmt === "docx") ? fmt : "txt";
+  const prevFmt = saveSelectedFormat;
+  saveSelectedFormat = (fmt === "pdf" || fmt === "docx" || fmt === "template") ? fmt : "txt";
   if (savePref) {
     try { localStorage.setItem(SAVE_FORMAT_KEY, saveSelectedFormat); } catch (e) {}
+  }
+  const overlay = $("saveOverlay");
+  const nameInput = $("saveFileName");
+  if (overlay && overlay.classList.contains("open") && nameInput && !saveNameTouched) {
+    const wasTpl = prevFmt === "template";
+    const isTpl = saveSelectedFormat === "template";
+    if (wasTpl !== isTpl) {
+      nameInput.value = getDefaultSaveModalName(saveSelectedFormat);
+    }
   }
   syncSaveModalUI();
 }
@@ -14333,10 +14372,11 @@ function openSaveModal(context = "main") {
     }
   }
 
+  saveNameTouched = false;
   lastFocusedBeforeSave = document.activeElement;
   const nameInput = $("saveFileName");
   if (nameInput) {
-    nameInput.value = buildDefaultSaveBaseName();
+    nameInput.value = getDefaultSaveModalName(saveSelectedFormat);
   }
   syncSaveModalUI();
   overlay.classList.add("open");
@@ -14708,11 +14748,10 @@ async function confirmSaveFile() {
     return;
   }
 
-  const ext = (saveSelectedFormat === "pdf" || saveSelectedFormat === "docx") ? saveSelectedFormat : "txt";
+  const fmt = (saveSelectedFormat === "pdf" || saveSelectedFormat === "docx" || saveSelectedFormat === "template")
+    ? saveSelectedFormat
+    : "txt";
   const rawName = $("saveFileName") ? $("saveFileName").value : "";
-  const baseName = sanitizeSaveBaseName(rawName, ext);
-  const fullFilename = `${baseName}.${ext}`;
-  const exportTxt = buildPlainTextForExport(payload.text, payload.richDoc);
 
   // Silently keep Recent drafts backed up too
   if (saveModalContext === "editor") {
@@ -14729,6 +14768,48 @@ async function confirmSaveFile() {
     saveDraft();
     saveRecentDraft();
   }
+
+  // Save as Template option directly inside Quick Save modal
+  if (fmt === "template") {
+    const record = buildCustomTemplateRecord(rawName, payload);
+    let list = loadCustomTemplates().filter(t => t.name.toLowerCase() !== record.name.toLowerCase());
+    list.unshift(record);
+    if (list.length > MAX_CUSTOM_TEMPLATES) list = list.slice(0, MAX_CUSTOM_TEMPLATES);
+    persistCustomTemplates(list);
+    renderCustomTemplatesMenu();
+
+    const exportChk = $("saveTemplateExportFile");
+    const shouldExportFile = Boolean(exportChk && exportChk.checked);
+    if (!shouldExportFile) {
+      closeSaveModal(true);
+      flash(`Saved template "${record.name}"`);
+      return;
+    }
+
+    isSavingFile = true;
+    syncSaveModalUI();
+    try {
+      const res = await exportTemplateFileToStorage(record);
+      closeSaveModal(true);
+      if (res && res.ok) {
+        flash(`Saved template & file (${res.filename || (record.name + ".rktemplate.json")})`);
+      } else {
+        flash(`Saved "${record.name}" in Templates menu`);
+      }
+    } catch (err) {
+      closeSaveModal(true);
+      flash(`Saved "${record.name}" in Templates menu`);
+    } finally {
+      isSavingFile = false;
+      syncSaveModalUI();
+    }
+    return;
+  }
+
+  const ext = fmt;
+  const baseName = sanitizeSaveBaseName(rawName, ext);
+  const fullFilename = `${baseName}.${ext}`;
+  const exportTxt = buildPlainTextForExport(payload.text, payload.richDoc);
 
   isSavingFile = true;
   syncSaveModalUI();
@@ -14893,12 +14974,12 @@ function sanitizeTemplateName(raw) {
   return `Template ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function suggestTemplateNameFromDoc(text) {
+function suggestTemplateNameFromDoc(text, isLegacyOverride = null) {
   const lines = String(text || "").split(/\r?\n/);
+  const isLeg = isLegacyOverride !== null ? Boolean(isLegacyOverride) : (activeField === "legacy_text");
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
     if (!t) continue;
-    const isLeg = activeField === "legacy_text";
     const display = (isLeg && typeof devlysToUnicode === "function" && !HAS_DEVANAGARI_RE.test(t))
       ? devlysToUnicode(t).trim()
       : t;
@@ -14908,11 +14989,22 @@ function suggestTemplateNameFromDoc(text) {
   return sanitizeTemplateName("");
 }
 
-function buildCustomTemplateRecord(name) {
-  flushPendingEditorCompositionUpgrade();
-  const doc = extractEditorRichDoc();
-  const field = activeField === "legacy_text" ? "legacy_text" : "unicode_text";
-  const latinSpans = field === "legacy_text" ? normalizeLatinSpans(editorLatinSpans, doc.text.length) : [];
+function buildCustomTemplateRecord(name, payloadOverride = null) {
+  let doc;
+  let field;
+  let latinSpans;
+  if (payloadOverride && typeof payloadOverride === "object") {
+    field = payloadOverride.isLegacy ? "legacy_text" : "unicode_text";
+    doc = (payloadOverride.richDoc && payloadOverride.richDoc.text === payloadOverride.text)
+      ? payloadOverride.richDoc
+      : createPlainRichDoc(payloadOverride.text);
+    latinSpans = field === "legacy_text" ? normalizeLatinSpans(payloadOverride.latinSpans, doc.text.length) : [];
+  } else {
+    flushPendingEditorCompositionUpgrade();
+    doc = extractEditorRichDoc();
+    field = activeField === "legacy_text" ? "legacy_text" : "unicode_text";
+    latinSpans = field === "legacy_text" ? normalizeLatinSpans(editorLatinSpans, doc.text.length) : [];
+  }
   return {
     format: "rajyakaryahindi-template",
     version: 1,
@@ -18004,7 +18096,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   try {
     const savedFmt = localStorage.getItem(SAVE_FORMAT_KEY);
-    if (savedFmt === "pdf" || savedFmt === "txt" || savedFmt === "docx") {
+    if (savedFmt === "pdf" || savedFmt === "txt" || savedFmt === "docx" || savedFmt === "template") {
       saveSelectedFormat = savedFmt;
     }
   } catch (e) {}
@@ -19134,6 +19226,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $("saveSourceUnicode").addEventListener("click", () => {
       if ($("saveSourceUnicode").disabled) return;
       saveSelectedSource = "unicode_text";
+      if (saveSelectedFormat === "template" && !saveNameTouched && $("saveFileName")) {
+        $("saveFileName").value = getDefaultSaveModalName("template");
+      }
       syncSaveModalUI();
     });
   }
@@ -19141,6 +19236,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $("saveSourceLegacy").addEventListener("click", () => {
       if ($("saveSourceLegacy").disabled) return;
       saveSelectedSource = "legacy_text";
+      if (saveSelectedFormat === "template" && !saveNameTouched && $("saveFileName")) {
+        $("saveFileName").value = getDefaultSaveModalName("template");
+      }
       syncSaveModalUI();
     });
   }
@@ -19153,7 +19251,13 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("saveFormatPdf")) {
     $("saveFormatPdf").addEventListener("click", () => setSaveFormat("pdf"));
   }
+  if ($("saveFormatTemplate")) {
+    $("saveFormatTemplate").addEventListener("click", () => setSaveFormat("template"));
+  }
   if ($("saveFileName")) {
+    $("saveFileName").addEventListener("input", () => {
+      saveNameTouched = true;
+    });
     $("saveFileName").addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -20226,4 +20330,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v114
+// v115

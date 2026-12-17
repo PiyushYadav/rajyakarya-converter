@@ -2074,6 +2074,10 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   height: 13.5px;
 }
 
+.tpl-export-check[hidden] {
+  display: none;
+}
+
 .tpl-export-check {
   display: flex;
   align-items: flex-start;
@@ -4379,27 +4383,27 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   gap: 10px;
 }
 
-.save-format-grid.save-format-grid-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.save-format-grid.save-format-grid-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.save-format-grid.save-format-grid-3 .save-format-card {
-  padding: 10px 9px;
+.save-format-grid.save-format-grid-4 .save-format-card {
+  padding: 10px 11px;
 }
 
 @media (max-width: 400px) {
-  .save-format-grid.save-format-grid-3 {
+  .save-format-grid.save-format-grid-4 {
     gap: 6px;
   }
-  .save-format-grid.save-format-grid-3 .save-format-card {
-    padding: 8px 7px;
+  .save-format-grid.save-format-grid-4 .save-format-card {
+    padding: 8px 9px;
   }
-  .save-format-grid.save-format-grid-3 .save-format-name {
-    font-size: 12.5px;
+  .save-format-grid.save-format-grid-4 .save-format-name {
+    font-size: 13px;
   }
-  .save-format-grid.save-format-grid-3 .save-format-desc {
-    font-size: 10.5px;
+  .save-format-grid.save-format-grid-4 .save-format-desc {
+    font-size: 11px;
   }
 }
 
@@ -4490,7 +4494,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 }
 
 @media (max-width: 360px) {
-  .save-format-grid {
+  .save-format-grid:not(.save-format-grid-4) {
     grid-template-columns: 1fr;
   }
 }
@@ -5667,6 +5671,6 @@ html.printing-pdf #printSurface.legacy-font {
     margin: 8px -12px;
   }
 }
-/* v114 */
+/* v115 */
 
 

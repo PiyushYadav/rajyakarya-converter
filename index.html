@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=114">
+  <link rel="stylesheet" href="app.css?v=115">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -69,7 +69,7 @@
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
         <span class="cmd-label">Recent</span>
       </button>
-      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save as TXT, DOCX or PDF file (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
+      <button type="button" id="saveDraftBtn" class="cmd-btn ghost-cmd" title="Save as TXT, DOCX, PDF or Template (Ctrl+S)" aria-label="Save file" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         <span class="cmd-label">Save</span>
       </button>
@@ -233,7 +233,7 @@
             <button type="button" id="editorQatFind" class="qat-btn" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" title="Find &amp; Replace (Ctrl+F)">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             </button>
-            <button type="button" id="editorQatSave" class="qat-btn" aria-label="Save as TXT, DOCX or PDF" aria-haspopup="dialog" title="Save TXT / DOCX / PDF (Ctrl+S)" disabled>
+            <button type="button" id="editorQatSave" class="qat-btn" aria-label="Save as TXT, DOCX, PDF or Template" aria-haspopup="dialog" title="Save TXT / DOCX / PDF / Template (Ctrl+S)" disabled>
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
             </button>
           </div>
@@ -263,9 +263,9 @@
       <!-- Dropdown 1: File -->
       <div id="ribbonPanelFile" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabFile" hidden>
         <div class="menu-section-label">Save &amp; Export</div>
-        <button type="button" id="editorSaveDraftBtn" class="menu-item-btn" data-menu-close="1" title="Save as TXT, DOCX or PDF file (Ctrl+S)" aria-label="Save as TXT, DOCX or PDF" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
+        <button type="button" id="editorSaveDraftBtn" class="menu-item-btn" data-menu-close="1" title="Save as TXT, DOCX, PDF or Template (Ctrl+S)" aria-label="Save as TXT, DOCX, PDF or Template" aria-haspopup="dialog" aria-keyshortcuts="Control+S" disabled>
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          <span class="menu-item-text">Save As (TXT / DOCX / PDF)</span>
+          <span class="menu-item-text">Save As (File / Template)</span>
           <span class="menu-item-hint">Ctrl+S</span>
         </button>
         <button type="button" id="editorExportDocxBtn" class="menu-item-btn" data-menu-close="1" title="Export directly as a Microsoft Word (.docx) document" aria-label="Export Word .docx" disabled>
@@ -971,7 +971,7 @@
 
     <div class="save-body">
       <div class="save-field">
-        <label class="save-label" for="saveFileName">File name</label>
+        <label id="saveFileNameLabel" class="save-label" for="saveFileName">File name</label>
         <div class="save-name-wrap">
           <input id="saveFileName" type="text" class="save-name-input" placeholder="RajyaKaryaHindi-draft" maxlength="80" autocomplete="off" spellcheck="false">
           <span id="saveFileExt" class="save-ext-badge">.txt</span>
@@ -988,8 +988,8 @@
       </div>
 
       <div class="save-field">
-        <span class="save-label" id="saveFormatLabel">File format</span>
-        <div class="save-format-grid save-format-grid-3" role="radiogroup" aria-labelledby="saveFormatLabel">
+        <span class="save-label" id="saveFormatLabel">Save format</span>
+        <div class="save-format-grid save-format-grid-4" role="radiogroup" aria-labelledby="saveFormatLabel">
           <button type="button" id="saveFormatTxt" class="save-format-card active" role="radio" data-save-format="txt" aria-checked="true">
             <span class="save-format-ext">.TXT</span>
             <strong class="save-format-name">Plain Text</strong>
@@ -1005,8 +1005,21 @@
             <strong class="save-format-name">PDF File</strong>
             <span class="save-format-desc">A4 printable layout</span>
           </button>
+          <button type="button" id="saveFormatTemplate" class="save-format-card" role="radio" data-save-format="template" aria-checked="false">
+            <span class="save-format-ext">TEMPLATE</span>
+            <strong class="save-format-name">Save as Template</strong>
+            <span class="save-format-desc">Reusable saved format</span>
+          </button>
         </div>
       </div>
+
+      <label id="saveTemplateExportWrap" class="tpl-export-check" for="saveTemplateExportFile" hidden>
+        <input id="saveTemplateExportFile" type="checkbox" checked>
+        <span class="tpl-export-check-text">
+          <strong>Also save template file to storage</strong>
+          <span>Exports a reusable <code>.rktemplate.json</code> file in addition to the Templates menu.</span>
+        </span>
+      </label>
     </div>
 
     <div class="save-footer">
@@ -1069,8 +1082,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=114"></script>
-<script src="app.js?v=114"></script>
+<script src="converter.js?v=115"></script>
+<script src="app.js?v=115"></script>
 </body>
 </html>
-<!-- v114 -->
+<!-- v115 -->
