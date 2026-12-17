@@ -66,7 +66,6 @@
   --find-hl-bg: rgba(250, 204, 21, 0.36);
   --find-hl-active-bg: rgba(249, 115, 22, 0.38);
   --find-hl-active-ring: rgba(217, 119, 6, 0.58);
-  --a4-page-break: rgba(29, 107, 176, 0.24);
   --a4-paper-shadow: 0 2px 12px rgba(15, 39, 68, 0.08), 0 0 0 1px rgba(15, 39, 68, 0.08);
   --ruler-bg: #f1f6fb;
   --ruler-margin-bg: #dde8f4;
@@ -74,7 +73,6 @@
   --ruler-tick: #52687e;
   --ruler-accent: #1d6bb0;
   --ruler-active: #d97706;
-  --a4-margin-guide: rgba(29, 107, 176, 0.13);
   --sel-ghost-bg: rgba(29, 107, 176, 0.28);
   color-scheme: light;
 }
@@ -138,7 +136,6 @@ html[data-theme="dark"] {
   --find-hl-bg: rgba(250, 204, 21, 0.34);
   --find-hl-active-bg: rgba(251, 146, 60, 0.55);
   --find-hl-active-ring: rgba(251, 146, 60, 0.85);
-  --a4-page-break: rgba(96, 165, 250, 0.28);
   --a4-paper-shadow: 0 4px 18px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(226, 238, 250, 0.14);
   --ruler-bg: #152233;
   --ruler-margin-bg: #0c1522;
@@ -146,7 +143,6 @@ html[data-theme="dark"] {
   --ruler-tick: #94a9be;
   --ruler-accent: #60a5fa;
   --ruler-active: #f59e0b;
-  --a4-margin-guide: rgba(96, 165, 250, 0.15);
   --sel-ghost-bg: rgba(96, 165, 250, 0.34);
   color-scheme: dark;
 }
@@ -2493,14 +2489,9 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   box-shadow: none;
 }
 
-.editor-stage.mobile-view .editor-paper::after {
-  display: none;
-}
-
 .editor-stage.mobile-view .full-editor {
   min-height: calc(var(--app-height, 100dvh) - 120px);
   padding: 14px 16px 64px;
-  background-image: none;
 }
 
 .editor-stage.mobile-view .full-editor.is-empty::before {
@@ -2774,20 +2765,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   transition: box-shadow 0.16s ease;
 }
 
-/* Subtle on-screen printing-margin frame (live-synced with ruler drags) */
-.editor-paper::after {
-  content: "";
-  position: absolute;
-  top: var(--a4-pad-top, 96px);
-  left: var(--a4-pad-left, 96px);
-  right: var(--a4-pad-right, 96px);
-  bottom: var(--a4-pad-bottom, 96px);
-  border-left: 1px dashed var(--a4-margin-guide);
-  border-right: 1px dashed var(--a4-margin-guide);
-  pointer-events: none;
-  z-index: 1;
-}
-
 .editor-paper:focus-within {
   box-shadow: var(--a4-paper-shadow);
 }
@@ -2885,15 +2862,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   line-height: 1.50;
   color: var(--text);
   background-color: var(--surface-alt);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent calc(var(--a4-content-h, 930px) - 1.5px),
-    var(--a4-page-break) calc(var(--a4-content-h, 930px) - 1.5px),
-    var(--a4-page-break) var(--a4-content-h, 930px)
-  );
-  background-position: 0 var(--a4-pad-top, 96px);
-  background-repeat: repeat-y;
   outline: none;
   user-select: text;
   -webkit-user-select: text;
@@ -5699,6 +5667,6 @@ html.printing-pdf #printSurface.legacy-font {
     margin: 8px -12px;
   }
 }
-/* v112 */
+/* v113 */
 
 
