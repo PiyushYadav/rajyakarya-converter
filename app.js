@@ -6128,8 +6128,139 @@ function replaceEditorRangeInDoc(doc, start, end, replacement, explicitStyle = n
       }
     }
 
-    // Cross-boundary fallback
-    return createPlainRichDoc(norm.text.slice(0, s) + rep + norm.text.slice(e), norm.margins);
+    // Multi-item range splice: preserve untouched tables, pagebreaks & paragraphs outside [s, e]
+    const nextItems = [];
+    let pendingMergeHead = null;
+    const flushHead = () => {
+      if (pendingMergeHead) {
+        nextItems.push(pendingMergeHead);
+        pendingMergeHead = null;
+      }
+    };
+    let cellCursor = 0;
+    let insertedRep = false;
+
+    for (let ii = 0; ii < items.length; ii++) {
+      const it = items[ii];
+      const pr = map.pRanges[ii];
+      if (!pr) continue;
+
+      if (it.type === "pagebreak") {
+        if (pr.start < s || pr.start > e) {
+          flushHead();
+          nextItems.push({ type: "pagebreak" });
+        }
+        continue;
+      }
+
+      if (it.type === "table") {
+        const tblCells = [];
+        for (let ri = 0; ri < it.rows.length; ri++) {
+          for (let ci = 0; ci < it.rows[ri].length; ci++) {
+            tblCells.push(map.cellRanges[cellCursor++]);
+          }
+        }
+        // Untouched table completely before or after [s, e]
+        if (pr.end < s || pr.start > e) {
+          flushHead();
+          nextItems.push(it);
+          continue;
+        }
+        // Fully enclosed table strictly inside a broader selection -> remove it
+        if (s < pr.start && e > pr.end) {
+          continue;
+        }
+        // Partially overlapped table -> remove only selected text inside overlapped cells, keep table intact
+        flushHead();
+        for (let k = 0; k < tblCells.length; k++) {
+          const cr = tblCells[k];
+          if (!cr || cr.end <= s || cr.start >= e) continue;
+          const locS = Math.max(0, s - cr.start);
+          const locE = Math.min(cr.cell.text.length, e - cr.start);
+          if (locE > locS) {
+            const baseSt = getCellBaseInlineStyle(cr.cell);
+            const sp = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, locS, locE, "", null);
+            cr.cell.text = sp.text;
+            cr.cell.runs = sp.runs;
+            if (!sp.text && !isDefaultRunStyle(baseSt)) {
+              cr.cell.cellStyle = normalizeRunStyle(baseSt);
+            }
+          }
+        }
+        nextItems.push(it);
+        continue;
+      }
+
+      // Paragraph item
+      if (pr.end < s || pr.start > e) {
+        flushHead();
+        nextItems.push(it);
+        continue;
+      }
+
+      const locS = Math.max(0, Math.min(it.text.length, s - pr.start));
+      const locE = Math.max(locS, Math.min(it.text.length, e - pr.start));
+      const startsHere = s >= pr.start && s <= pr.end;
+      const endsHere = e >= pr.start && e <= pr.end;
+
+      if (startsHere && !endsHere) {
+        const headTxt = it.text.slice(0, locS);
+        const headRuns = [];
+        for (let r = 0; r < it.runs.length; r++) {
+          const rn = it.runs[r];
+          if (rn.start < locS) headRuns.push({ ...rn, end: Math.min(locS, rn.end) });
+        }
+        const repClean = rep.replace(/\n/g, " ");
+        const sp = spliceLocalTextAndRuns(headTxt, headRuns, headTxt.length, headTxt.length, repClean, explicitStyle);
+        insertedRep = true;
+        pendingMergeHead = {
+          type: "p",
+          text: sp.text,
+          ...normalizeBlockMeta(it),
+          runs: sp.runs
+        };
+      } else if (!startsHere && endsHere) {
+        const tailTxt = it.text.slice(locE);
+        const tailRuns = [];
+        for (let r = 0; r < it.runs.length; r++) {
+          const rn = it.runs[r];
+          if (rn.end > locE) {
+            tailRuns.push({ ...rn, start: Math.max(0, rn.start - locE), end: rn.end - locE });
+          }
+        }
+        if (pendingMergeHead) {
+          const baseLen = pendingMergeHead.text.length;
+          const mergedText = pendingMergeHead.text + tailTxt;
+          const mergedRuns = pendingMergeHead.runs.slice();
+          for (let r = 0; r < tailRuns.length; r++) {
+            mergedRuns.push({ ...tailRuns[r], start: baseLen + tailRuns[r].start, end: baseLen + tailRuns[r].end });
+          }
+          pendingMergeHead.text = mergedText;
+          pendingMergeHead.runs = normalizeRichRuns(mergedRuns, mergedText.length);
+          flushHead();
+        } else {
+          const prefixRep = !insertedRep ? rep.replace(/\n/g, " ") : "";
+          insertedRep = true;
+          const combined = prefixRep + tailTxt;
+          const shiftedRuns = tailRuns.map(rn => ({ ...rn, start: rn.start + prefixRep.length, end: rn.end + prefixRep.length }));
+          nextItems.push({
+            type: "p",
+            text: combined,
+            ...normalizeBlockMeta(it),
+            runs: normalizeRichRuns(shiftedRuns, combined.length)
+          });
+        }
+      }
+      // Paragraphs strictly inside (s, e) are removed cleanly
+    }
+    flushHead();
+
+    if (!nextItems.length) {
+      nextItems.push({ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] });
+    } else if (nextItems[nextItems.length - 1].type === "table" || nextItems[nextItems.length - 1].type === "pagebreak") {
+      nextItems.push({ type: "p", text: "", ...normalizeBlockMeta(null), runs: [] });
+    }
+    return itemsToDoc(nextItems, norm.margins);
   }
 
   const nextText = norm.text.slice(0, s) + rep + norm.text.slice(e);
@@ -7062,6 +7193,7 @@ function applyActiveTableCellVisuals() {
   });
   if (!activeTableCellRef) {
     syncTableSelectionHandle();
+    syncQatClearButtonState(null, null);
     return;
   }
   const entries = collectEditorBlockEntries();
@@ -7091,6 +7223,7 @@ function applyActiveTableCellVisuals() {
     }
   }
   syncTableSelectionHandle();
+  syncQatClearButtonState();
 }
 
 function focusTableCell(itemIdx, rowIdx, cellIdx, atEnd = false, shouldFocus = true) {
@@ -7117,6 +7250,51 @@ function focusTableCell(itemIdx, rowIdx, cellIdx, atEnd = false, shouldFocus = t
     }
   }
   syncFormatToolbarState();
+}
+
+function getLiveTextSelectionForClear() {
+  const ed = $("fullEditor");
+  if (!ed) return null;
+  const offs = getEditorSelectionOffsets();
+  if (offs.inEditor && offs.end > offs.start) {
+    return { start: offs.start, end: offs.end };
+  }
+  const now = Date.now();
+  const maxLen = getEditorText().length;
+  const hasPending = pendingFormatSel.end > pendingFormatSel.start &&
+    (activeRibbonTab !== null || (now - pendingFormatSel.ts) < 1200);
+  if (hasPending) {
+    const s = Math.max(0, Math.min(maxLen, pendingFormatSel.start));
+    const e = Math.max(s, Math.min(maxLen, pendingFormatSel.end));
+    if (e > s) return { start: s, end: e };
+  }
+  return null;
+}
+
+function syncQatClearButtonState(docOverride = null, ctxOverride = undefined) {
+  const btn = $("editorQatClearCells");
+  if (!btn) return;
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) {
+    btn.disabled = true;
+    return;
+  }
+  const selRange = getLiveTextSelectionForClear();
+  const hasTextSel = Boolean(selRange && selRange.end > selRange.start);
+  const ctx = ctxOverride !== undefined ? ctxOverride : getActiveTableContext(docOverride);
+  const hasActiveCell = Boolean(ctx && ctx.selectedEntries && ctx.selectedEntries.length > 0);
+  const isMultiCell = Boolean(hasActiveCell && ctx.selectedEntries.length > 1);
+
+  btn.disabled = !(hasTextSel || hasActiveCell);
+  let label = "Remove selected text or clear active cell";
+  if (isMultiCell) {
+    label = `Clear contents of ${ctx.selectedEntries.length} selected cells`;
+  } else if (hasTextSel) {
+    label = "Remove selected text";
+  } else if (hasActiveCell) {
+    label = "Clear active cell contents";
+  }
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
 }
 
 function syncTableToolbarState(docOverride = null) {
@@ -7147,8 +7325,10 @@ function syncTableToolbarState(docOverride = null) {
   setDis("tblMergeDown", !canMergeDown);
   setDis("tblMergeSel", !canMergeSel);
   setDis("tblSplitCell", !canSplit);
+  const anySelectedCellHasText = Boolean(inTbl && ctx.selectedEntries.some(en => Boolean(en.cell.text)));
   setDis("tblCopyCell", !inTbl);
   setDis("tblPasteCells", !inTbl);
+  setDis("tblClearCells", !anySelectedCellHasText);
   if ($("tblCopyCell")) {
     $("tblCopyCell").textContent = (inTbl && ctx.selectedEntries.length > 1) ? "Copy Cells" : "Copy Cell";
   }
@@ -7157,6 +7337,12 @@ function syncTableToolbarState(docOverride = null) {
       ? `Paste (${ctx.selectedEntries.length} Cells)`
       : "Paste to Cells";
   }
+  if ($("tblClearCells")) {
+    $("tblClearCells").textContent = (inTbl && ctx.selectedEntries.length > 1)
+      ? `Clear Cells (${ctx.selectedEntries.length})`
+      : "Clear Cell";
+  }
+  syncQatClearButtonState(docOverride, ctx);
 
   ["tblAlignLeft", "tblAlignCenter", "tblAlignRight", "tblAlignJustify"].forEach(id => setDis(id, !inTbl));
   ["tblValignTop", "tblValignMiddle", "tblValignBottom"].forEach(id => setDis(id, !inTbl));
@@ -15713,6 +15899,7 @@ function hideEditorOverlay(restoreFocus = true) {
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
   if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = true;
   if ($("editorQatCopy")) $("editorQatCopy").disabled = true;
+  if ($("editorQatClearCells")) $("editorQatClearCells").disabled = true;
   if ($("editorMenuCopy")) $("editorMenuCopy").disabled = true;
   if ($("editorQatSave")) $("editorQatSave").disabled = true;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
@@ -16647,6 +16834,46 @@ function copyActiveTableCells(triggerBtn = null) {
   return true;
 }
 
+function shiftLatinSpansForDeletedRanges(spans, deletedRanges, newMaxLen) {
+  if (!Array.isArray(spans) || !spans.length || !Array.isArray(deletedRanges) || !deletedRanges.length) {
+    return normalizeLatinSpans(spans, newMaxLen);
+  }
+  const sortedDel = deletedRanges
+    .filter(r => r && r[1] > r[0])
+    .sort((a, b) => a[0] - b[0]);
+  if (!sortedDel.length) return normalizeLatinSpans(spans, newMaxLen);
+
+  const out = [];
+  for (let i = 0; i < spans.length; i++) {
+    let s = spans[i][0];
+    let e = spans[i][1];
+    let shiftS = 0;
+    let shiftE = 0;
+    let dropped = false;
+    for (let d = 0; d < sortedDel.length; d++) {
+      const ds = sortedDel[d][0];
+      const de = sortedDel[d][1];
+      const dLen = de - ds;
+      if (de <= s) {
+        shiftS += dLen;
+        shiftE += dLen;
+      } else if (ds >= e) {
+        break;
+      } else {
+        // Overlap with deleted cell text -> drop span inside cleared cell
+        dropped = true;
+        break;
+      }
+    }
+    if (!dropped) {
+      const ns = s - shiftS;
+      const ne = e - shiftE;
+      if (ne > ns) out.push([ns, ne]);
+    }
+  }
+  return normalizeLatinSpans(out, newMaxLen);
+}
+
 function clearSelectedTableCells(showToast = true) {
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return false;
   flushPendingEditorCompositionUpgrade();
@@ -16654,11 +16881,35 @@ function clearSelectedTableCells(showToast = true) {
   const tblCtx = getActiveTableContext(doc);
   if (!tblCtx || !tblCtx.selectedEntries.length) return false;
   const anyNonEmpty = tblCtx.selectedEntries.some(en => Boolean(en.cell.text));
-  if (!anyNonEmpty) return false;
+  if (!anyNonEmpty) {
+    if (showToast) {
+      flash(tblCtx.selectedEntries.length > 1 ? "Selected cells are already empty" : "Cell is already empty");
+    }
+    return false;
+  }
 
   editorHistory.flush(() => captureEditorState());
   const savedRange = selectedTableRange ? { ...selectedTableRange } : null;
   const savedActive = activeTableCellRef ? { ...activeTableCellRef } : null;
+  const wasEditingActiveCell = Boolean(
+    savedActive &&
+    !savedRange &&
+    (sameTableCellRef(editingTableCellRef, savedActive) || (!isTouchCellSelectMode() && isEditorFocused()))
+  );
+
+  // Compute exact deleted character ranges so DevLys Latin spans elsewhere stay aligned
+  const deletedRanges = [];
+  if (activeField === "legacy_text" && editorLatinSpans.length) {
+    const beforeMap = computeItemsOffsetMap(tblCtx.items);
+    const clearedKeys = new Set(tblCtx.selectedEntries.map(en => `${tblCtx.itemIdx}:${en.rowIdx}:${en.cellIdx}`));
+    for (let i = 0; i < beforeMap.cellRanges.length; i++) {
+      const cr = beforeMap.cellRanges[i];
+      if (clearedKeys.has(`${cr.itemIdx}:${cr.rowIdx}:${cr.cellIdx}`) && cr.end > cr.start) {
+        deletedRanges.push([cr.start, cr.end]);
+      }
+    }
+  }
+
   tblCtx.selectedEntries.forEach(en => {
     const prevBase = getCellBaseInlineStyle(en.cell);
     if (!isDefaultRunStyle(prevBase)) en.cell.cellStyle = normalizeRunStyle(prevBase);
@@ -16666,8 +16917,15 @@ function clearSelectedTableCells(showToast = true) {
     en.cell.runs = [];
   });
   const nextDoc = itemsToDoc(tblCtx.items, doc.margins);
+  if (activeField === "legacy_text" && editorLatinSpans.length && deletedRanges.length) {
+    editorLatinSpans = shiftLatinSpansForDeletedRanges(editorLatinSpans, deletedRanges, nextDoc.text.length);
+  }
   const scroller = getEditorScroller();
   const savedScroll = scroller ? scroller.scrollTop : 0;
+
+  if (!wasEditingActiveCell && isTouchCellSelectMode()) {
+    suppressEditorKeyboardForTableTouch(450);
+  }
 
   isProgrammaticEdit = true;
   try {
@@ -16676,6 +16934,9 @@ function clearSelectedTableCells(showToast = true) {
     selectedTableRange = savedRange;
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
+    if (wasEditingActiveCell && savedActive) {
+      focusTableCell(savedActive.itemIdx, savedActive.rowIdx, savedActive.cellIdx, false, true);
+    }
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -16686,9 +16947,100 @@ function clearSelectedTableCells(showToast = true) {
   syncFormatToolbarState();
   if (showToast) {
     const n = tblCtx.selectedEntries.length;
-    flash(n > 1 ? `Cleared ${n} cells` : "Cell cleared");
+    flash(n > 1 ? `Cleared ${n} cells` : "Cell cleared", {
+      actionLabel: "Undo",
+      onAction: () => { hideToast(); performEditorUndo(false); },
+      duration: 4200
+    });
   }
   return true;
+}
+
+function removeSelectedTextOrClearCells(showToast = true) {
+  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return false;
+  flushPendingEditorCompositionUpgrade();
+  const doc = extractEditorRichDoc();
+  const tblCtx = getActiveTableContext(doc);
+  const isMultiCell = Boolean(tblCtx && tblCtx.selectedEntries && tblCtx.selectedEntries.length > 1);
+
+  // 1. Multi-cell table selection -> clear contents of all selected cells
+  if (isMultiCell) {
+    clearPendingFormatSel();
+    return clearSelectedTableCells(showToast);
+  }
+
+  // 2. Non-empty text selection anywhere (paragraph, across paragraphs, or inside a cell) -> remove selected text
+  const sel = getEffectiveFormatSelection();
+  if (sel && sel.end > sel.start) {
+    const ed = $("fullEditor");
+    if (!ed) return false;
+    editorHistory.flush(() => captureEditorState());
+    clearPendingFormatSel();
+    clearLastNonEmptyEditorSel();
+
+    const s = Math.max(0, Math.min(doc.text.length, sel.start));
+    const e = Math.max(s, Math.min(doc.text.length, sel.end));
+    if (e <= s) return false;
+
+    const nextDoc = replaceEditorRangeInDoc(doc, s, e, "", null);
+    if (activeField === "legacy_text" && editorLatinSpans.length) {
+      editorLatinSpans = shiftLatinSpansForDeletedRanges(editorLatinSpans, [[s, e]], nextDoc.text.length);
+    }
+
+    const scroller = getEditorScroller();
+    const savedScroll = scroller ? scroller.scrollTop : 0;
+    const caretPos = Math.max(0, Math.min(nextDoc.text.length, s));
+    const keepEditCell = activeTableCellRef && sameTableCellRef(editingTableCellRef, activeTableCellRef)
+      ? { ...activeTableCellRef }
+      : null;
+
+    isProgrammaticEdit = true;
+    try {
+      editorTypingFormat = null;
+      if (!docHasTables(nextDoc)) {
+        activeTableCellRef = null;
+        editingTableCellRef = null;
+        selectedTableRange = null;
+      }
+      renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
+      if (scroller) scroller.scrollTop = savedScroll;
+      if (keepEditCell && findTdElementByRef(keepEditCell.itemIdx, keepEditCell.rowIdx, keepEditCell.cellIdx)) {
+        activeTableCellRef = keepEditCell;
+        editingTableCellRef = keepEditCell;
+        applyActiveTableCellVisuals();
+      }
+      const focusTarget = (keepEditCell && isTouchCellSelectMode())
+        ? (findTdElementByRef(keepEditCell.itemIdx, keepEditCell.rowIdx, keepEditCell.cellIdx) || ed)
+        : ed;
+      try { focusTarget.focus({ preventScroll: true }); } catch (err) { try { focusTarget.focus(); } catch (err2) {} }
+      setEditorSelectionOffsets(caretPos, caretPos);
+      syncActiveTableCellFromSelection();
+      syncKnownEditorState();
+      editorCount();
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    syncFormatToolbarState();
+    if (showToast) {
+      flash("Removed selected text", {
+        actionLabel: "Undo",
+        onAction: () => { hideToast(); performEditorUndo(false); },
+        duration: 4200
+      });
+    }
+    return true;
+  }
+
+  // 3. Single active cell (no text range highlighted) -> clear active cell contents
+  if (tblCtx && tblCtx.activeEntry) {
+    clearPendingFormatSel();
+    return clearSelectedTableCells(showToast);
+  }
+
+  syncQatClearButtonState(doc, tblCtx);
+  return false;
 }
 
 function extractSingleTableItemFromDoc(doc) {
@@ -17897,6 +18249,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fullEditor").addEventListener("compositionstart", () => {
     preComposeEditorState = { ...lastKnownEditorState };
   });
+  $("fullEditor").addEventListener("focusout", () => {
+    setTimeout(() => {
+      if ($("editorOverlay") && $("editorOverlay").classList.contains("open") && !isEditorFocused()) {
+        syncQatClearButtonState();
+      }
+    }, 0);
+  });
   $("fullEditor").addEventListener("focusin", () => {
     if (Date.now() < suppressEditorFocusUntil && !editingTableCellRef) {
       const ed = $("fullEditor");
@@ -18462,6 +18821,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("tblSplitCell")) $("tblSplitCell").addEventListener("click", () => modifyTableStructure("splitCell"));
   if ($("tblCopyCell")) $("tblCopyCell").addEventListener("click", () => copyActiveTableCells($("tblCopyCell")));
   if ($("tblPasteCells")) $("tblPasteCells").addEventListener("click", () => pasteIntoTextarea($("fullEditor")));
+  if ($("tblClearCells")) $("tblClearCells").addEventListener("click", () => clearSelectedTableCells(true));
   if ($("tblDelete")) $("tblDelete").addEventListener("click", () => modifyTableStructure("deleteTable"));
   document.querySelectorAll("#ribbonPanelTable [data-tbl-align]").forEach(btn => {
     btn.addEventListener("click", () => applyTableCellAlignment(btn.dataset.tblAlign));
@@ -18943,6 +19303,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     $("editorMenuFormatPainter").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("editorMenuFormatPainter").addEventListener("click", () => toggleFormatPainter(false));
+  }
+  if ($("editorQatClearCells")) {
+    $("editorQatClearCells").addEventListener("mousedown", e => {
+      e.preventDefault();
+      snapshotSelForFormat(e);
+    });
+    $("editorQatClearCells").addEventListener("touchstart", e => {
+      snapshotSelForFormat(e);
+      const offs = getEditorSelectionOffsets();
+      const hasSel = (offs.inEditor && offs.end > offs.start) || (pendingFormatSel.end > pendingFormatSel.start);
+      if (!hasSel && activeTableCellRef && !editingTableCellRef) {
+        suppressEditorKeyboardForTableTouch(500);
+      }
+    }, { passive: true });
+    $("editorQatClearCells").addEventListener("click", () => removeSelectedTextOrClearCells(true));
   }
   if ($("editorQatFind")) {
     $("editorQatFind").addEventListener("mousedown", e => e.preventDefault());
@@ -19565,6 +19940,9 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       return;
     }
+    if ($("editorOverlay") && $("editorOverlay").classList.contains("open") && !isProgrammaticEdit && !tableDragAnchor) {
+      syncQatClearButtonState();
+    }
     if (!active || (active.id !== "legacy_text" && active.id !== "unicode_text")) return;
     if (!isProgrammaticEdit) {
       updateMainStatusBar();
@@ -19709,4 +20087,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v110
+// v112

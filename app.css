@@ -5215,6 +5215,15 @@ html.printing-pdf #printSurface.legacy-font {
   color: #ffffff;
 }
 
+.qat-btn.qat-clear-cells-btn:not(:disabled) {
+  color: var(--danger-text);
+}
+
+.qat-btn.qat-clear-cells-btn:hover:not(:disabled) {
+  background: var(--danger-hover);
+  color: var(--danger-text);
+}
+
 #editorMenuFormatPainter[aria-pressed="true"] {
   background: var(--primary-soft-bg);
   color: var(--primary-soft-text);
@@ -5313,6 +5322,22 @@ html.printing-pdf #printSurface.legacy-font {
 }
 
 @media (max-width: 340px) {
+  .qat-left {
+    gap: 0;
+  }
+
+  .qat-btn,
+  .editor-cancel-btn {
+    width: 20px;
+    height: 24px;
+  }
+
+  .qat-btn .ic,
+  .editor-cancel-btn .ic {
+    width: 12.5px;
+    height: 12.5px;
+  }
+
   .ribbon-tab {
     padding: 0 2.5px;
     font-size: 10px;
@@ -5674,6 +5699,6 @@ html.printing-pdf #printSurface.legacy-font {
     margin: 8px -12px;
   }
 }
-/* v110 */
+/* v112 */
 
 
