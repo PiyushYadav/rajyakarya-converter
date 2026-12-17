@@ -677,6 +677,7 @@ let editorSnapshotBeforeOpen = null;
 let savedFieldRichDocs = { legacy_text: null, unicode_text: null };
 let editorTypingFormat = null;
 let lastEditorSel = { start: 0, end: 0 };
+let lastNonEmptyEditorSel = { start: 0, end: 0, ts: 0, collapsedAt: 0 };
 let pendingFormatSel = { start: 0, end: 0, ts: 0 };
 let activeTableCellRef = null;
 let selectedTableRange = null;
@@ -5540,7 +5541,48 @@ function getEditorText() {
   return out;
 }
 
-function domPositionToEditorOffset(entries, container, offset) {
+function clearLastNonEmptyEditorSel() {
+  lastNonEmptyEditorSel = { start: 0, end: 0, ts: 0, collapsedAt: 0 };
+}
+
+function entryMatchesChild(entry, node) {
+  if (!entry || !node) return false;
+  if (entry.el === node || entry.tdEl === node) return true;
+  if (node.contains) {
+    if (entry.el && node.contains(entry.el)) return true;
+    if (entry.tdEl && node.contains(entry.tdEl)) return true;
+  }
+  return false;
+}
+
+function resolveContainerChildOffset(entries, container, offset, isEnd) {
+  const matching = entries.filter(b => entryMatchesChild(b, container));
+  if (!matching.length) return null;
+  if (offset <= 0) return matching[0].start;
+  if (offset >= container.childNodes.length) return matching[matching.length - 1].end;
+
+  if (isEnd) {
+    for (let idx = Math.min(offset - 1, container.childNodes.length - 1); idx >= 0; idx--) {
+      const ch = container.childNodes[idx];
+      let lastFound = null;
+      for (let k = 0; k < matching.length; k++) {
+        if (entryMatchesChild(matching[k], ch)) lastFound = matching[k];
+      }
+      if (lastFound) return lastFound.end;
+    }
+    return matching[0].start;
+  }
+
+  for (let idx = offset; idx < container.childNodes.length; idx++) {
+    const ch = container.childNodes[idx];
+    for (let k = 0; k < matching.length; k++) {
+      if (entryMatchesChild(matching[k], ch)) return matching[k].start;
+    }
+  }
+  return matching[matching.length - 1].end;
+}
+
+function domPositionToEditorOffset(entries, container, offset, isEnd = false) {
   const ed = $("fullEditor");
   if (!ed || !entries.length) return 0;
   const totalLen = entries[entries.length - 1].end;
@@ -5548,16 +5590,11 @@ function domPositionToEditorOffset(entries, container, offset) {
   if (container === ed) {
     if (offset <= 0) return 0;
     if (offset >= ed.childNodes.length) return totalLen;
-    const child = ed.childNodes[offset];
-    for (let i = 0; i < entries.length; i++) {
-      if (entries[i].el === child || (child.contains && entries[i].el && child.contains(entries[i].el))) {
-        return entries[i].start;
-      }
-    }
-    return totalLen;
+    const resolved = resolveContainerChildOffset(entries, ed, offset, isEnd);
+    return resolved !== null ? resolved : totalLen;
   }
 
-  // Exact match on a text node segment
+  // Exact match on a text node segment (or fallback via parent element for non-segment text nodes)
   if (container.nodeType === 3) {
     for (let i = 0; i < entries.length; i++) {
       const segs = entries[i].segments;
@@ -5568,6 +5605,13 @@ function domPositionToEditorOffset(entries, container, offset) {
         }
       }
     }
+    if (container.parentNode && ed.contains(container.parentNode)) {
+      const parent = container.parentNode;
+      const childIdx = Array.prototype.indexOf.call(parent.childNodes, container);
+      if (childIdx >= 0) {
+        return domPositionToEditorOffset(entries, parent, childIdx + (offset > 0 ? 1 : 0), isEnd);
+      }
+    }
   }
 
   // Element container is a <td> with multiple .ed-cell-line children
@@ -5576,13 +5620,8 @@ function domPositionToEditorOffset(entries, container, offset) {
     if (cellEntries.length) {
       if (offset <= 0) return cellEntries[0].start;
       if (offset >= container.childNodes.length) return cellEntries[cellEntries.length - 1].end;
-      const targetChild = container.childNodes[offset];
-      for (let k = 0; k < cellEntries.length; k++) {
-        if (cellEntries[k].el === targetChild || (targetChild.contains && targetChild.contains(cellEntries[k].el))) {
-          return cellEntries[k].start;
-        }
-      }
-      return cellEntries[cellEntries.length - 1].end;
+      const resolved = resolveContainerChildOffset(cellEntries, container, offset, isEnd);
+      return resolved !== null ? resolved : cellEntries[cellEntries.length - 1].end;
     }
   }
 
@@ -5618,6 +5657,12 @@ function domPositionToEditorOffset(entries, container, offset) {
     }
   }
 
+  // Ancestor container wrapping one or more entries (e.g. .ed-table-wrap, <table>, <tbody>, <tr>)
+  if (container.nodeType === 1) {
+    const resolved = resolveContainerChildOffset(entries, container, offset, isEnd);
+    if (resolved !== null) return resolved;
+  }
+
   return totalLen;
 }
 
@@ -5639,11 +5684,17 @@ function getEditorSelectionOffsets() {
     const e = Math.max(s, Math.min(totalLen, lastEditorSel.end));
     return { start: s, end: e, collapsed: s === e, inEditor: false };
   }
-  const a = domPositionToEditorOffset(entries, range.startContainer, range.startOffset);
-  const b = domPositionToEditorOffset(entries, range.endContainer, range.endOffset);
+  const collapsedDom = range.collapsed;
+  const a = domPositionToEditorOffset(entries, range.startContainer, range.startOffset, false);
+  const b = collapsedDom ? a : domPositionToEditorOffset(entries, range.endContainer, range.endOffset, true);
   const start = Math.min(a, b);
   const end = Math.max(a, b);
   lastEditorSel = { start, end };
+  if (end > start) {
+    lastNonEmptyEditorSel = { start, end, ts: Date.now(), collapsedAt: 0 };
+  } else if (lastNonEmptyEditorSel.end > lastNonEmptyEditorSel.start && lastNonEmptyEditorSel.collapsedAt === 0) {
+    lastNonEmptyEditorSel.collapsedAt = Date.now();
+  }
   return { start, end, collapsed: start === end, inEditor: true };
 }
 
@@ -5701,6 +5752,11 @@ function setEditorSelectionOffsets(start, end) {
   const s = Math.max(0, Math.min(textLen, start));
   const e = Math.max(s, Math.min(textLen, end));
   lastEditorSel = { start: s, end: e };
+  if (e > s) {
+    lastNonEmptyEditorSel = { start: s, end: e, ts: Date.now(), collapsedAt: 0 };
+  } else {
+    clearLastNonEmptyEditorSel();
+  }
   const range = buildEditorDomRange(s, e);
   if (!range || !window.getSelection) return;
   try {
@@ -6429,12 +6485,21 @@ function getEffectiveFormatSelection() {
   if (offs.inEditor && offs.end > offs.start) {
     return { start: offs.start, end: offs.end };
   }
-  const withinWindow = activeRibbonTab !== null || (Date.now() - pendingFormatSel.ts) < 3500;
+  const now = Date.now();
+  const maxLen = getEditorText().length;
+  const withinWindow = activeRibbonTab !== null || (now - pendingFormatSel.ts) < 3500;
   if (withinWindow && pendingFormatSel.ts > 0) {
-    const maxLen = getEditorText().length;
     const s = Math.max(0, Math.min(maxLen, pendingFormatSel.start));
     const e = Math.max(s, Math.min(maxLen, pendingFormatSel.end));
     if (e > s || !offs.inEditor) return { start: s, end: e };
+  }
+  if (
+    lastNonEmptyEditorSel.end > lastNonEmptyEditorSel.start &&
+    (lastNonEmptyEditorSel.collapsedAt === 0 || (now - lastNonEmptyEditorSel.collapsedAt) < 900)
+  ) {
+    const s = Math.max(0, Math.min(maxLen, lastNonEmptyEditorSel.start));
+    const e = Math.max(s, Math.min(maxLen, lastNonEmptyEditorSel.end));
+    if (e > s) return { start: s, end: e };
   }
   return { start: offs.start, end: offs.end };
 }
@@ -9326,6 +9391,78 @@ function sliceRichDoc(doc, start, end, latinSpans = []) {
       }
     }
 
+    // Selection spanning part of a single table (e.g. cell + trailing separator or 2+ cells) -> slice ONLY overlapping cells, never the entire table
+    for (let ii = 0; ii < map.pRanges.length; ii++) {
+      const pr = map.pRanges[ii];
+      if (pr.type !== "table") continue;
+      if (s >= pr.start && e <= pr.end) {
+        const tblCells = map.cellRanges.filter(cr =>
+          cr.itemIdx === ii &&
+          cr.end >= s && cr.start <= e &&
+          !(e > s && cr.end === s && cr.start < cr.end) &&
+          !(e > s && cr.start === e && cr.start < cr.end)
+        );
+        if (tblCells.length === 1) {
+          const cr = tblCells[0];
+          const locS = Math.max(0, s - cr.start);
+          const locE = Math.min(cr.cell.text.length, e - cr.start);
+          const txt = cr.cell.text.slice(locS, locE);
+          const runs = [];
+          for (let r = 0; r < cr.cell.runs.length; r++) {
+            const rn = cr.cell.runs[r];
+            if (rn.end <= locS || rn.start >= locE) continue;
+            const rs = Math.max(locS, rn.start) - locS;
+            const reIdx = Math.min(locE, rn.end) - locS;
+            if (reIdx > rs) runs.push({ start: rs, end: reIdx, bold: rn.bold, italic: rn.italic, underline: rn.underline, size: rn.size });
+          }
+          const cellDoc = normalizeRichDoc({
+            text: txt,
+            blocks: txt.split("\n").map(() => normalizeBlockMeta({ align: cr.cell.align })),
+            runs,
+            margins: norm.margins
+          }, txt);
+          return { doc: cellDoc, latinSpans: sliceLat(Math.max(s, cr.start), Math.min(e, cr.end)), isInlineFragment: !txt.includes("\n") };
+        }
+        if (tblCells.length > 1) {
+          const g = buildTableGrid(pr.item);
+          let r1 = Infinity, c1 = Infinity, r2 = -1, c2 = -1;
+          for (let t = 0; t < tblCells.length; t++) {
+            const en = g.entries.find(x => x.rowIdx === tblCells[t].rowIdx && x.cellIdx === tblCells[t].cellIdx);
+            if (!en) continue;
+            if (en.r0 < r1) r1 = en.r0;
+            if (en.c0 < c1) c1 = en.c0;
+            if (en.r1 > r2) r2 = en.r1;
+            if (en.c1 > c2) c2 = en.c1;
+          }
+          if (r2 >= r1 && c2 >= c1) {
+            const rect = expandTableSelectionRect(g, r1, c1, r2, c2);
+            const subRows = [];
+            for (let r = rect.r1; r <= rect.r2; r++) {
+              const subRow = [];
+              let c = rect.c1;
+              while (c <= rect.c2) {
+                const en = g.grid[r] && g.grid[r][c];
+                if (!en) { subRow.push(createEmptyTableCell(pr.item.wrap)); c += 1; continue; }
+                if (en.r0 === r && en.c0 === c) {
+                  subRow.push(normalizeTableCell({
+                    ...en.cell,
+                    colspan: Math.min(en.cell.colspan, rect.c2 - c + 1),
+                    rowspan: Math.min(en.cell.rowspan, rect.r2 - r + 1)
+                  }));
+                }
+                c = en.c1 + 1;
+              }
+              if (subRow.length) subRows.push(subRow);
+            }
+            if (subRows.length) {
+              const subDoc = itemsToDoc([normalizeTableItem({ type: "table", wrap: pr.item.wrap, rows: subRows })], norm.margins);
+              return { doc: subDoc, latinSpans: [], isInlineFragment: false };
+            }
+          }
+        }
+      }
+    }
+
     // Selection cleanly inside a single paragraph item
     for (let ii = 0; ii < map.pRanges.length; ii++) {
       const pr = map.pRanges[ii];
@@ -9880,7 +10017,12 @@ function insertRichDocIntoEditor(baseDoc, start, end, pastedDoc, applyBlockMeta 
         const cr = map.cellRanges[k];
         if (s >= cr.start && e <= cr.end) {
           const repTxt = normIns.text.replace(/\t/g, "    ");
-          const spliced = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, s - cr.start, e - cr.start, repTxt);
+          let fallbackCellSt = null;
+          if (!normIns.runs.length && (cr.cell.text.length === 0 || (s === cr.start && e === cr.end))) {
+            const baseSt = getCellBaseInlineStyle(cr.cell);
+            if (!isDefaultRunStyle(baseSt)) fallbackCellSt = baseSt;
+          }
+          const spliced = spliceLocalTextAndRuns(cr.cell.text, cr.cell.runs, s - cr.start, e - cr.start, repTxt, fallbackCellSt);
           const mergedRuns = spliced.runs.slice();
           for (let r = 0; r < normIns.runs.length; r++) {
             const rn = normIns.runs[r];
@@ -10517,7 +10659,7 @@ function setRibbonTab(tabName) {
       }
     }
   } else {
-    if (pendingFormatSel.end > pendingFormatSel.start) {
+    if (pendingFormatSel.ts > 0) {
       pendingFormatSel.ts = Date.now();
     }
     clearEditorGhostSelection();
@@ -14657,6 +14799,8 @@ function openEditor(id, focusOpts = null) {
   editorMargins = normalizeDocMargins(initDoc.margins);
   editorSnapshotBeforeOpen.richDocKey = serializeRichDocKey(initDoc);
   editorTypingFormat = null;
+  clearLastNonEmptyEditorSel();
+  clearPendingFormatSel();
   activeTableCellRef = null;
   selectedTableRange = null;
   tableDragAnchor = null;
@@ -16686,7 +16830,7 @@ function copyEditorContent(triggerBtn) {
   }
 
   copyValue(val, triggerBtn, {
-    label: copiedSelection ? "Copied selection with formatting" : "Copied with formatting",
+    label: copiedSelection ? "Copied selection" : "Copied entire document",
     richHtml,
     richDoc: copiedDoc,
     isInlineFragment: copiedInline,
@@ -16788,8 +16932,8 @@ async function pasteIntoTextarea(textarea) {
       return;
     }
 
-    // 6. In-app clipboard fallback when OS clipboard read is blocked or empty (HTTP LAN / iOS Safari / Firefox)
-    if (inAppClipboard && (inAppClipboard.richDoc || inAppClipboard.plain)) {
+    // 6. In-app clipboard fallback ONLY when OS clipboard read was blocked/unavailable (HTTP LAN / iOS Safari / Firefox)
+    if (!systemReadSucceeded && inAppClipboard && (inAppClipboard.richDoc || inAppClipboard.plain)) {
       if (inAppClipboard.richDoc && (hasRichFormatting(inAppClipboard.richDoc) || docHasStructuredItems(inAppClipboard.richDoc))) {
         pasteRichDocIntoFullEditor(inAppClipboard.richDoc, !inAppClipboard.isInlineFragment, "Pasted with formatting", targetSel);
         return;
@@ -16969,6 +17113,8 @@ function clearTextarea(textarea) {
   isProgrammaticEdit = true;
   try {
     if (isFullEd) {
+      clearLastNonEmptyEditorSel();
+      clearPendingFormatSel();
       editorLatinSpans = [];
       editorTypingFormat = null;
       preComposeEditorState = null;
@@ -17360,6 +17506,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("fullEditor").addEventListener("pointerdown", e => {
     if (e.target && e.target.closest && e.target.closest(".ed-tbl-handles, .ed-tbl-resize-tip, .ed-tbl-sel-handle, .ed-pagebreak")) return;
+    clearLastNonEmptyEditorSel();
     const td = findTdElementFromNode(e.target);
     if (!td) {
       if (activeTableCellRef || selectedTableRange) clearTableSelection(true);
@@ -17497,6 +17644,10 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     clearPendingFormatSel();
+    const clickOffs = getEditorSelectionOffsets();
+    if (clickOffs.end <= clickOffs.start) {
+      clearLastNonEmptyEditorSel();
+    }
     if (suppressNextTableClick) {
       suppressNextTableClick = false;
       syncFormatToolbarState();
@@ -17521,6 +17672,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("fullEditor").addEventListener("keyup", e => {
     if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
       clearPendingFormatSel();
+      const navOffs = getEditorSelectionOffsets();
+      if (navOffs.end <= navOffs.start) clearLastNonEmptyEditorSel();
       selectedTableRange = null;
       syncActiveTableCellFromSelection();
       syncKnownEditorState();
@@ -17539,6 +17692,7 @@ document.addEventListener("DOMContentLoaded", () => {
       editorCount();
       return;
     }
+    clearLastNonEmptyEditorSel();
     const curVal = getEditorText();
     if (e.isComposing) {
       editorCount();
@@ -17668,14 +17822,36 @@ document.addEventListener("DOMContentLoaded", () => {
     const now = Date.now();
     const isTouch = Boolean(ev && ev.type === "touchstart");
     const isMouse = Boolean(ev && ev.type === "mousedown");
+    const isPointer = Boolean(ev && ev.type === "pointerdown");
     const offs = getEditorSelectionOffsets();
-    // On mobile touch, touchend collapses native selection right before emulated mousedown fires:
-    // never let an emulated mousedown clobber a fresh non-collapsed touch selection!
-    if (isMouse && (now - lastTouchSelSnapTs) < 650 && pendingFormatSel.end > pendingFormatSel.start && offs.end <= offs.start) {
+
+    // 1. Active non-collapsed selection inside editor always takes priority
+    if (offs.inEditor && offs.end > offs.start) {
+      pendingFormatSel = { start: offs.start, end: offs.end, ts: now };
+      if (isTouch) lastTouchSelSnapTs = now;
+      return;
+    }
+
+    // 2. Never let a collapsed emulated mousedown or post-dismiss dropdown tap clobber a preserved non-collapsed selection!
+    const hasPendingRange = pendingFormatSel.end > pendingFormatSel.start &&
+      (activeRibbonTab !== null || (now - lastTouchSelSnapTs) < 1200 || (now - pendingFormatSel.ts) < 1200);
+    if (hasPendingRange) {
       pendingFormatSel.ts = now;
       return;
     }
-    if (offs.inEditor || offs.end > offs.start) {
+
+    // 3. Recover non-collapsed selection if iOS/Android collapsed it right as focus left #fullEditor for this tap
+    if (
+      lastNonEmptyEditorSel.end > lastNonEmptyEditorSel.start &&
+      (lastNonEmptyEditorSel.collapsedAt === 0 || (now - lastNonEmptyEditorSel.collapsedAt) < 900)
+    ) {
+      pendingFormatSel = { start: lastNonEmptyEditorSel.start, end: lastNonEmptyEditorSel.end, ts: now };
+      if (isTouch) lastTouchSelSnapTs = now;
+      return;
+    }
+
+    // 4. Otherwise capture collapsed caret offset (e.g. Paste at cursor)
+    if (offs.inEditor || isTouch || isMouse || isPointer) {
       pendingFormatSel = { start: offs.start, end: offs.end, ts: now };
       if (isTouch) lastTouchSelSnapTs = now;
     }
@@ -17885,7 +18061,7 @@ document.addEventListener("DOMContentLoaded", () => {
     inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); applyY(); inp.blur(); } });
   }
   if ($("paraResetPosBtn")) {
-    $("paraResetPosBtn").addEventListener("mousedown", e => { e.preventDefault(); snapshotSelForFormat(); });
+    $("paraResetPosBtn").addEventListener("mousedown", e => { e.preventDefault(); snapshotSelForFormat(e); });
     $("paraResetPosBtn").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("paraResetPosBtn").addEventListener("click", () => {
       const changed = applyParagraphPositionMutation((doc, idxs) => {
@@ -18030,24 +18206,45 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll("[data-paste]").forEach(b => {
     if (b.dataset.paste === "fullEditor") {
-      b.addEventListener("mousedown", e => {
-        e.preventDefault();
-        snapshotSelForFormat();
-      });
-      b.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+      // Avoid duplicate listeners for buttons already bound inside #editorFormatBar
+      if (!b.closest("#editorFormatBar")) {
+        b.addEventListener("mousedown", e => {
+          e.preventDefault();
+          snapshotSelForFormat(e);
+        });
+        b.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+      }
     } else {
       bindKeepMobileFocus(b);
     }
     b.addEventListener("click", () => pasteIntoTextarea($(b.dataset.paste)));
   });
+  const mainCopySelSnap = { field: null, start: 0, end: 0, ts: 0 };
   document.querySelectorAll("[data-copy]").forEach(b => {
     if (b.dataset.copy === "fullEditor") {
-      b.addEventListener("mousedown", e => {
-        e.preventDefault();
-        snapshotSelForFormat();
-      });
-      b.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+      // Avoid duplicate listeners for buttons already bound inside #editorFormatBar
+      if (!b.closest("#editorFormatBar")) {
+        b.addEventListener("mousedown", e => {
+          e.preventDefault();
+          snapshotSelForFormat(e);
+        });
+        b.addEventListener("touchstart", snapshotSelForFormat, { passive: true });
+      }
     } else {
+      const snapMainSel = () => {
+        const el = $(b.dataset.copy);
+        if (!el) return;
+        const s = el.selectionStart ?? 0;
+        const e = el.selectionEnd ?? 0;
+        if (e > s && (e - s) < el.value.length) {
+          mainCopySelSnap.field = b.dataset.copy;
+          mainCopySelSnap.start = s;
+          mainCopySelSnap.end = e;
+          mainCopySelSnap.ts = Date.now();
+        }
+      };
+      b.addEventListener("mousedown", snapMainSel);
+      b.addEventListener("touchstart", snapMainSel, { passive: true });
       bindKeepMobileFocus(b);
     }
     b.addEventListener("click", () => {
@@ -18057,12 +18254,41 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       flushAutoConvert();
-      const val = $(targetId).value;
+      const targetEl = $(targetId);
+      const val = targetEl.value;
+      const isLeg = targetId === "legacy_text";
       const cachedDoc = savedFieldRichDocs[targetId];
+
+      // If the user highlighted a substring inside this box, copy ONLY the selected text!
+      let selS = targetEl.selectionStart ?? 0;
+      let selE = targetEl.selectionEnd ?? 0;
+      if (selE <= selS && mainCopySelSnap.field === targetId && (Date.now() - mainCopySelSnap.ts) < 1200) {
+        selS = Math.max(0, Math.min(val.length, mainCopySelSnap.start));
+        selE = Math.max(selS, Math.min(val.length, mainCopySelSnap.end));
+      }
+      mainCopySelSnap.ts = 0;
+      if (!paneHasStructuredDoc(targetId) && selE > selS && (selE - selS) < val.length) {
+        const baseDoc = (cachedDoc && cachedDoc.text === val) ? cachedDoc : createPlainRichDoc(val);
+        const sliced = sliceRichDoc(baseDoc, selS, selE, isLeg ? legacyLatinSpans : []);
+        const richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
+          forceRich: true,
+          inlineFragment: sliced.isInlineFragment
+        });
+        copyValue(sliced.doc.text, b, {
+          label: "Copied selection",
+          richHtml,
+          richDoc: sliced.doc,
+          isInlineFragment: sliced.isInlineFragment,
+          isLegacy: isLeg,
+          clearTarget: null
+        });
+        return;
+      }
+
       let richHtml = null;
       if (cachedDoc && cachedDoc.text === val && hasRichFormatting(cachedDoc)) {
-        richHtml = buildRichHtmlForEditorDoc(cachedDoc, targetId === "legacy_text", targetId === "legacy_text" ? legacyLatinSpans : [], { forceRich: true });
-      } else if (targetId === "legacy_text") {
+        richHtml = buildRichHtmlForEditorDoc(cachedDoc, isLeg, isLeg ? legacyLatinSpans : [], { forceRich: true });
+      } else if (isLeg) {
         richHtml = buildRichHtmlForEditorDoc(createPlainRichDoc(val), true, legacyLatinSpans, { forceRich: true });
       }
       const label = targetId === "unicode_text" ? "Copied Unicode" : "Copied DevLys 010";
@@ -18947,4 +19173,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v106
+// v107
