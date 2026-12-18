@@ -1273,6 +1273,30 @@ function bindKeepMobileFocus(btn) {
   }, { passive: true });
 }
 
+function isEditableElement(el) {
+  if (!el) return false;
+  const tag = el.tagName ? el.tagName.toUpperCase() : "";
+  return tag === "TEXTAREA" || tag === "INPUT" || Boolean(el.isContentEditable) || el.id === "fullEditor";
+}
+
+function canFocusEditableWithoutKeyboardPopup(el, fromKeyboard = false) {
+  if (!el || typeof el.focus !== "function") return false;
+  if (fromKeyboard) return true;
+  if (!isEditableElement(el)) return true;
+  if (isTouchDevice()) return false;
+  return window.innerWidth >= 900;
+}
+
+function safeFocusElement(el, fromKeyboard = false) {
+  if (!canFocusEditableWithoutKeyboardPopup(el, fromKeyboard)) return false;
+  try {
+    el.focus({ preventScroll: true });
+  } catch (e) {
+    try { el.focus(); } catch (e2) {}
+  }
+  return true;
+}
+
 function restoreMobileFocusIfNeeded(preferredFieldId) {
   if (
     ($("editorOverlay") && $("editorOverlay").classList.contains("open")) ||
@@ -1289,6 +1313,11 @@ function restoreMobileFocusIfNeeded(preferredFieldId) {
     (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text")
   ) {
     return;
+  }
+  // Never open a closed virtual keyboard on touch/mobile devices when a button is tapped
+  if (isTouchDevice() || window.innerWidth < 900) {
+    const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
+    if (!isVirtualKeyboardOpen(vh)) return;
   }
   const recentField = (Date.now() - keepFocusTap.ts) < 800 ? keepFocusTap.field : null;
   const focusId = preferredFieldId || activeMobileField || recentField;
@@ -1444,7 +1473,6 @@ function editorCount() {
   document.querySelectorAll('[data-copy="fullEditor"]').forEach(btn => { btn.disabled = !hasAnyDoc; });
   const edClear = document.querySelector('[data-clear="fullEditor"]');
   if (edClear) edClear.disabled = !hasAnyDoc;
-  if ($("editorQatCopy")) $("editorQatCopy").disabled = !hasAnyDoc;
   if ($("editorConvert")) $("editorConvert").disabled = !hasTrimmed;
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = !hasSavable;
   if ($("editorExportDocxBtn")) $("editorExportDocxBtn").disabled = !hasSavable;
@@ -1453,7 +1481,6 @@ function editorCount() {
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = !hasTrimmed;
   if ($("editorShare")) $("editorShare").disabled = !hasTrimmed;
   syncFormatToolbarState();
-  scheduleEditorAutoSave();
 }
 
 // Unified smooth scroll, font calibration, QuickView & 1:1 line-mirrored dual-pane sync engine
@@ -3866,7 +3893,9 @@ function setAppHeight() {
     lastAppliedOffsetTop = vTop;
     document.documentElement.style.setProperty("--app-offset-top", `${vTop}px`);
   }
-  const sizeChanged = vh !== lastAppliedVh || vw !== lastAppliedVw;
+  const widthChanged = vw !== lastAppliedVw;
+  const heightShrunk = lastAppliedVh > 0 && (lastAppliedVh - vh) > 100;
+  const sizeChanged = vh !== lastAppliedVh || widthChanged;
   if (sizeChanged) {
     lastAppliedVh = vh;
     lastAppliedVw = vw;
@@ -3875,24 +3904,27 @@ function setAppHeight() {
     const qvHeight = Math.max(62, Math.min(132, Math.round(avail * 0.34), maxQvForTyping));
     document.documentElement.style.setProperty("--app-height", `${vh}px`);
     document.documentElement.style.setProperty("--qv-height", `${qvHeight}px`);
-    calibrateMainPanesTypography(false);
+    if (widthChanged) {
+      calibrateMainPanesTypography(false);
+    }
     if (quickViewOpen && activeMobileField) {
       updateQuickView(true, true);
       const activeEl = $(activeMobileField);
       if (activeEl) ensureSourceCaretVisible(activeEl);
-    } else {
+    } else if (widthChanged) {
       refreshMainPaneMirror(lastMasterPane, true);
     }
     if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
-      syncEditorViewModeBtnLabel();
       syncEditorAutoSaveUI();
-      applyEditorFontSize(null, false);
-      if (activeRibbonTab) setRibbonTab(activeRibbonTab);
-      if (isEditorFocused()) {
-        scheduleEditorCaretVisible({ center: true, delayed: true });
+      if (widthChanged) {
+        applyEditorFontSize(null, false);
+        if (activeRibbonTab) setRibbonTab(activeRibbonTab);
+      }
+      if (heightShrunk && isEditorFocused()) {
+        scheduleEditorCaretVisible({ center: false, delayed: true });
       }
     }
-    if (isEditorFindOpen() && editorFindMatches.length > 0) {
+    if (widthChanged && isEditorFindOpen() && editorFindMatches.length > 0) {
       renderEditorFindHighlights();
     }
   }
@@ -6049,8 +6081,19 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
     frag.appendChild(div);
   }
 
+  const scroller = getEditorScroller();
+  const prevScrollTop = scroller ? scroller.scrollTop : 0;
+  const prevScrollLeft = scroller ? scroller.scrollLeft : 0;
+  const prevMinH = ed.style.minHeight;
+  const curH = ed.offsetHeight;
+  if (curH > 0) ed.style.minHeight = curH + "px";
   ed.textContent = "";
   ed.appendChild(frag);
+  ed.style.minHeight = prevMinH;
+  if (scroller) {
+    if (scroller.scrollTop !== prevScrollTop) scroller.scrollTop = prevScrollTop;
+    if (scroller.scrollLeft !== prevScrollLeft) scroller.scrollLeft = prevScrollLeft;
+  }
   ed.classList.toggle("is-empty", norm.text.length === 0 && !docHasStructuredItems(norm));
   applyActiveTableCellVisuals();
   scheduleEditorRulerSync();
@@ -6890,7 +6933,7 @@ function enterTableCellEditMode(ref, clientX = null, clientY = null) {
   }
   syncKnownEditorState();
   syncFormatToolbarState();
-  scheduleEditorCaretVisible({ center: true, delayed: true });
+  scheduleEditorCaretVisible({ center: false, delayed: true });
   return true;
 }
 
@@ -7322,7 +7365,8 @@ function getLiveTextSelectionForClear() {
 }
 
 function syncQatClearButtonState(docOverride = null, ctxOverride = undefined) {
-  const btn = $("editorQatClearCells");
+  const btn = $("editorClearSelBtn");
+  const txtEl = $("editorClearSelText");
   if (!btn) return;
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) {
     btn.disabled = true;
@@ -7335,21 +7379,26 @@ function syncQatClearButtonState(docOverride = null, ctxOverride = undefined) {
   const isMultiCell = Boolean(hasActiveCell && ctx.selectedEntries.length > 1);
 
   btn.disabled = !(hasTextSel || hasActiveCell);
-  let label = "Remove selected text or clear active cell";
+  let label = "Remove Selection / Cell";
   if (isMultiCell) {
-    label = `Clear contents of ${ctx.selectedEntries.length} selected cells`;
+    label = `Clear ${ctx.selectedEntries.length} Selected Cells`;
   } else if (hasTextSel) {
-    label = "Remove selected text";
+    label = "Remove Selected Text";
   } else if (hasActiveCell) {
-    label = "Clear active cell contents";
+    label = "Clear Active Cell";
   }
   btn.title = label;
   btn.setAttribute("aria-label", label);
+  if (txtEl) txtEl.textContent = label;
 }
 
 function syncTableToolbarState(docOverride = null) {
   const ctx = getActiveTableContext(docOverride);
   const inTbl = Boolean(ctx);
+  const tblTab = $("ribbonTabTable");
+  if (tblTab) {
+    tblTab.classList.toggle("tab-contextual", inTbl);
+  }
   const setDis = (id, dis) => { const el = $(id); if (el) el.disabled = Boolean(dis); };
   const setAct = (id, on) => {
     const el = $(id);
@@ -7813,10 +7862,11 @@ function applyTableCellAlignment(align) {
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
-    if (!keepMenuQuiet && ctx.selectedEntries.length === 1) {
+    if (!keepMenuQuiet && ctx.selectedEntries.length === 1 && !isTouchDevice()) {
       const ed = $("fullEditor");
-      if (ed) { try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); } }
-      setEditorSelectionOffsets(sel.start, sel.end);
+      if (safeFocusElement(ed)) {
+        setEditorSelectionOffsets(sel.start, sel.end);
+      }
     }
     syncKnownEditorState();
     editorCount();
@@ -7852,10 +7902,11 @@ function applyTableCellValign(valign) {
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
-    if (!keepMenuQuiet && ctx.selectedEntries.length === 1) {
+    if (!keepMenuQuiet && ctx.selectedEntries.length === 1 && !isTouchDevice()) {
       const ed = $("fullEditor");
-      if (ed) { try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); } }
-      setEditorSelectionOffsets(sel.start, sel.end);
+      if (safeFocusElement(ed)) {
+        setEditorSelectionOffsets(sel.start, sel.end);
+      }
     }
     syncKnownEditorState();
     editorCount();
@@ -7896,10 +7947,11 @@ function toggleTableTextWrap(scope = "cell") {
   try {
     renderEditorRichDoc(nextDoc, activeField === "legacy_text", editorLatinSpans);
     if (scroller) scroller.scrollTop = savedScroll;
-    if (!keepMenuQuiet && ctx.selectedEntries.length === 1) {
+    if (!keepMenuQuiet && ctx.selectedEntries.length === 1 && !isTouchDevice()) {
       const ed = $("fullEditor");
-      if (ed) { try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); } }
-      setEditorSelectionOffsets(sel.start, sel.end);
+      if (safeFocusElement(ed)) {
+        setEditorSelectionOffsets(sel.start, sel.end);
+      }
     }
     syncKnownEditorState();
     editorCount();
@@ -8597,9 +8649,12 @@ function jumpToEditorPage(pageIdx, focusCaret = true) {
   const targetOff = firstPr ? firstPr.start : 0;
 
   if (focusCaret) {
-    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-    setEditorSelectionOffsets(targetOff, targetOff);
-    syncActiveTableCellFromSelection();
+    if (safeFocusElement(ed)) {
+      setEditorSelectionOffsets(targetOff, targetOff);
+      syncActiveTableCellFromSelection();
+    } else {
+      lastEditorSel = { start: targetOff, end: targetOff };
+    }
     syncKnownEditorState();
     editorCount();
   }
@@ -8616,7 +8671,7 @@ function jumpToEditorPage(pageIdx, focusCaret = true) {
         const targetTop = Math.max(0, (pbRect.top - scRect.top) + scroller.scrollTop - 32);
         animateElementScroll(scroller, targetTop, { follow: false });
       } else {
-        scheduleEditorCaretVisible({ center: true });
+        scheduleEditorCaretVisible({ center: false });
       }
     }
   }
@@ -8778,7 +8833,7 @@ function moveCurrentPage(delta) {
     for (let k = 0; k < chunk.length; k++) flat.push(chunk[k]);
   }
   commitMultiPageItems(flat, doc.margins, targetIdx, `Moved to Page ${targetIdx + 1}`);
-  if (activeRibbonTab === "pages") renderPagesMenuPanel();
+  if (activeRibbonTab === "insert") renderPagesMenuPanel();
 }
 
 function deleteCurrentPage() {
@@ -8872,7 +8927,7 @@ function syncFormatToolbarState() {
     }
   }
   syncTableToolbarState(doc);
-  if (activeRibbonTab === "pages") renderPagesMenuPanel(doc);
+  if (activeRibbonTab === "insert") renderPagesMenuPanel(doc);
   syncActiveRulerMarkers();
 }
 
@@ -8952,13 +9007,12 @@ function applyEditorInlineFormat(prop, explicitValue) {
     try {
       renderEditorRichDoc(nextDoc);
       if (scroller) scroller.scrollTop = savedScroll;
-      if (keepMenuQuiet) {
+      if (keepMenuQuiet || isTouchDevice()) {
         pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
         lastEditorSel = { start: sel.start, end: sel.end };
         renderEditorGhostSelection(sel.start, sel.end);
       } else {
-        try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-        setEditorSelectionOffsets(sel.start, sel.end);
+        if (safeFocusElement(ed)) setEditorSelectionOffsets(sel.start, sel.end);
       }
       syncKnownEditorState();
       editorCount();
@@ -8993,8 +9047,9 @@ function applyEditorInlineFormat(prop, explicitValue) {
       else delete tdEl.dataset.cs;
     }
   }
-  try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-  setEditorSelectionOffsets(sel.start, sel.start);
+  if (safeFocusElement(ed)) {
+    setEditorSelectionOffsets(sel.start, sel.start);
+  }
   syncFormatToolbarState();
   if (prop === "size") {
     flash(`Next text size: ${base.size ?? DEFAULT_DOC_SIZE_PT} pt`);
@@ -9048,8 +9103,7 @@ function applyEditorAlignment(align) {
   }
 
   if (!changed) {
-    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-    setEditorSelectionOffsets(sel.start, sel.end);
+    if (safeFocusElement(ed)) setEditorSelectionOffsets(sel.start, sel.end);
     syncFormatToolbarState();
     return;
   }
@@ -9063,13 +9117,12 @@ function applyEditorAlignment(align) {
   try {
     renderEditorRichDoc(nextDoc);
     if (scroller) scroller.scrollTop = savedScroll;
-    if (keepMenuQuiet) {
+    if (keepMenuQuiet || isTouchDevice()) {
       pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
       lastEditorSel = { start: sel.start, end: sel.end };
       renderEditorGhostSelection(sel.start, sel.end);
     } else {
-      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-      setEditorSelectionOffsets(sel.start, sel.end);
+      if (safeFocusElement(ed)) setEditorSelectionOffsets(sel.start, sel.end);
     }
     syncKnownEditorState();
     editorCount();
@@ -9123,13 +9176,12 @@ function applyEditorLineRule(ruleKind) {
   try {
     renderEditorRichDoc(nextDoc);
     if (scroller) scroller.scrollTop = savedScroll;
-    if (keepMenuQuiet) {
+    if (keepMenuQuiet || isTouchDevice()) {
       pendingFormatSel = { start: sel.start, end: sel.end, ts: Date.now() };
       lastEditorSel = { start: sel.start, end: sel.end };
       renderEditorGhostSelection(sel.start, sel.end);
     } else {
-      try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-      setEditorSelectionOffsets(sel.start, sel.end);
+      if (safeFocusElement(ed)) setEditorSelectionOffsets(sel.start, sel.end);
     }
     syncKnownEditorState();
     editorCount();
@@ -9194,8 +9246,7 @@ function clearEditorSelectionFormat() {
   try {
     renderEditorRichDoc(nextDoc);
     if (scroller) scroller.scrollTop = savedScroll;
-    try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-    setEditorSelectionOffsets(sel.start, sel.end);
+    if (safeFocusElement(ed)) setEditorSelectionOffsets(sel.start, sel.end);
     syncKnownEditorState();
     editorCount();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
@@ -9215,19 +9266,14 @@ let formatPainterState = null;
 function syncFormatPainterUI() {
   const on = Boolean(formatPainterState);
   const locked = Boolean(formatPainterState && formatPainterState.mode === "locked");
-  const qatBtn = $("editorQatFormatPainter");
-  if (qatBtn) {
-    qatBtn.classList.toggle("active", on);
-    qatBtn.classList.toggle("painter-locked", locked);
-    qatBtn.setAttribute("aria-pressed", String(on));
-    qatBtn.title = locked
-      ? "Format Painter LOCKED — tap to turn off (Esc)"
-      : (on ? "Format Painter active — select text or tap cell (Esc to cancel)" : "Format Painter (Tap: once · Double-tap: lock)");
-  }
   const menuBtn = $("editorMenuFormatPainter");
   const menuHint = $("editorMenuPainterHint");
   if (menuBtn) {
+    menuBtn.classList.toggle("painter-locked", locked);
     menuBtn.setAttribute("aria-pressed", String(on));
+    menuBtn.title = locked
+      ? "Format Painter LOCKED — tap to turn off (Esc)"
+      : (on ? "Format Painter active — select text or tap cell (Esc to cancel)" : "Copy formatting from current text or table cell and paint onto target");
   }
   if (menuHint) {
     menuHint.textContent = locked ? "Locked" : (on ? "Active" : "Text/Cell");
@@ -10815,8 +10861,6 @@ function captureEditorState() {
 function updateUndoButtons() {
   $("undo").disabled = !mainHistory.canUndo();
   $("redo").disabled = !mainHistory.canRedo();
-  $("editorUndo").disabled = !editorHistory.canUndo();
-  $("editorRedo").disabled = !editorHistory.canRedo();
   if ($("editorQatUndo")) $("editorQatUndo").disabled = !editorHistory.canUndo();
   if ($("editorQatRedo")) $("editorQatRedo").disabled = !editorHistory.canRedo();
 }
@@ -10890,18 +10934,16 @@ function commitEditorSnapshot() {
 }
 
 function shouldRestoreFocusOnUndo(isEditor, fromKeyboard = false) {
-  if (fromKeyboard || window.innerWidth >= 900) return true;
+  if (fromKeyboard) return true;
+  if (!isTouchDevice() && window.innerWidth >= 900) return true;
+  // On touch/mobile, Undo/Redo button taps NEVER pop open a closed keyboard
   const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
   if (!isVirtualKeyboardOpen(vh)) return false;
   if (isEditor) {
-    return isEditorFocused() ||
-      ((Date.now() - keepFocusTap.ts) < 800 && keepFocusTap.field === "fullEditor");
+    return isEditorFocused();
   }
   const active = document.activeElement;
-  const mainFocused = Boolean(active && (active.id === "legacy_text" || active.id === "unicode_text"));
-  const recentMainTap = (Date.now() - keepFocusTap.ts) < 800 &&
-    (keepFocusTap.field === "legacy_text" || keepFocusTap.field === "unicode_text");
-  return mainFocused || Boolean(activeMobileField) || recentMainTap;
+  return Boolean(active && (active.id === "legacy_text" || active.id === "unicode_text"));
 }
 
 function applyMainDelta(entry, direction, message, fromKeyboard = false) {
@@ -11158,9 +11200,10 @@ function scheduleEditorCaretVisible(options = {}) {
   }
 
   if (options.delayed) {
+    const delayedCenter = Boolean(options.center);
     // Re-check as mobile virtual keyboard finishes sliding up (iOS Safari / Android Chrome)
-    editorCaretTimers.push(setTimeout(() => ensureEditorCaretVisible({ center: true }), 140));
-    editorCaretTimers.push(setTimeout(() => ensureEditorCaretVisible({ center: true }), 320));
+    editorCaretTimers.push(setTimeout(() => ensureEditorCaretVisible({ center: delayedCenter }), 140));
+    editorCaretTimers.push(setTimeout(() => ensureEditorCaretVisible({ center: delayedCenter }), 320));
   }
 }
 
@@ -11181,11 +11224,9 @@ function positionRibbonDropdown(tabEl, panelEl) {
 
 function setRibbonTab(tabName) {
   const tabMap = {
-    file:   { tab: $("ribbonTabFile"),   panel: $("ribbonPanelFile") },
-    edit:   { tab: $("ribbonTabEdit"),   panel: $("ribbonPanelEdit") },
-    font:   { tab: $("ribbonTabFont"),   panel: $("ribbonPanelFont") },
-    para:      { tab: $("ribbonTabPara"),      panel: $("ribbonPanelPara") },
-    pages:     { tab: $("ribbonTabPages"),     panel: $("ribbonPanelPages") },
+    file:      { tab: $("ribbonTabFile"),      panel: $("ribbonPanelFile") },
+    home:      { tab: $("ribbonTabHome"),      panel: $("ribbonPanelHome") },
+    insert:    { tab: $("ribbonTabInsert"),    panel: $("ribbonPanelInsert") },
     table:     { tab: $("ribbonTabTable"),     panel: $("ribbonPanelTable") },
     layout:    { tab: $("ribbonTabLayout"),    panel: $("ribbonPanelLayout") },
     view:      { tab: $("ribbonTabView"),      panel: $("ribbonPanelView") },
@@ -11221,15 +11262,18 @@ function setRibbonTab(tabName) {
   });
   if (next) {
     const activeEntry = tabMap[next];
+    if (next === "file") {
+      syncEditorAutoSaveUI();
+    }
+    if (next === "home" || next === "table") {
+      syncFormatToolbarState();
+    }
+    if (next === "insert") {
+      renderPagesMenuPanel();
+    }
     if (next === "layout" || next === "view") {
       syncMarginControlsUI();
       syncActiveRulerMarkers();
-    }
-    if (next === "font" || next === "para" || next === "table") {
-      syncFormatToolbarState();
-    }
-    if (next === "pages") {
-      renderPagesMenuPanel();
     }
     if (next === "templates") {
       renderCustomTemplatesMenu();
@@ -11263,27 +11307,12 @@ function setEditorRulerVisible(show, save = true) {
   }
 }
 
-function syncEditorViewModeBtnLabel() {
-  const modeBtn = $("editorViewModeBtn");
-  if (!modeBtn) return;
-  const isMobile = editorViewMode === "mobile";
-  const compact = window.innerWidth <= 355;
-  modeBtn.textContent = isMobile ? (compact ? "PDF" : "PDF Preview") : (compact ? "Mobile" : "Mobile View");
-  modeBtn.setAttribute("aria-pressed", String(isMobile));
-  modeBtn.title = isMobile
-    ? "Switch to PDF Preview"
-    : "Switch to Mobile View";
-  modeBtn.setAttribute("aria-label", modeBtn.title);
-}
-
 function setEditorViewMode(mode, save = true) {
   const next = mode === "mobile" ? "mobile" : "print";
   editorViewMode = next;
   const isMobile = next === "mobile";
   const stage = $("editorStage");
   if (stage) stage.classList.toggle("mobile-view", isMobile);
-
-  syncEditorViewModeBtnLabel();
   const vmMob = $("viewModeMobile");
   const vmPrt = $("viewModePrint");
   if (vmMob) {
@@ -11974,8 +12003,7 @@ function setupEditableRulerHandles() {
       try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
       hidePosFeedback();
       const ed = $("fullEditor");
-      if (ed) {
-        try { ed.focus({ preventScroll: true }); } catch (err) {}
+      if (ed && safeFocusElement(ed)) {
         setEditorSelectionOffsets(sel.start, sel.end);
       }
       if (serializeRichDocKey(extractEditorRichDoc()) !== startKey) {
@@ -12467,6 +12495,7 @@ function applyEditorSnapshot(snap, message, fromKeyboard = false) {
     isProgrammaticEdit = false;
   }
   updateUndoButtons();
+  scheduleEditorAutoSave();
   flash(message);
 }
 
@@ -12585,7 +12614,7 @@ function fixAndConvertMainBox(wrongId, rightId) {
     keepFocusTap = { field: rightId, ts: Date.now() };
   }
   try {
-    rightEl.focus();
+    safeFocusElement(rightEl);
     rightEl.setSelectionRange(cleanSourceVal.length, cleanSourceVal.length);
   } catch (e) {}
 
@@ -13130,8 +13159,8 @@ function closeRecentModal(restoreFocus = true) {
   $("recentOverlay").classList.remove("open");
   $("recentOverlay").setAttribute("aria-hidden", "true");
   syncInertState();
-  if (restoreFocus && lastFocusedBeforeRecent && typeof lastFocusedBeforeRecent.focus === "function") {
-    lastFocusedBeforeRecent.focus();
+  if (restoreFocus && lastFocusedBeforeRecent) {
+    safeFocusElement(lastFocusedBeforeRecent);
   }
   lastFocusedBeforeRecent = null;
 }
@@ -13173,8 +13202,8 @@ function closeAboutModal(restoreFocus = true) {
   overlay.classList.remove("open");
   overlay.setAttribute("aria-hidden", "true");
   syncInertState();
-  if (restoreFocus && lastFocusedBeforeAbout && typeof lastFocusedBeforeAbout.focus === "function") {
-    lastFocusedBeforeAbout.focus();
+  if (restoreFocus && lastFocusedBeforeAbout) {
+    safeFocusElement(lastFocusedBeforeAbout);
   }
   lastFocusedBeforeAbout = null;
 }
@@ -14210,12 +14239,9 @@ async function importDocxFileIntoEditor(file) {
         scroller.scrollLeft = 0;
       }
       lastEditorSel = { start: 0, end: 0 };
-      if (window.innerWidth >= 900) {
+      if (!isTouchDevice() && window.innerWidth >= 900) {
         const ed = $("fullEditor");
-        if (ed) {
-          try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
-          setEditorSelectionOffsets(0, 0);
-        }
+        if (safeFocusElement(ed)) setEditorSelectionOffsets(0, 0);
       }
       syncKnownEditorState();
       editorCount();
@@ -14596,7 +14622,7 @@ async function runEditorAutoSaveNow(options = {}) {
         const blob = buildDocxBlob(snap.doc, snap.isLegacy, snap.spans);
         await writeToFileHandle(targetHandle, blob);
       } else {
-        const exportTxt = "﻿" + buildPlainTextForExport(snap.doc.text, snap.doc);
+        const exportTxt = "\uFEFF" + buildPlainTextForExport(snap.doc.text, snap.doc);
         await writeToFileHandle(targetHandle, exportTxt);
       }
     } else if (editorAutoSave.kind === "template" && templateJsonForHandle) {
@@ -14820,7 +14846,7 @@ function openSaveModal(context = "main") {
   overlay.classList.add("open");
   overlay.setAttribute("aria-hidden", "false");
   syncInertState();
-  if (window.innerWidth >= 900 && nameInput) {
+  if (!isTouchDevice() && window.innerWidth >= 900 && nameInput) {
     nameInput.focus();
     nameInput.select();
   } else {
@@ -14838,8 +14864,8 @@ function closeSaveModal(restoreFocus = true) {
   overlay.classList.remove("open");
   overlay.setAttribute("aria-hidden", "true");
   syncInertState();
-  if (restoreFocus && lastFocusedBeforeSave && typeof lastFocusedBeforeSave.focus === "function") {
-    lastFocusedBeforeSave.focus();
+  if (restoreFocus && lastFocusedBeforeSave) {
+    safeFocusElement(lastFocusedBeforeSave);
   }
   lastFocusedBeforeSave = null;
 }
@@ -15415,9 +15441,8 @@ function applyStandardTemplateInEditor(templateId = "official_order", options = 
       scroller.scrollLeft = 0;
     }
     lastEditorSel = { start: payload.caretPos, end: payload.caretPos };
-    if (window.innerWidth >= 900) {
-      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
-      setEditorSelectionOffsets(payload.caretPos, payload.caretPos);
+    if (!isTouchDevice() && window.innerWidth >= 900) {
+      if (safeFocusElement(fullEditor)) setEditorSelectionOffsets(payload.caretPos, payload.caretPos);
     }
     syncKnownEditorState();
     editorCount();
@@ -15619,9 +15644,8 @@ function applyCustomTemplateInEditor(tpl) {
       scroller.scrollLeft = 0;
     }
     lastEditorSel = { start: caretPos, end: caretPos };
-    if (window.innerWidth >= 900) {
-      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
-      setEditorSelectionOffsets(caretPos, caretPos);
+    if (!isTouchDevice() && window.innerWidth >= 900) {
+      if (safeFocusElement(fullEditor)) setEditorSelectionOffsets(caretPos, caretPos);
     }
     syncKnownEditorState();
     editorCount();
@@ -15771,7 +15795,7 @@ function openTemplateSaveModal() {
   overlay.classList.add("open");
   overlay.setAttribute("aria-hidden", "false");
   syncInertState();
-  if (window.innerWidth >= 900 && nameInp) {
+  if (!isTouchDevice() && window.innerWidth >= 900 && nameInp) {
     nameInp.focus();
     nameInp.select();
   } else {
@@ -15788,8 +15812,8 @@ function closeTemplateSaveModal(restoreFocus = true) {
   overlay.classList.remove("open");
   overlay.setAttribute("aria-hidden", "true");
   syncInertState();
-  if (restoreFocus && lastFocusedBeforeTemplateSave && typeof lastFocusedBeforeTemplateSave.focus === "function") {
-    lastFocusedBeforeTemplateSave.focus();
+  if (restoreFocus && lastFocusedBeforeTemplateSave) {
+    safeFocusElement(lastFocusedBeforeTemplateSave);
   }
   lastFocusedBeforeTemplateSave = null;
 }
@@ -15950,18 +15974,22 @@ function openEditor(id, focusOpts = null) {
   setTimeout(() => {
     applyEditorFontSize(null, false);
     renderEditorRulers(true);
+    const allowAutoFocus = !isTouchDevice() && window.innerWidth >= 900;
     if (focusOpts && focusOpts.cellRef) {
       const cr = focusOpts.cellRef;
-      focusTableCell(cr.itemIdx, cr.rowIdx, cr.cellIdx, true, true);
-      scheduleEditorCaretVisible({ center: true });
+      focusTableCell(cr.itemIdx, cr.rowIdx, cr.cellIdx, true, allowAutoFocus);
+      if (allowAutoFocus) scheduleEditorCaretVisible({ center: false });
     } else if (focusOpts && typeof focusOpts.caretOffset === "number") {
       const clampedOff = Math.max(0, Math.min(initDoc.text.length, focusOpts.caretOffset));
-      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
-      setEditorSelectionOffsets(clampedOff, clampedOff);
-      scheduleEditorCaretVisible({ center: true });
-    } else if (window.innerWidth >= 900) {
-      try { fullEditor.focus({ preventScroll: true }); } catch (e) { fullEditor.focus(); }
-      setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
+      lastEditorSel = { start: clampedOff, end: clampedOff };
+      if (allowAutoFocus && safeFocusElement(fullEditor)) {
+        setEditorSelectionOffsets(clampedOff, clampedOff);
+        scheduleEditorCaretVisible({ center: false });
+      }
+    } else if (allowAutoFocus) {
+      if (safeFocusElement(fullEditor)) {
+        setEditorSelectionOffsets(initDoc.text.length, initDoc.text.length);
+      }
     }
     syncFormatToolbarState();
   }, 60);
@@ -16454,7 +16482,6 @@ function setEditorReplaceOpen(open) {
 
 function openEditorFind(showReplace = false) {
   const bar = $("editorFindBar");
-  const btn = $("editorFindBtn");
   const findInput = $("editorFindInput");
   const fullEditor = $("fullEditor");
   if (!bar || !findInput || !fullEditor) return;
@@ -16462,7 +16489,6 @@ function openEditorFind(showReplace = false) {
   closeRibbonDropdown();
   const wasOpen = !bar.hidden;
   bar.hidden = false;
-  if (btn) btn.setAttribute("aria-expanded", "true");
   if ($("editorQatFind")) $("editorQatFind").setAttribute("aria-expanded", "true");
   if (showReplace) {
     setEditorReplaceOpen(true);
@@ -16488,7 +16514,7 @@ function openEditorFind(showReplace = false) {
   editorCount();
 
   const focusEl = (showReplace && findInput.value) ? $("editorReplaceInput") : findInput;
-  if (focusEl) {
+  if (focusEl && !isTouchDevice() && window.innerWidth >= 900) {
     focusEl.focus();
     focusEl.select();
   }
@@ -16496,12 +16522,10 @@ function openEditorFind(showReplace = false) {
 
 function closeEditorFind(restoreEditorFocus = true) {
   const bar = $("editorFindBar");
-  const btn = $("editorFindBtn");
   if (!bar) return;
   const wasOpen = !bar.hidden;
   bar.hidden = true;
   setEditorReplaceOpen(false);
-  if (btn) btn.setAttribute("aria-expanded", "false");
   if ($("editorQatFind")) $("editorQatFind").setAttribute("aria-expanded", "false");
   editorFindMatches = [];
   editorFindIndex = -1;
@@ -16509,7 +16533,7 @@ function closeEditorFind(restoreEditorFocus = true) {
   clearEditorFindMirror();
   clearEditorFindHighlights();
   if (wasOpen && restoreEditorFocus && $("fullEditor") && $("editorOverlay").classList.contains("open")) {
-    $("fullEditor").focus();
+    safeFocusElement($("fullEditor"));
     editorCount();
   }
 }
@@ -16521,8 +16545,7 @@ function hideEditorOverlay(restoreFocus = true) {
   closeEditorFind(false);
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
   if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = true;
-  if ($("editorQatCopy")) $("editorQatCopy").disabled = true;
-  if ($("editorQatClearCells")) $("editorQatClearCells").disabled = true;
+  if ($("editorClearSelBtn")) $("editorClearSelBtn").disabled = true;
   if ($("editorMenuCopy")) $("editorMenuCopy").disabled = true;
   if ($("editorQatSave")) $("editorQatSave").disabled = true;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
@@ -16557,7 +16580,7 @@ function hideEditorOverlay(restoreFocus = true) {
   updateUndoButtons();
   syncInertState();
   setAppHeight();
-  if (restoreFocus && lastFocusedBeforeEditor && typeof lastFocusedBeforeEditor.focus === "function") {
+  if (restoreFocus && lastFocusedBeforeEditor) {
     const lfId = lastFocusedBeforeEditor.id;
     if ((lfId === "legacy_text" || lfId === "unicode_text") && paneHasStructuredDoc(lfId)) {
       if (!isTouchDevice()) {
@@ -16567,7 +16590,7 @@ function hideEditorOverlay(restoreFocus = true) {
         }
       }
     } else {
-      lastFocusedBeforeEditor.focus();
+      safeFocusElement(lastFocusedBeforeEditor);
     }
   }
   lastFocusedBeforeEditor = null;
@@ -16709,25 +16732,38 @@ function discardAndCloseEditor() {
   const resolvedField = detected === "unicode"
     ? "unicode_text"
     : (detected === "legacy" ? "legacy_text" : currentField);
-  const changed = Boolean(snap && (resolvedField !== snap.field || currentValue !== snap.value));
-  const hasContent = Boolean(currentValue && currentValue.trim());
+  const curRichDoc = extractEditorRichDoc();
+  const richChanged = Boolean(snap && serializeRichDocKey(curRichDoc) !== snap.richDocKey);
+  const changed = Boolean(snap && (resolvedField !== snap.field || currentValue !== snap.value || richChanged));
+  const hasContent = Boolean((currentValue && currentValue.trim()) || docHasStructuredItems(curRichDoc));
 
   const alreadyAutoSaved = Boolean(editorAutoSave.linked && editorAutoSave.lastSavedAt > 0);
   if (editorAutoSave.enabled && editorAutoSave.linked && editorAutoSave.dirty) {
     flushEditorAutoSave(true);
   }
   if (changed && hasContent && !alreadyAutoSaved) {
+    const richBackup = (curRichDoc.text === currentValue && hasRichFormatting(curRichDoc)) ? cloneRichDoc(curRichDoc) : null;
     if (resolvedField === "legacy_text") {
       const spans = normalizeLatinSpans(effectiveSpans, currentValue.length);
-      const pairedUnicode = autoConvertEnabled
-        ? convertDevlysToUnicodeWithSpans(currentValue, spans)
-        : "";
-      saveRecentDraft(currentValue, pairedUnicode, spans);
+      if (richBackup && autoConvertEnabled) {
+        const conv = convertRichDocScript(richBackup, "legacy_text", spans);
+        saveRecentDraft(currentValue, conv.doc.text, spans, { legacy_text: richBackup, unicode_text: conv.doc });
+      } else {
+        const pairedUnicode = autoConvertEnabled
+          ? convertDevlysToUnicodeWithSpans(currentValue, spans)
+          : "";
+        saveRecentDraft(currentValue, pairedUnicode, spans, richBackup ? { legacy_text: richBackup, unicode_text: null } : null);
+      }
     } else {
-      const res = autoConvertEnabled
-        ? convertUnicodeToDevlysWithSpans(currentValue)
-        : { text: "", spans: [] };
-      saveRecentDraft(res.text, currentValue, res.spans);
+      if (richBackup && autoConvertEnabled) {
+        const conv = convertRichDocScript(richBackup, "unicode_text", []);
+        saveRecentDraft(conv.doc.text, currentValue, conv.latinSpans, { legacy_text: conv.doc, unicode_text: richBackup });
+      } else {
+        const res = autoConvertEnabled
+          ? convertUnicodeToDevlysWithSpans(currentValue)
+          : { text: "", spans: [] };
+        saveRecentDraft(res.text, currentValue, res.spans, richBackup ? { legacy_text: null, unicode_text: richBackup } : null);
+      }
     }
   }
 
@@ -16899,13 +16935,11 @@ async function copyValue(value, triggerBtn, options) {
 
     const restoreFocusAfter = () => {
       if (wasInFullEditor && $("fullEditor")) {
-        try { $("fullEditor").focus({ preventScroll: true }); } catch (e) {}
-        if (prevEditorOffs) {
+        if (safeFocusElement($("fullEditor")) && prevEditorOffs) {
           setEditorSelectionOffsets(prevEditorOffs.start, prevEditorOffs.end);
         }
       } else if (prevActive && prevActive !== document.body && typeof prevActive.focus === "function") {
-        try { prevActive.focus({ preventScroll: true }); } catch (e) { try { prevActive.focus(); } catch (e2) {} }
-        if (isTextInput && typeof prevSelStart === "number" && typeof prevSelEnd === "number") {
+        if (safeFocusElement(prevActive) && isTextInput && typeof prevSelStart === "number" && typeof prevSelEnd === "number") {
           try { prevActive.setSelectionRange(prevSelStart, prevSelEnd); } catch (e) {}
         }
       }
@@ -16926,6 +16960,7 @@ async function copyValue(value, triggerBtn, options) {
     if (richHtml) {
       const box = document.createElement("div");
       box.contentEditable = "true";
+      box.setAttribute("inputmode", "none");
       box.setAttribute("aria-hidden", "true");
       box.style.position = "fixed";
       box.style.top = "0";
@@ -16969,10 +17004,12 @@ async function copyValue(value, triggerBtn, options) {
       temp.style.fontSize = "16px";
       temp.style.border = "0";
       temp.style.padding = "0";
+      temp.setAttribute("inputmode", "none");
+      temp.readOnly = true;
       document.body.appendChild(temp);
-      temp.contentEditable = "true";
-      temp.readOnly = false;
-      try { temp.focus({ preventScroll: true }); } catch (e) { temp.focus(); }
+      if (!isTouchDevice()) {
+        try { temp.focus({ preventScroll: true }); } catch (e) { temp.focus(); }
+      }
       temp.select();
       try { temp.setSelectionRange(0, temp.value.length); } catch (e) {}
       document.addEventListener("copy", onCopy, true);
@@ -17246,7 +17283,7 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
       isProgrammaticEdit = false;
     }
     commitEditorSnapshot();
-    try { textarea.focus({ preventScroll: true }); } catch (e) { textarea.focus(); }
+    safeFocusElement(textarea);
     if (!switched) flash("Pasted");
     return;
   }
@@ -17364,7 +17401,7 @@ function applyPastedTextToField(textarea, text, explicitSel = null) {
   if (routed && (document.body.classList.contains("kb-focus-legacy") || document.body.classList.contains("kb-focus-unicode"))) {
     setMobileFocusMode(targetId);
   }
-  targetEl.focus();
+  safeFocusElement(targetEl);
   if (routed && isOppositePaneVisible(targetId)) {
     refreshMainPaneMirror(targetId, false);
   }
@@ -17642,8 +17679,11 @@ function removeSelectedTextOrClearCells(showToast = true) {
       const focusTarget = (keepEditCell && isTouchCellSelectMode())
         ? (findTdElementByRef(keepEditCell.itemIdx, keepEditCell.rowIdx, keepEditCell.cellIdx) || ed)
         : ed;
-      try { focusTarget.focus({ preventScroll: true }); } catch (err) { try { focusTarget.focus(); } catch (err2) {} }
-      setEditorSelectionOffsets(caretPos, caretPos);
+      if (safeFocusElement(focusTarget)) {
+        setEditorSelectionOffsets(caretPos, caretPos);
+      } else {
+        lastEditorSel = { start: caretPos, end: caretPos };
+      }
       syncActiveTableCellFromSelection();
       syncKnownEditorState();
       editorCount();
@@ -17810,7 +17850,7 @@ function pasteTableDocIntoSingleActiveCell(pastedDoc, explicitSel = null) {
       const fTarget = (isTouchCellSelectMode() && editingTableCellRef)
         ? (findTdElementByRef(editingTableCellRef.itemIdx, editingTableCellRef.rowIdx, editingTableCellRef.cellIdx) || ed)
         : ed;
-      try { fTarget.focus({ preventScroll: true }); } catch (e) { try { fTarget.focus(); } catch (e2) {} }
+      safeFocusElement(fTarget);
     }
     syncFormatToolbarState();
     flash(`Pasted into cell${scriptNote}`);
@@ -18106,7 +18146,7 @@ function pasteRichDocIntoFullEditor(pastedDoc, applyBlockMeta = true, toastLabel
     isProgrammaticEdit = false;
   }
   commitEditorSnapshot();
-  try { ed.focus({ preventScroll: true }); } catch (e) { ed.focus(); }
+  safeFocusElement(ed);
   if (customToast) flash(customToast);
   return true;
 }
@@ -18290,15 +18330,15 @@ async function pasteIntoTextarea(textarea) {
       }
     }
 
-    // 7. Legacy execCommand("paste") fallback before prompting
-    try {
-      textarea.focus({ preventScroll: true });
-      setEditorSelectionOffsets(targetSel.start, targetSel.end);
-      if (!systemReadSucceeded && document.execCommand && document.execCommand("paste")) {
-        return;
-      }
-    } catch (e) {
-      try { textarea.focus(); } catch (e2) {}
+    // 7. Legacy execCommand("paste") fallback (desktop only — never pop mobile keyboard)
+    if (!isTouchDevice() && !systemReadSucceeded && document.execCommand) {
+      try {
+        textarea.focus({ preventScroll: true });
+        setEditorSelectionOffsets(targetSel.start, targetSel.end);
+        if (document.execCommand("paste")) {
+          return;
+        }
+      } catch (e) {}
     }
 
     if (systemReadSucceeded) {
@@ -18385,7 +18425,7 @@ async function pasteIntoTextarea(textarea) {
       return;
     }
     flash("Allow clipboard access, then try Paste again");
-    textarea.focus();
+    safeFocusElement(textarea);
   }
 }
 
@@ -18896,7 +18936,6 @@ document.addEventListener("DOMContentLoaded", () => {
       blurEditorWithoutSelection();
       return;
     }
-    scheduleEditorCaretVisible({ center: true, delayed: true });
   });
 
   $("fullEditor").addEventListener("mousedown", e => {
@@ -19203,7 +19242,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       syncFormatToolbarState();
     }
-    scheduleEditorCaretVisible({ center: true, delayed: true });
   });
   $("fullEditor").addEventListener("keyup", e => {
     if (NAV_KEYS.has(e.key) && !preComposeEditorState) {
@@ -19296,6 +19334,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isEditorFindOpen()) updateEditorFindMatches(false);
     editorHistory.recordTyping(() => captureEditorState(), e, "fullEditor", updateUndoButtons, activeField === "legacy_text", prevSnap);
     updateUndoButtons();
+    scheduleEditorAutoSave();
   });
   $("fullEditor").addEventListener("compositionend", () => {
     if (isProgrammaticEdit) return;
@@ -19351,6 +19390,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (!editorHistory.pending) {
       editorHistory.replaceCurrent(captureEditorState());
     }
+    scheduleEditorAutoSave();
   });
 
   // Rich Formatting Toolbar listeners (preserve selection across desktop mousedown & mobile touchstart)
@@ -20009,26 +20049,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("quickViewContent").addEventListener("touchstart", cancelQuickViewScrollAnim, { passive: true });
   $("quickViewContent").addEventListener("wheel", cancelQuickViewScrollAnim, { passive: true });
 
+  $("editorBack").addEventListener("mousedown", e => e.preventDefault());
   $("editorBack").addEventListener("click", discardAndCloseEditor);
+  $("editorDone").addEventListener("mousedown", e => e.preventDefault());
   $("editorDone").addEventListener("click", saveAndCloseEditor);
+  $("editorConvert").addEventListener("mousedown", e => e.preventDefault());
   $("editorConvert").addEventListener("click", convertFromEditor);
-  [$("editorUndo"), $("editorRedo")].forEach(btn => {
-    if (!btn) return;
-    btn.addEventListener("mousedown", e => {
-      const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
-      if (window.innerWidth >= 900 || isVirtualKeyboardOpen(vh)) {
-        e.preventDefault();
-      }
-    });
-    btn.addEventListener("touchstart", () => {
-      const vh = Math.round(window.visualViewport ? window.visualViewport.height : window.innerHeight);
-      if (isVirtualKeyboardOpen(vh) && isEditorFocused()) {
-        keepFocusTap = { field: "fullEditor", ts: Date.now() };
-      }
-    }, { passive: true });
-  });
-  $("editorUndo").addEventListener("click", () => performEditorUndo(false));
-  $("editorRedo").addEventListener("click", () => performEditorRedo(false));
   if ($("editorQatUndo")) {
     $("editorQatUndo").addEventListener("mousedown", e => e.preventDefault());
     $("editorQatUndo").addEventListener("click", () => performEditorUndo(false));
@@ -20036,40 +20062,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("editorQatRedo")) {
     $("editorQatRedo").addEventListener("mousedown", e => e.preventDefault());
     $("editorQatRedo").addEventListener("click", () => performEditorRedo(false));
-  }
-  if ($("editorQatCopy")) {
-    $("editorQatCopy").addEventListener("mousedown", e => {
-      e.preventDefault();
-      snapshotSelForFormat(e);
-    });
-    $("editorQatCopy").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
-    $("editorQatCopy").addEventListener("click", () => copyEditorContent($("editorQatCopy")));
-  }
-  if ($("editorQatPaste")) {
-    $("editorQatPaste").addEventListener("mousedown", e => {
-      e.preventDefault();
-      snapshotSelForFormat(e);
-    });
-    $("editorQatPaste").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
-    $("editorQatPaste").addEventListener("click", () => pasteIntoTextarea($("fullEditor")));
-  }
-  if ($("editorQatFormatPainter")) {
-    let lastPainterTapTs = 0;
-    $("editorQatFormatPainter").addEventListener("mousedown", e => {
-      e.preventDefault();
-      snapshotSelForFormat(e);
-    });
-    $("editorQatFormatPainter").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
-    $("editorQatFormatPainter").addEventListener("click", () => {
-      const now = Date.now();
-      const isDoubleTap = (now - lastPainterTapTs) < 420;
-      lastPainterTapTs = now;
-      if (isDoubleTap) {
-        toggleFormatPainter(true);
-      } else {
-        toggleFormatPainter(false);
-      }
-    });
   }
   if ($("editorMenuFormatPainter")) {
     $("editorMenuFormatPainter").addEventListener("mousedown", e => {
@@ -20079,12 +20071,12 @@ document.addEventListener("DOMContentLoaded", () => {
     $("editorMenuFormatPainter").addEventListener("touchstart", snapshotSelForFormat, { passive: true });
     $("editorMenuFormatPainter").addEventListener("click", () => toggleFormatPainter(false));
   }
-  if ($("editorQatClearCells")) {
-    $("editorQatClearCells").addEventListener("mousedown", e => {
+  if ($("editorClearSelBtn")) {
+    $("editorClearSelBtn").addEventListener("mousedown", e => {
       e.preventDefault();
       snapshotSelForFormat(e);
     });
-    $("editorQatClearCells").addEventListener("touchstart", e => {
+    $("editorClearSelBtn").addEventListener("touchstart", e => {
       snapshotSelForFormat(e);
       const offs = getEditorSelectionOffsets();
       const hasSel = (offs.inEditor && offs.end > offs.start) || (pendingFormatSel.end > pendingFormatSel.start);
@@ -20092,7 +20084,7 @@ document.addEventListener("DOMContentLoaded", () => {
         suppressEditorKeyboardForTableTouch(500);
       }
     }, { passive: true });
-    $("editorQatClearCells").addEventListener("click", () => removeSelectedTextOrClearCells(true));
+    $("editorClearSelBtn").addEventListener("click", () => removeSelectedTextOrClearCells(true));
   }
   if ($("editorQatFind")) {
     $("editorQatFind").addEventListener("mousedown", e => e.preventDefault());
@@ -20117,14 +20109,6 @@ document.addEventListener("DOMContentLoaded", () => {
     $("saveAutoSaveCheck").addEventListener("change", () => {
       editorAutoSavePreferred = Boolean($("saveAutoSaveCheck").checked);
       try { localStorage.setItem(EDITOR_AUTOSAVE_PREF_KEY, editorAutoSavePreferred ? "1" : "0"); } catch (e) {}
-    });
-  }
-  if ($("editorViewModeBtn")) {
-    $("editorViewModeBtn").addEventListener("mousedown", e => e.preventDefault());
-    $("editorViewModeBtn").addEventListener("click", () => {
-      const next = editorViewMode === "mobile" ? "print" : "mobile";
-      setEditorViewMode(next, true);
-      flash(next === "mobile" ? "Mobile View" : "PDF Preview");
     });
   }
   document.querySelectorAll("[data-view-mode]").forEach(btn => {
@@ -20199,20 +20183,13 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").addEventListener("click", saveEditorDraftSnapshot);
   $("editorShare").addEventListener("click", () => shareText(getEditorText()));
-  $("editorFindBtn").addEventListener("click", () => {
-    if (isEditorFindOpen()) {
-      closeEditorFind(true);
-    } else {
-      openEditorFind(false);
-    }
-  });
   $("editorFindClose").addEventListener("click", () => closeEditorFind(true));
   $("editorReplaceToggle").addEventListener("mousedown", e => e.preventDefault());
   $("editorReplaceToggle").addEventListener("click", () => {
     const isOpen = !$("editorReplaceRow").hidden;
     setEditorReplaceOpen(!isOpen);
     if (!isOpen && $("editorReplaceInput")) {
-      $("editorReplaceInput").focus();
+      safeFocusElement($("editorReplaceInput"));
     }
   });
   [$("editorFindPrev"), $("editorFindNext"), $("editorReplaceOne"), $("editorReplaceAll")].forEach(btn => {
@@ -20739,7 +20716,6 @@ document.addEventListener("DOMContentLoaded", () => {
           editorTypingFormat = null;
         }
         editorCount();
-        scheduleEditorCaretVisible({ center: false });
       }
       return;
     }
@@ -20902,4 +20878,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v116
+// v117

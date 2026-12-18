@@ -1,10 +1,10 @@
-const CACHE = "rajyakaryahindi-v116";
+const CACHE = "rajyakaryahindi-v117";
 const ASSETS = [
   "./",
   "./index.html",
-  "./app.css?v=116",
-  "./converter.js?v=116",
-  "./app.js?v=116",
+  "./app.css?v=117",
+  "./converter.js?v=117",
+  "./app.js?v=117",
   "./manifest.webmanifest",
   "./icon-180.png",
   "./icon-192.png",
@@ -97,4 +97,4 @@ self.addEventListener("fetch", event => {
     })
   );
 });
-// v116
+// v117

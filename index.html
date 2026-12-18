@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>राज्यकार्य: DevLys &amp; Unicode — Offline Font Converter</title>
   <link rel="preload" href="DevLys010.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="app.css?v=116">
+  <link rel="stylesheet" href="app.css?v=117">
   <style id="dynamicPrintStyle"></style>
   <script>
     try {
@@ -203,42 +203,37 @@
 
 <div id="editorOverlay" class="editor-overlay" role="dialog" aria-modal="true" aria-labelledby="editorTitle" aria-hidden="true">
   <div class="editor-shell">
-    <div id="editorFormatBar" class="editor-header editor-ribbon" role="region" aria-label="Editor menu bar">
+    <div id="editorFormatBar" class="editor-header editor-ribbon word2007-ribbon" role="region" aria-label="Editor menu bar">
       <div class="editor-qat-row">
         <div class="editor-qat-inner">
           <div class="qat-left">
-            <button type="button" id="editorBack" class="editor-cancel-btn" aria-label="Cancel and discard edits" title="Cancel (Esc)">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            <button type="button" id="ribbonTabFile" class="office-orb-btn ribbon-tab" data-ribbon-tab="file" aria-haspopup="menu" aria-controls="ribbonPanelFile" aria-expanded="false" aria-label="File menu" title="File Menu (AutoSave, Save As, Export/Import)">
+              <svg class="office-orb-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="4" width="7.2" height="7.2" rx="1.5" fill="#f36c3d" stroke="none"/>
+                <rect x="12.8" y="4" width="7.2" height="7.2" rx="1.5" fill="#82c341" stroke="none"/>
+                <rect x="4" y="12.8" width="7.2" height="7.2" rx="1.5" fill="#32a4e8" stroke="none"/>
+                <rect x="12.8" y="12.8" width="7.2" height="7.2" rx="1.5" fill="#f9be2d" stroke="none"/>
+              </svg>
             </button>
-            <span class="qat-sep" aria-hidden="true"></span>
-            <button type="button" id="editorQatUndo" class="qat-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-            </button>
-            <button type="button" id="editorQatRedo" class="qat-btn" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-            </button>
-            <button type="button" id="editorQatCopy" class="qat-btn icon-copy-btn" aria-label="Copy text with formatting" title="Copy (Ctrl+C)" disabled>
-              <svg class="ic ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <svg class="ic ic-check" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-            </button>
-            <button type="button" id="editorQatPaste" class="qat-btn" aria-label="Paste from clipboard" title="Paste (Ctrl+V)">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-            </button>
-            <button type="button" id="editorQatFormatPainter" class="qat-btn qat-painter-btn" aria-label="Format Painter" aria-pressed="false" title="Format Painter (Tap: once · Double-tap: lock)">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
-            </button>
-            <button type="button" id="editorQatClearCells" class="qat-btn qat-clear-cells-btn" aria-label="Remove selected text or clear active cell" title="Remove selected text or clear active cell" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
-            </button>
-            <button type="button" id="editorQatFind" class="qat-btn" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" title="Find &amp; Replace (Ctrl+F)">
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
-            </button>
-            <button type="button" id="editorQatSave" class="qat-btn" aria-label="Save as TXT, DOCX, PDF or Template" aria-haspopup="dialog" title="Save TXT / DOCX / PDF / Template (Ctrl+S)" disabled>
-              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-            </button>
+            <div class="qat-cluster" role="toolbar" aria-label="Quick Access Toolbar">
+              <button type="button" id="editorQatSave" class="qat-btn" aria-label="Save file or template" aria-haspopup="dialog" title="Save (Ctrl+S)" disabled>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              </button>
+              <button type="button" id="editorQatUndo" class="qat-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+              <button type="button" id="editorQatRedo" class="qat-btn" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              </button>
+              <button type="button" id="editorQatFind" class="qat-btn" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" title="Find &amp; Replace (Ctrl+F)">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+              </button>
+            </div>
           </div>
           <div class="qat-right">
-            <button type="button" id="editorViewModeBtn" class="qat-mode-pill" aria-pressed="false" title="Switch to Mobile View">Mobile View</button>
+            <button type="button" id="editorBack" class="editor-cancel-btn" aria-label="Cancel and discard edits" title="Discard edits &amp; close (Esc)">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
             <button type="button" id="editorDone" class="editor-done-btn" title="Save edits back to workspace">Done</button>
           </div>
         </div>
@@ -246,21 +241,18 @@
 
       <div class="ribbon-tabs-row">
         <div class="ribbon-tabs-inner">
-          <div class="ribbon-tab-list" role="menubar" aria-label="Editor menus">
-            <button type="button" id="ribbonTabFile" class="ribbon-tab" role="menuitem" data-ribbon-tab="file" aria-haspopup="true" aria-controls="ribbonPanelFile" aria-expanded="false">File</button>
-            <button type="button" id="ribbonTabEdit" class="ribbon-tab" role="menuitem" data-ribbon-tab="edit" aria-haspopup="true" aria-controls="ribbonPanelEdit" aria-expanded="false">Edit</button>
-            <button type="button" id="ribbonTabFont" class="ribbon-tab" role="menuitem" data-ribbon-tab="font" aria-haspopup="true" aria-controls="ribbonPanelFont" aria-expanded="false">Font</button>
-            <button type="button" id="ribbonTabPara" class="ribbon-tab" role="menuitem" data-ribbon-tab="para" aria-haspopup="true" aria-controls="ribbonPanelPara" aria-expanded="false">Para</button>
-            <button type="button" id="ribbonTabPages" class="ribbon-tab" role="menuitem" data-ribbon-tab="pages" aria-haspopup="true" aria-controls="ribbonPanelPages" aria-expanded="false">Pages</button>
+          <div class="ribbon-tab-list" role="menubar" aria-label="Editor tabs">
+            <button type="button" id="ribbonTabHome" class="ribbon-tab" role="menuitem" data-ribbon-tab="home" aria-haspopup="true" aria-controls="ribbonPanelHome" aria-expanded="false">Home</button>
+            <button type="button" id="ribbonTabInsert" class="ribbon-tab" role="menuitem" data-ribbon-tab="insert" aria-haspopup="true" aria-controls="ribbonPanelInsert" aria-expanded="false">Insert</button>
             <button type="button" id="ribbonTabTable" class="ribbon-tab" role="menuitem" data-ribbon-tab="table" aria-haspopup="true" aria-controls="ribbonPanelTable" aria-expanded="false">Table</button>
             <button type="button" id="ribbonTabLayout" class="ribbon-tab" role="menuitem" data-ribbon-tab="layout" aria-haspopup="true" aria-controls="ribbonPanelLayout" aria-expanded="false">Layout</button>
             <button type="button" id="ribbonTabView" class="ribbon-tab" role="menuitem" data-ribbon-tab="view" aria-haspopup="true" aria-controls="ribbonPanelView" aria-expanded="false">View</button>
-            <button type="button" id="ribbonTabTemplates" class="ribbon-tab" role="menuitem" data-ribbon-tab="templates" aria-haspopup="true" aria-controls="ribbonPanelTemplates" aria-expanded="false" aria-label="Templates"><span class="tab-full">Templates</span><span class="tab-short" aria-hidden="true">Tmpl</span></button>
+            <button type="button" id="ribbonTabTemplates" class="ribbon-tab" role="menuitem" data-ribbon-tab="templates" aria-haspopup="true" aria-controls="ribbonPanelTemplates" aria-expanded="false">Templates</button>
           </div>
         </div>
       </div>
 
-      <!-- Dropdown 1: File -->
+      <!-- Office Orb Menu: File -->
       <div id="ribbonPanelFile" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabFile" hidden>
         <div class="menu-section-label">AutoSave</div>
         <button type="button" id="editorMenuAutoSave" class="menu-item-btn menu-autosave-btn" role="menuitemcheckbox" aria-checked="false" title="First-time save, then automatically save edits while editor is open">
@@ -290,59 +282,35 @@
           <span class="menu-item-text">Share</span>
         </button>
         <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Drafts</div>
         <button type="button" id="editorQuickSaveRecent" class="menu-item-btn" data-menu-close="1" title="Save a snapshot to Recent drafts" aria-label="Save to Recent drafts" disabled>
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-          <span class="menu-item-text">Save Draft</span>
+          <span class="menu-item-text">Save Snapshot to Recent</span>
         </button>
       </div>
 
-      <!-- Dropdown 2: Edit -->
-      <div id="ribbonPanelEdit" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabEdit" hidden>
-        <div class="menu-section-label">History</div>
+      <!-- Tab 1: Home (Clipboard, Font, Paragraph, Editing) -->
+      <div id="ribbonPanelHome" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabHome" hidden>
+        <div class="menu-section-label">Clipboard</div>
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full">
-            <button type="button" id="editorUndo" class="fmt-btn fmt-labeled-btn menu-flex-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-              <span>Undo</span>
+            <button type="button" id="editorMenuCopy" class="fmt-btn fmt-labeled-btn menu-flex-btn" data-copy="fullEditor" data-menu-close="1" title="Copy text with formatting (Ctrl+C)" disabled>
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span class="copy-label">Copy</span>
             </button>
-            <button type="button" id="editorRedo" class="fmt-btn fmt-labeled-btn menu-flex-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
-              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-              <span>Redo</span>
+            <button type="button" class="fmt-btn fmt-labeled-btn menu-flex-btn" data-paste="fullEditor" data-menu-close="1" title="Paste from clipboard (Ctrl+V)">
+              <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+              <span>Paste</span>
             </button>
           </div>
         </div>
-        <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Clipboard &amp; Search</div>
-        <button type="button" id="editorMenuCopy" class="menu-item-btn" data-copy="fullEditor" data-menu-close="1" title="Copy text with formatting" disabled>
-          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span class="menu-item-text copy-label">Copy</span>
-          <span class="menu-item-hint">Ctrl+C</span>
-        </button>
-        <button type="button" class="menu-item-btn" data-paste="fullEditor" data-menu-close="1" title="Paste from clipboard">
-          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-          <span class="menu-item-text">Paste</span>
-        </button>
         <button type="button" id="editorMenuFormatPainter" class="menu-item-btn" data-menu-close="1" aria-pressed="false" title="Copy formatting from current text or table cell and paint onto target">
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
           <span class="menu-item-text">Format Painter</span>
           <span id="editorMenuPainterHint" class="menu-item-hint">Text/Cell</span>
         </button>
-        <button type="button" id="editorFindBtn" class="menu-item-btn" data-menu-close="1" title="Find &amp; Replace (Ctrl+F)" aria-label="Find and replace" aria-expanded="false" aria-controls="editorFindBar" aria-keyshortcuts="Control+F">
-          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
-          <span class="menu-item-text">Find &amp; Replace</span>
-          <span class="menu-item-hint">Ctrl+F</span>
-        </button>
-        <div class="menu-sep" role="separator"></div>
-        <button type="button" class="menu-item-btn danger" data-clear="fullEditor" data-menu-close="1" title="Clear editor text" disabled>
-          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-          <span class="menu-item-text">Clear Document</span>
-        </button>
-      </div>
 
-      <!-- Dropdown 3: Font -->
-      <div id="ribbonPanelFont" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabFont" hidden>
-        <div class="menu-section-label">Text Style</div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Font</div>
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full">
             <button type="button" id="fmtBold" class="fmt-btn menu-flex-btn" aria-pressed="false" title="Bold (Ctrl+B)" aria-label="Bold" aria-keyshortcuts="Control+B">
@@ -363,7 +331,6 @@
             </button>
           </div>
         </div>
-        <div class="menu-section-label">Font Size</div>
         <div class="menu-control-row">
           <div class="fmt-group fmt-size-group menu-group-full" role="group" aria-label="Selected text size">
             <button type="button" id="fmtSizeDec" class="fmt-btn fmt-step-btn" title="Decrease selected text size" aria-label="Decrease text size">
@@ -387,22 +354,18 @@
               <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
           </div>
+          <button type="button" id="fmtClear" class="fmt-btn menu-reset-btn" data-menu-close="1" title="Clear formatting on selection" aria-label="Clear formatting">
+            <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7V5h13v2"/>
+              <line x1="10.5" y1="5" x2="8.5" y2="19"/>
+              <line x1="15" y1="14" x2="20" y2="19"/>
+              <line x1="20" y1="14" x2="15" y2="19"/>
+            </svg>
+          </button>
         </div>
-        <div class="menu-sep" role="separator"></div>
-        <button type="button" id="fmtClear" class="menu-item-btn" data-menu-close="1" title="Clear formatting on selection" aria-label="Clear formatting">
-          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 7V5h13v2"/>
-            <line x1="10.5" y1="5" x2="8.5" y2="19"/>
-            <line x1="15" y1="14" x2="20" y2="19"/>
-            <line x1="20" y1="14" x2="15" y2="19"/>
-          </svg>
-          <span class="menu-item-text">Clear Formatting</span>
-        </button>
-      </div>
 
-      <!-- Dropdown 4: Para -->
-      <div id="ribbonPanelPara" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabPara" hidden>
-        <div class="menu-section-label">Alignment</div>
+        <div class="menu-sep" role="separator"></div>
+        <div class="menu-section-label">Paragraph</div>
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full">
             <button type="button" id="fmtAlignLeft" class="fmt-btn menu-flex-btn active" data-align="left" aria-pressed="true" title="Align left" aria-label="Align left">
@@ -439,62 +402,42 @@
             </button>
           </div>
         </div>
-        <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Full-Line Rule</div>
         <div class="menu-control-row">
           <div class="fmt-group fmt-rule-group menu-group-full">
-            <button type="button" id="fmtLineUnderline" class="fmt-btn fmt-labeled-btn menu-flex-btn" aria-pressed="false" title="Underline entire line (works on empty lines too)" aria-label="Underline entire line">
+            <button type="button" id="fmtLineUnderline" class="fmt-btn fmt-labeled-btn menu-flex-btn" aria-pressed="false" title="Single full-line rule" aria-label="Underline entire line">
               <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
                 <line x1="3" y1="14" x2="21" y2="14" stroke-width="2.2"/>
                 <line x1="3" y1="10.5" x2="3" y2="14" stroke-width="1.6"/>
                 <line x1="21" y1="10.5" x2="21" y2="14" stroke-width="1.6"/>
               </svg>
-              <span>Single</span>
+              <span>Single Rule</span>
             </button>
-            <button type="button" id="fmtLineDoubleUnderline" class="fmt-btn fmt-labeled-btn menu-flex-btn" aria-pressed="false" title="Double underline entire line (works on empty lines too)" aria-label="Double underline entire line">
+            <button type="button" id="fmtLineDoubleUnderline" class="fmt-btn fmt-labeled-btn menu-flex-btn" aria-pressed="false" title="Double full-line rule" aria-label="Double underline entire line">
               <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true">
                 <line x1="3" y1="12.5" x2="21" y2="12.5" stroke-width="2"/>
                 <line x1="3" y1="16.5" x2="21" y2="16.5" stroke-width="2"/>
                 <line x1="3" y1="9.5" x2="3" y2="16.5" stroke-width="1.5"/>
                 <line x1="21" y1="9.5" x2="21" y2="16.5" stroke-width="1.5"/>
               </svg>
-              <span>Double</span>
+              <span>Double Rule</span>
             </button>
           </div>
         </div>
-      </div>
 
-      <!-- Dropdown: Pages -->
-      <div id="ribbonPanelPages" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabPages" hidden>
-        <div class="pages-menu-head">
-          <div class="menu-section-label">Document Pages</div>
-          <span id="pagesStatusBadge" class="ribbon-margin-badge">Page 1 of 1</span>
-        </div>
-        <div class="menu-control-row">
-          <div class="fmt-group menu-group-full">
-            <button type="button" id="pageAddEndBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Add a new blank page at the end">+ Add Page</button>
-            <button type="button" id="pageBreakHereBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Insert a page break at the cursor (Ctrl+Shift+Enter)">Page Break</button>
-          </div>
-        </div>
-        <div class="menu-control-row">
-          <div class="fmt-group menu-group-full">
-            <button type="button" id="pageDuplicateBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Duplicate current page">Duplicate</button>
-            <button type="button" id="pageMoveUpBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Move current page up" disabled>Move ↑</button>
-            <button type="button" id="pageMoveDownBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Move current page down" disabled>Move ↓</button>
-          </div>
-        </div>
         <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Jump to Page</div>
-        <div id="pagesNavList" class="pages-nav-list" role="group" aria-label="Pages in document"></div>
-        <div class="menu-sep" role="separator"></div>
-        <button type="button" id="pageDeleteBtn" class="menu-item-btn danger" data-menu-close="1" title="Delete current page (Undo supported)" disabled>
+        <div class="menu-section-label">Editing</div>
+        <button type="button" id="editorClearSelBtn" class="menu-item-btn danger" data-menu-close="1" aria-label="Remove selected text or clear active cell" title="Remove selected text or clear active cell" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+          <span id="editorClearSelText" class="menu-item-text">Remove Selection / Cell</span>
+        </button>
+        <button type="button" class="menu-item-btn danger" data-clear="fullEditor" data-menu-close="1" title="Clear entire editor document" disabled>
           <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-          <span class="menu-item-text">Delete Current Page</span>
+          <span class="menu-item-text">Clear Document</span>
         </button>
       </div>
 
-      <!-- Dropdown: Table -->
-      <div id="ribbonPanelTable" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabTable" hidden>
+      <!-- Tab 2: Insert (Pages & New Table) -->
+      <div id="ribbonPanelInsert" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabInsert" hidden>
         <div class="menu-section-label">Insert Table</div>
         <div class="menu-control-row">
           <div class="tbl-dim-row">
@@ -511,6 +454,32 @@
         </div>
 
         <div class="menu-sep" role="separator"></div>
+        <div class="pages-menu-head">
+          <div class="menu-section-label">Pages</div>
+          <span id="pagesStatusBadge" class="ribbon-margin-badge">Page 1 of 1</span>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="pageAddEndBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Add a new blank page at the end">+ Add Page</button>
+            <button type="button" id="pageBreakHereBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Insert a page break at the cursor (Ctrl+Shift+Enter)">Page Break</button>
+          </div>
+        </div>
+        <div class="menu-control-row">
+          <div class="fmt-group menu-group-full">
+            <button type="button" id="pageDuplicateBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Duplicate current page">Duplicate</button>
+            <button type="button" id="pageMoveUpBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Move current page up" disabled>Move ↑</button>
+            <button type="button" id="pageMoveDownBtn" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Move current page down" disabled>Move ↓</button>
+          </div>
+        </div>
+        <div id="pagesNavList" class="pages-nav-list" role="group" aria-label="Pages in document"></div>
+        <button type="button" id="pageDeleteBtn" class="menu-item-btn danger" data-menu-close="1" title="Delete current page (Undo supported)" disabled>
+          <svg class="ic fmt-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          <span class="menu-item-text">Delete Current Page</span>
+        </button>
+      </div>
+
+      <!-- Tab 3: Table (Contextual Table Tools) -->
+      <div id="ribbonPanelTable" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabTable" hidden>
         <div class="menu-section-label">Rows &amp; Columns</div>
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full">
@@ -528,7 +497,7 @@
         </div>
 
         <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Merge &amp; Split Cells</div>
+        <div class="menu-section-label">Merge, Split &amp; Cells</div>
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full">
             <button type="button" id="tblMergeRight" class="fmt-btn ribbon-preset-btn menu-flex-btn" title="Merge active cell with cell on the right" disabled>Merge →</button>
@@ -544,12 +513,8 @@
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full">
             <button type="button" id="tblCopyCell" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Copy current cell or selected cells" disabled>Copy Cell</button>
-            <button type="button" id="tblPasteCells" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Paste copied content into active or all selected cells" disabled>Paste to Cells</button>
-          </div>
-        </div>
-        <div class="menu-control-row">
-          <div class="fmt-group menu-group-full">
-            <button type="button" id="tblClearCells" class="fmt-btn ribbon-preset-btn menu-flex-btn danger" data-menu-close="1" title="Clear contents of selected table cell(s)" disabled>Clear Cell</button>
+            <button type="button" id="tblPasteCells" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-menu-close="1" title="Paste copied content into active or all selected cells" disabled>Paste Cells</button>
+            <button type="button" id="tblClearCells" class="fmt-btn ribbon-preset-btn menu-flex-btn danger" data-menu-close="1" title="Clear contents of selected table cell(s)" disabled>Clear</button>
           </div>
         </div>
 
@@ -586,7 +551,7 @@
         </div>
 
         <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Column &amp; Row Size (or drag borders)</div>
+        <div class="menu-section-label">Column &amp; Row Size</div>
         <div class="menu-control-row">
           <div class="tbl-dim-row">
             <label class="margin-input-pill tbl-dim-pill" title="Active column width (% of table width)">
@@ -608,7 +573,7 @@
         </button>
       </div>
 
-      <!-- Dropdown 5: Layout -->
+      <!-- Tab 4: Layout (Margins & Line Position) -->
       <div id="ribbonPanelLayout" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabLayout" hidden>
         <div class="menu-section-label">Margin Presets</div>
         <div class="menu-control-row">
@@ -642,7 +607,7 @@
           </div>
         </div>
         <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Active Line Position (cm · or drag amber ruler markers)</div>
+        <div class="menu-section-label">Active Line Position (cm)</div>
         <div class="menu-control-row">
           <div class="margin-inputs-row menu-group-full">
             <label class="margin-input-pill active-pos-pill menu-flex-pill" title="Active line/selection horizontal left indent (cm)">
@@ -653,14 +618,14 @@
               <span>Y</span>
               <input type="number" id="paraSpaceBeforeInput" min="0" max="22" step="0.1" value="0.0" inputmode="decimal" aria-label="Active paragraph vertical offset in cm">
             </label>
-            <button type="button" id="paraResetPosBtn" class="fmt-btn ribbon-preset-btn menu-reset-btn" data-menu-close="1" title="Reset active paragraph horizontal &amp; vertical ruler position" aria-label="Reset active paragraph position">Reset</button>
+            <button type="button" id="paraResetPosBtn" class="fmt-btn ribbon-preset-btn menu-reset-btn" data-menu-close="1" title="Reset active paragraph horizontal &amp; vertical position" aria-label="Reset active paragraph position">Reset</button>
           </div>
         </div>
       </div>
 
-      <!-- Dropdown 6: View -->
+      <!-- Tab 5: View -->
       <div id="ribbonPanelView" class="ribbon-panel ribbon-dropdown" role="menu" aria-labelledby="ribbonTabView" hidden>
-        <div class="menu-section-label">Page Mode</div>
+        <div class="menu-section-label">Document View</div>
         <div class="menu-control-row">
           <div class="fmt-group menu-group-full" role="group" aria-label="Page display mode">
             <button type="button" id="viewModeMobile" class="fmt-btn ribbon-preset-btn menu-flex-btn" data-view-mode="mobile" data-menu-close="1" aria-pressed="false" title="Comfortable full-width phone reading &amp; typing">Mobile View</button>
@@ -678,7 +643,7 @@
           </div>
         </div>
         <div class="menu-sep" role="separator"></div>
-        <div class="menu-section-label">Page Guides</div>
+        <div class="menu-section-label">Guides</div>
         <div class="menu-control-row menu-view-footer">
           <div class="fmt-group">
             <button type="button" id="fmtRulerToggle" class="fmt-btn fmt-labeled-btn active" aria-pressed="true" title="Show or hide editable page ruler" aria-label="Toggle ruler">
@@ -696,7 +661,7 @@
         </div>
       </div>
 
-      <!-- Dropdown 7: Templates -->
+      <!-- Tab 6: Templates -->
       <div id="ribbonPanelTemplates" class="ribbon-panel ribbon-dropdown ribbon-dropdown-wide" role="menu" aria-labelledby="ribbonTabTemplates" hidden>
         <div class="menu-section-label">Standard Templates</div>
         <button type="button" id="editorTemplateOrder" class="menu-item-btn" data-menu-close="1" title="Load standard office order format (कार्यालय आदेश)" aria-label="Load standard Official Order template">
@@ -1102,8 +1067,8 @@
 
 <div id="printSurface" class="print-surface" aria-hidden="true"></div>
 
-<script src="converter.js?v=116"></script>
-<script src="app.js?v=116"></script>
+<script src="converter.js?v=117"></script>
+<script src="app.js?v=117"></script>
 </body>
 </html>
-<!-- v116 -->
+<!-- v117 -->

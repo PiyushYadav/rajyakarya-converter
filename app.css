@@ -74,6 +74,30 @@
   --ruler-accent: #1d6bb0;
   --ruler-active: #d97706;
   --sel-ghost-bg: rgba(29, 107, 176, 0.28);
+  --w07-qat-bg: linear-gradient(180deg, #e5effd 0%, #c8ddf8 48%, #b6d1f3 52%, #cbe0fa 100%);
+  --w07-qat-border: #99bce8;
+  --w07-qat-cluster-bg: rgba(255, 255, 255, 0.42);
+  --w07-qat-cluster-border: rgba(114, 152, 204, 0.55);
+  --w07-tabs-bg: linear-gradient(180deg, #cfe0f5 0%, #bfdaf7 100%);
+  --w07-ribbon-border: #8db2e3;
+  --w07-tab-text: #15428b;
+  --w07-tab-hover-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 232, 166, 0.65) 100%);
+  --w07-tab-hover-border: #d4a64a;
+  --w07-tab-active-bg: linear-gradient(180deg, #ffffff 0%, #f4f9ff 45%, #e3eefc 100%);
+  --w07-tab-active-border: #8db2e3;
+  --w07-btn-hover-bg: linear-gradient(180deg, #fff7dd 0%, #ffe59c 50%, #ffd56b 52%, #ffebb3 100%);
+  --w07-btn-hover-border: #d8a944;
+  --w07-btn-active-bg: linear-gradient(180deg, #ffdf8c 0%, #ffc44d 50%, #f5ae2f 52%, #ffd778 100%);
+  --w07-btn-active-border: #b87e1b;
+  --w07-panel-bg: linear-gradient(180deg, #f3f8fe 0%, #e4effb 100%);
+  --w07-panel-border: #8db2e3;
+  --w07-group-bg: rgba(255, 255, 255, 0.72);
+  --w07-table-ctx-bg: linear-gradient(180deg, rgba(255, 238, 179, 0.85) 0%, rgba(255, 214, 117, 0.55) 100%);
+  --w07-table-ctx-bar: #e0991f;
+  --w07-done-bg: linear-gradient(180deg, #3c88d8 0%, #1d64b5 50%, #15539c 52%, #2471c6 100%);
+  --w07-done-border: #124584;
+  --w07-orb-bg: radial-gradient(circle at 34% 28%, #ffffff 0%, #cde3fd 28%, #4d8fd6 62%, #1d579f 100%);
+  --w07-orb-border: #255ca1;
   color-scheme: light;
 }
 
@@ -144,6 +168,30 @@ html[data-theme="dark"] {
   --ruler-accent: #60a5fa;
   --ruler-active: #f59e0b;
   --sel-ghost-bg: rgba(96, 165, 250, 0.34);
+  --w07-qat-bg: linear-gradient(180deg, #1b3559 0%, #142a48 48%, #0f233e 52%, #162e4e 100%);
+  --w07-qat-border: #2b4c7a;
+  --w07-qat-cluster-bg: rgba(10, 22, 39, 0.42);
+  --w07-qat-cluster-border: rgba(114, 164, 228, 0.30);
+  --w07-tabs-bg: linear-gradient(180deg, #162c4c 0%, #122540 100%);
+  --w07-ribbon-border: #2d5182;
+  --w07-tab-text: #d7e8ff;
+  --w07-tab-hover-bg: linear-gradient(180deg, rgba(64, 114, 184, 0.45) 0%, rgba(217, 165, 65, 0.25) 100%);
+  --w07-tab-hover-border: #c5953c;
+  --w07-tab-active-bg: linear-gradient(180deg, #274877 0%, #1e3a62 55%, #193154 100%);
+  --w07-tab-active-border: #5990d6;
+  --w07-btn-hover-bg: linear-gradient(180deg, rgba(255, 222, 130, 0.22) 0%, rgba(238, 182, 72, 0.26) 100%);
+  --w07-btn-hover-border: #c9973b;
+  --w07-btn-active-bg: linear-gradient(180deg, rgba(255, 212, 102, 0.34) 0%, rgba(224, 155, 38, 0.38) 100%);
+  --w07-btn-active-border: #e6ac40;
+  --w07-panel-bg: linear-gradient(180deg, #172b47 0%, #12233b 100%);
+  --w07-panel-border: #386299;
+  --w07-group-bg: rgba(11, 22, 38, 0.56);
+  --w07-table-ctx-bg: linear-gradient(180deg, rgba(235, 179, 64, 0.28) 0%, rgba(196, 136, 30, 0.16) 100%);
+  --w07-table-ctx-bar: #f0b13b;
+  --w07-done-bg: linear-gradient(180deg, #2f7ac7 0%, #1e60a8 50%, #174f8d 52%, #236bb8 100%);
+  --w07-done-border: #4e94df;
+  --w07-orb-bg: radial-gradient(circle at 34% 28%, #dcecff 0%, #6ba6e8 30%, #2b64ad 65%, #163b6f 100%);
+  --w07-orb-border: #6aa4e8;
   color-scheme: dark;
 }
 
@@ -1455,14 +1503,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   min-width: 0;
 }
 
-.qat-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--border);
-  margin: 0 2px;
-  flex-shrink: 0;
-}
-
 .qat-btn {
   width: 30px;
   height: 28px;
@@ -1486,47 +1526,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .qat-btn .ic {
   width: 15.5px;
   height: 15.5px;
-}
-
-.qat-btn.icon-copy-btn .ic-check {
-  display: none;
-}
-
-.qat-btn.icon-copy-btn.copied,
-.qat-btn.icon-copy-btn.copied:hover {
-  background: var(--copied-bg);
-  color: #ffffff;
-}
-
-.qat-btn.icon-copy-btn.copied .ic-copy {
-  display: none;
-}
-
-.qat-btn.icon-copy-btn.copied .ic-check {
-  display: block;
-}
-
-.qat-mode-pill {
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-}
-
-.qat-mode-pill:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.qat-mode-pill[aria-pressed="true"] {
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-  border-color: var(--primary-soft-border);
 }
 
 .ribbon-tabs-row {
@@ -2126,71 +2125,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
   border: 1px solid var(--divider);
 }
 
-@media (max-width: 460px) {
-  .editor-qat-row {
-    padding: 4px 6px;
-  }
-
-  .editor-qat-inner {
-    gap: 4px;
-  }
-
-  .qat-left {
-    gap: 1px;
-  }
-
-  .qat-right {
-    gap: 4px;
-  }
-
-  .qat-sep {
-    margin: 0 1px;
-  }
-
-  .qat-btn,
-  .editor-cancel-btn {
-    width: 26px;
-    height: 26px;
-  }
-
-  .qat-btn .ic,
-  .editor-cancel-btn .ic {
-    width: 14.5px;
-    height: 14.5px;
-  }
-
-  .qat-mode-pill {
-    height: 25px;
-    padding: 0 7px;
-    font-size: 10.5px;
-  }
-
-  .editor-done-btn {
-    height: 25px;
-    padding: 0 9px;
-    font-size: 11.5px;
-  }
-
-  .ribbon-tabs-row {
-    padding: 2px 5px;
-  }
-
-  .ribbon-tabs-inner {
-    gap: 2px;
-  }
-
-  .ribbon-tab-list {
-    gap: 1px;
-    margin-left: 0;
-  }
-
-  .ribbon-tab {
-    padding: 0 5.5px;
-    font-size: 11.5px;
-    height: 26px;
-  }
-}
-
 /* Table dropdown insert dimension row */
 .tbl-dim-row {
   width: 100%;
@@ -2225,35 +2159,6 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 .tbl-insert-cta:hover:not(:disabled) {
   background: var(--primary-hover);
   color: #ffffff;
-}
-
-@media (max-width: 375px) {
-  .qat-btn,
-  .editor-cancel-btn {
-    width: 24px;
-    height: 25px;
-  }
-
-  .qat-btn .ic,
-  .editor-cancel-btn .ic {
-    width: 13.5px;
-    height: 13.5px;
-  }
-
-  .qat-mode-pill {
-    padding: 0 6px;
-    font-size: 10px;
-  }
-
-  .editor-done-btn {
-    padding: 0 8px;
-    font-size: 11px;
-  }
-
-  .ribbon-tab {
-    padding: 0 3.5px;
-    font-size: 10.5px;
-  }
 }
 
 /* Collapsible Find & Replace bar inside Fullscreen Editor */
@@ -5164,41 +5069,17 @@ html.printing-pdf #printSurface.legacy-font {
   user-select: none;
   -webkit-user-select: none;
 }
-/* Format Painter & Responsive Template/Ribbon Bounds Safeguards (v99) */
-.ribbon-tab .tab-short {
-  display: none;
-}
-
-.qat-painter-btn.active,
-.qat-painter-btn[aria-pressed="true"] {
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-  box-shadow: inset 0 0 0 1px var(--primary-soft-border);
-}
-
-.qat-painter-btn.painter-locked {
-  background: var(--primary);
-  color: #ffffff;
-  box-shadow: 0 0 0 2px var(--focus-glow);
-}
-
-.qat-painter-btn.painter-locked:hover:not(:disabled) {
-  background: var(--primary-hover);
-  color: #ffffff;
-}
-
-.qat-btn.qat-clear-cells-btn:not(:disabled) {
-  color: var(--danger-text);
-}
-
-.qat-btn.qat-clear-cells-btn:hover:not(:disabled) {
-  background: var(--danger-hover);
-  color: var(--danger-text);
-}
-
+/* Format Painter & Narrow Main Workspace Safeguards */
 #editorMenuFormatPainter[aria-pressed="true"] {
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
+  background: var(--w07-btn-active-bg);
+  color: var(--w07-tab-text);
+  border: 1px solid var(--w07-btn-active-border);
+}
+
+#editorMenuFormatPainter.painter-locked {
+  background: var(--w07-btn-active-bg);
+  color: var(--w07-tab-text);
+  box-shadow: inset 0 0 0 1px var(--w07-btn-active-border);
 }
 
 .full-editor.format-painter-active {
@@ -5210,70 +5091,7 @@ html.printing-pdf #printSurface.legacy-font {
   cursor: copy;
 }
 
-@media (max-width: 460px) {
-  .ribbon-tab .tab-full {
-    display: none;
-  }
-
-  .ribbon-tab .tab-short {
-    display: inline;
-  }
-
-  .ribbon-tab-list {
-    justify-content: space-between;
-    gap: 1px;
-  }
-
-  .ribbon-tab {
-    padding: 0 5px;
-    font-size: 11px;
-    height: 26px;
-  }
-
-  .qat-btn,
-  .editor-cancel-btn {
-    width: 24px;
-    height: 25px;
-  }
-
-  .qat-mode-pill {
-    padding: 0 6px;
-    font-size: 10px;
-  }
-}
-
 @media (max-width: 380px) {
-  .ribbon-tabs-row {
-    padding: 2px 4px;
-  }
-
-  .ribbon-tab {
-    padding: 0 3.5px;
-    font-size: 10.5px;
-  }
-
-  .qat-btn,
-  .editor-cancel-btn {
-    width: 22px;
-    height: 24px;
-  }
-
-  .qat-btn .ic,
-  .editor-cancel-btn .ic {
-    width: 13px;
-    height: 13px;
-  }
-
-  .qat-mode-pill {
-    padding: 0 5px;
-    font-size: 9.5px;
-  }
-
-  .editor-done-btn {
-    padding: 0 7px;
-    font-size: 10.5px;
-  }
-
   .segmented .cmd-btn,
   #recentBtn,
   #saveDraftBtn,
@@ -5294,27 +5112,6 @@ html.printing-pdf #printSurface.legacy-font {
 }
 
 @media (max-width: 340px) {
-  .qat-left {
-    gap: 0;
-  }
-
-  .qat-btn,
-  .editor-cancel-btn {
-    width: 20px;
-    height: 24px;
-  }
-
-  .qat-btn .ic,
-  .editor-cancel-btn .ic {
-    width: 12.5px;
-    height: 12.5px;
-  }
-
-  .ribbon-tab {
-    padding: 0 2.5px;
-    font-size: 10px;
-  }
-
   .segmented .cmd-btn,
   #recentBtn,
   #saveDraftBtn,
@@ -5789,7 +5586,346 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 9px;
   }
 }
-/* v116 */
+/* =========================================================================
+   MS Word 2007 Blue Ribbon, Office Orb & Spacious Anti-Mis-Tap QAT (v117)
+   ========================================================================= */
+.editor-header.word2007-ribbon {
+  background: var(--w07-tabs-bg);
+  border-bottom: 1px solid var(--w07-ribbon-border);
+  box-shadow: 0 2px 6px rgba(21, 66, 139, 0.12);
+}
+
+.word2007-ribbon .editor-qat-row {
+  background: var(--w07-qat-bg);
+  border-bottom: 1px solid var(--w07-qat-border);
+  padding: 5px 12px;
+}
+
+.word2007-ribbon .editor-qat-inner {
+  height: 38px;
+  gap: 10px;
+}
+
+.word2007-ribbon .qat-left {
+  gap: 8px;
+}
+
+.word2007-ribbon .qat-right {
+  gap: 8px;
+}
+
+/* Circular Glossy MS Office 2007 Orb Button */
+.word2007-ribbon .office-orb-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--w07-orb-bg);
+  border: 1.5px solid var(--w07-orb-border);
+  box-shadow: inset 0 1.5px 2px rgba(255, 255, 255, 0.78), 0 1px 3px rgba(15, 45, 92, 0.30);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.word2007-ribbon .office-orb-btn:hover,
+.word2007-ribbon .office-orb-btn:hover:not(.active),
+.word2007-ribbon .office-orb-btn.active {
+  background: var(--w07-orb-bg);
+  border-color: var(--w07-btn-active-border);
+  box-shadow: inset 0 1.5px 2px rgba(255, 255, 255, 0.9), 0 0 0 2.5px rgba(249, 190, 45, 0.55);
+}
+
+.office-orb-ic {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+/* Spacious Quick Access Toolbar Cluster (Zero Mis-Taps) */
+.qat-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--w07-qat-cluster-bg);
+  border: 1px solid var(--w07-qat-cluster-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.word2007-ribbon .qat-btn {
+  width: 36px;
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .qat-btn .ic {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2;
+}
+
+.word2007-ribbon .qat-btn:hover:not(:disabled) {
+  background: var(--w07-btn-hover-bg);
+  border-color: var(--w07-btn-hover-border);
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .qat-btn[aria-expanded="true"] {
+  background: var(--w07-btn-active-bg);
+  border-color: var(--w07-btn-active-border);
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .editor-cancel-btn {
+  width: 36px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--w07-qat-cluster-bg);
+  border: 1px solid var(--w07-qat-cluster-border);
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .editor-cancel-btn .ic {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.1;
+}
+
+.word2007-ribbon .editor-cancel-btn:hover {
+  background: var(--danger-hover);
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+
+.word2007-ribbon .editor-done-btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--w07-done-bg);
+  border: 1px solid var(--w07-done-border);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 1px 2px rgba(15, 45, 92, 0.22);
+}
+
+.word2007-ribbon .editor-done-btn:hover {
+  filter: brightness(1.06);
+}
+
+/* Classic MS Word 2007 Folder Tabs Row */
+.word2007-ribbon .ribbon-tabs-row {
+  background: var(--w07-tabs-bg);
+  padding: 4px 12px 0;
+}
+
+.word2007-ribbon .ribbon-tabs-inner {
+  height: 32px;
+  align-items: flex-end;
+}
+
+.word2007-ribbon .ribbon-tab-list {
+  gap: 3px;
+  margin-left: 0;
+  align-items: flex-end;
+}
+
+.word2007-ribbon .ribbon-tab-list .ribbon-tab {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 6px 6px 0 0;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--w07-tab-text);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.005em;
+}
+
+.word2007-ribbon .ribbon-tab-list .ribbon-tab:hover:not(.active) {
+  background: var(--w07-tab-hover-bg);
+  border-color: var(--w07-tab-hover-border);
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .ribbon-tab-list .ribbon-tab.active {
+  background: var(--w07-tab-active-bg);
+  border-color: var(--w07-tab-active-border);
+  color: var(--w07-tab-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* Contextual Word 2007 Table Tools Accent when inside a table */
+.word2007-ribbon .ribbon-tab.tab-contextual {
+  background: var(--w07-table-ctx-bg);
+  box-shadow: inset 0 2.5px 0 var(--w07-table-ctx-bar);
+}
+
+.word2007-ribbon .ribbon-tab.tab-contextual.active {
+  background: var(--w07-tab-active-bg);
+  box-shadow: inset 0 2.5px 0 var(--w07-table-ctx-bar);
+}
+
+/* Word 2007 Blue Dropdown Panels & Gold Active Controls */
+.word2007-ribbon .ribbon-panel.ribbon-dropdown {
+  background: var(--w07-panel-bg);
+  border: 1px solid var(--w07-panel-border);
+  border-radius: 0 10px 10px 10px;
+  top: calc(100% + 1px);
+  box-shadow: 0 14px 32px rgba(15, 45, 92, 0.28), 0 2px 8px rgba(15, 45, 92, 0.14);
+}
+
+.word2007-ribbon .menu-section-label {
+  color: var(--w07-tab-text);
+  opacity: 0.82;
+}
+
+.word2007-ribbon .fmt-group,
+.word2007-ribbon .margin-input-pill {
+  background: var(--w07-group-bg);
+  border-color: var(--w07-panel-border);
+}
+
+.word2007-ribbon .fmt-btn {
+  min-width: 32px;
+  height: 32px;
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .fmt-btn:hover:not(:disabled) {
+  background: var(--w07-btn-hover-bg);
+  border-color: var(--w07-btn-hover-border);
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .fmt-btn.active,
+.word2007-ribbon .fmt-btn[aria-pressed="true"] {
+  background: var(--w07-btn-active-bg);
+  border-color: var(--w07-btn-active-border);
+  color: var(--w07-tab-text);
+}
+
+.word2007-ribbon .menu-item-btn {
+  min-height: 36px;
+}
+
+.word2007-ribbon .menu-item-btn:hover:not(:disabled) {
+  background: var(--w07-btn-hover-bg);
+}
+
+.word2007-ribbon .menu-item-btn.danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+  color: var(--danger-text);
+}
+
+/* Word 2007 Blue Bottom Status Bar inside Editor */
+.editor-shell .editor-controls {
+  background: var(--w07-tabs-bg);
+  border-top: 1px solid var(--w07-ribbon-border);
+}
+
+.editor-shell .editor-status-left strong {
+  color: var(--w07-tab-text);
+}
+
+.editor-shell .editor-count {
+  color: var(--w07-tab-text);
+  opacity: 0.78;
+}
+
+@media (min-width: 900px) {
+  .word2007-ribbon .editor-qat-row {
+    padding: 5px 20px;
+  }
+
+  .word2007-ribbon .ribbon-tabs-row {
+    padding: 4px 20px 0;
+  }
+}
+
+/* Clean, Spacious Mobile Layout for 5-Button QAT + 6-Tab Ribbon */
+@media (max-width: 640px) {
+  .word2007-ribbon .editor-qat-row {
+    padding: 5px 8px;
+  }
+
+  .word2007-ribbon .ribbon-tabs-row {
+    padding: 3px 6px 0;
+  }
+
+  .word2007-ribbon .ribbon-tab-list {
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .word2007-ribbon .ribbon-tab-list .ribbon-tab {
+    flex: 1 1 auto;
+    padding: 0 6px;
+    font-size: 12.5px;
+    height: 30px;
+  }
+}
+
+@media (max-width: 420px) {
+  .word2007-ribbon .editor-qat-inner {
+    height: 36px;
+    gap: 6px;
+  }
+
+  .word2007-ribbon .qat-left,
+  .word2007-ribbon .qat-right {
+    gap: 6px;
+  }
+
+  .office-orb-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .qat-cluster {
+    gap: 3px;
+    padding: 2px 4px;
+  }
+
+  .word2007-ribbon .qat-btn,
+  .word2007-ribbon .editor-cancel-btn {
+    width: 34px;
+    height: 32px;
+  }
+
+  .word2007-ribbon .editor-done-btn {
+    height: 32px;
+    padding: 0 13px;
+    font-size: 12.5px;
+  }
+
+  .word2007-ribbon .ribbon-tab-list .ribbon-tab {
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 350px) {
+  .word2007-ribbon .qat-btn,
+  .word2007-ribbon .editor-cancel-btn {
+    width: 31px;
+    height: 31px;
+  }
+
+  .word2007-ribbon .ribbon-tab-list .ribbon-tab {
+    padding: 0 3px;
+    font-size: 11px;
+  }
+}
+/* v117 */
+
 
 
 
