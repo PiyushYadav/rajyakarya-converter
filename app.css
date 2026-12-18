@@ -1695,6 +1695,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   width: 236px;
   max-width: calc(100vw - 16px);
   max-height: calc(var(--app-height, 100dvh) - 108px);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--surface);
@@ -1709,7 +1710,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
 }
 
 .ribbon-panel.ribbon-dropdown.ribbon-dropdown-wide {
-  width: 272px;
+  width: 282px;
 }
 
 .ribbon-panel[hidden] {
@@ -1810,32 +1811,41 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   min-width: 0;
 }
 
-.menu-inputs-grid {
+.menu-inputs-grid,
+.margin-inputs-row.menu-inputs-grid {
   width: 100%;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
 }
 
 .menu-inputs-grid .margin-input-pill {
   width: 100%;
+  min-width: 0;
   justify-content: space-between;
   padding: 0 6px 0 8px;
+  overflow: hidden;
 }
 
 .menu-inputs-grid .margin-input-pill input {
-  width: 48px;
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
   text-align: right;
 }
 
-.menu-flex-pill {
+.margin-input-pill.menu-flex-pill {
   flex: 1 1 0;
   min-width: 0;
   justify-content: space-between;
+  overflow: hidden;
 }
 
-.menu-flex-pill input {
-  width: 40px;
+.margin-input-pill.menu-flex-pill input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
   text-align: right;
 }
 
@@ -1994,10 +2004,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
 }
 
 .margin-inputs-row {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
   flex-wrap: nowrap;
+  width: 100%;
+  min-width: 0;
 }
 
 .margin-input-pill {
@@ -2005,6 +2017,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   align-items: center;
   gap: 4px;
   height: 30px;
+  min-width: 0;
   padding: 0 6px 0 7px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -2012,6 +2025,10 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   font-size: 11px;
   font-weight: 700;
   color: var(--muted);
+}
+
+.margin-input-pill > span {
+  flex-shrink: 0;
 }
 
 .margin-input-pill.active-pos-pill span {
@@ -2221,15 +2238,18 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   gap: 5px;
 }
 
-.tbl-dim-pill {
+.margin-input-pill.tbl-dim-pill {
   flex: 1 1 0;
   min-width: 0;
   justify-content: space-between;
   padding: 0 5px 0 7px;
+  overflow: hidden;
 }
 
-.tbl-dim-pill input {
-  width: 32px;
+.margin-input-pill.tbl-dim-pill input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
   text-align: right;
 }
 
@@ -6236,7 +6256,7 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 11px;
   }
 }
-/* v121 */
+/* v122 */
 
 
 
