@@ -19013,20 +19013,44 @@ function enableTabAsSpaces(textarea) {
 }
 
 // Desktop Mode: Fast double-spacebar hit inserts Hindi full stop "।" (Unicode) or "A" (DevLys 010)
-const DESKTOP_DOUBLE_SPACE_MS = 380;
-const desktopDoubleSpaceState = { targetId: null, ts: 0, spaceOffset: -1 };
+const DESKTOP_DOUBLE_SPACE_MS = 550;
+const DESKTOP_MODIFIER_KEYS = new Set(["Shift", "CapsLock", "NumLock", "ScrollLock"]);
+const desktopDoubleSpaceState = {
+  targetId: null,
+  ts: 0,
+  spaceOffset: -1,
+  lastSpaceKeyTs: 0,
+  lastSpaceKeyTargetId: null
+};
 
-function resetDesktopDoubleSpace() {
+function isDesktopDoubleSpaceAllowed() {
+  if (!window.matchMedia) return true;
+  const primaryCoarse = window.matchMedia("(pointer: coarse)").matches;
+  const hasFinePointer = window.matchMedia("(any-pointer: fine)").matches;
+  // Disable on touch-only mobile/tablet devices; allow desktops and touchscreen laptops with mouse/trackpad
+  if (primaryCoarse && !hasFinePointer) return false;
+  return true;
+}
+
+function resetDesktopDoubleSpace(clearKeyTrack = false) {
   desktopDoubleSpaceState.targetId = null;
   desktopDoubleSpaceState.ts = 0;
   desktopDoubleSpaceState.spaceOffset = -1;
+  if (clearKeyTrack) {
+    desktopDoubleSpaceState.lastSpaceKeyTs = 0;
+    desktopDoubleSpaceState.lastSpaceKeyTargetId = null;
+  }
+}
+
+function isSpaceChar(ch) {
+  return ch === " " || ch === "\u00A0";
 }
 
 function canInsertHindiFullStopAfter(ch, isLegacy) {
   if (!ch || ch.length !== 1) return false;
-  if (/[\s ​]/.test(ch)) return false;
-  if (isLegacy) {
-    // In DevLys 010, A is '।', % is ':', '-' is hyphen/rule; most other ASCII symbols are Hindi letters/matras
+  if (/[\s\u00A0\u200B]/.test(ch)) return false;
+  if (isLegacy && !HAS_DEVANAGARI_RE.test(ch)) {
+    // In DevLys 010, A is '।', % is ':', '-' is dot/hyphen; most other ASCII symbols are Hindi letters/matras
     if (ch === "A" || ch === "।" || ch === "॥" || ch === "%" || ch === "-" || ch === "–" || ch === "—" || ch === "(") {
       return false;
     }
@@ -19038,123 +19062,236 @@ function canInsertHindiFullStopAfter(ch, isLegacy) {
   return true;
 }
 
+function readTargetTextAndCaret(el) {
+  const isFullEd = el.id === "fullEditor";
+  const isLegacy = isFullEd ? (activeField === "legacy_text") : (el.id === "legacy_text");
+  if (isFullEd) {
+    const offs = getEditorSelectionOffsets();
+    if (!offs.inEditor) return null;
+    return { isFullEd: true, isLegacy, text: getEditorText(), selStart: offs.start, selEnd: offs.end };
+  }
+  const text = el.value;
+  return {
+    isFullEd: false,
+    isLegacy,
+    text,
+    selStart: el.selectionStart ?? text.length,
+    selEnd: el.selectionEnd ?? text.length
+  };
+}
+
+function applyDesktopDoubleSpaceFullStop(el, replaceStart, replaceEnd, prevWordChar) {
+  const isFullEd = el.id === "fullEditor";
+  const isLegacy = isFullEd ? (activeField === "legacy_text") : (el.id === "legacy_text");
+  const useLegacyDanda = isLegacy && !HAS_DEVANAGARI_RE.test(prevWordChar || "");
+  const replacement = useLegacyDanda ? "A " : "। ";
+
+  resetDesktopDoubleSpace(true);
+
+  if (isFullEd) {
+    editorHistory.flush(() => captureEditorState());
+    const prevVal = getEditorText();
+    const predictedNextVal = prevVal.slice(0, replaceStart) + replacement + prevVal.slice(replaceEnd);
+    isProgrammaticEdit = true;
+    try {
+      if (activeField === "legacy_text" && editorLatinSpans.length) {
+        editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevVal, predictedNextVal, replaceStart, replaceEnd);
+      }
+      replaceEditorRange(replaceStart, replaceEnd, replacement, "end");
+      syncKnownEditorState();
+      editorCount();
+      if (activeTableCellRef) scheduleTableHandlesSync();
+      scheduleEditorRulerSync(false);
+      scheduleEditorCaretVisible({ center: false });
+      if (isEditorFindOpen()) updateEditorFindMatches(false);
+    } finally {
+      isProgrammaticEdit = false;
+    }
+    commitEditorSnapshot();
+    scheduleEditorAutoSave();
+    return;
+  }
+
+  mainHistory.flush();
+  const prevVal = el.value;
+  const beforeSnap = {
+    value: prevVal,
+    latinSpans: isLegacy ? normalizeLatinSpans(legacyLatinSpans, prevVal.length) : null,
+    selStart: el.selectionStart ?? prevVal.length,
+    selEnd: el.selectionEnd ?? prevVal.length
+  };
+  isProgrammaticEdit = true;
+  try {
+    el.setRangeText(replacement, replaceStart, replaceEnd, "end");
+    draftNeedsFreshStart = false;
+    savedFieldRichDocs[el.id] = null;
+    if (autoConvertEnabled) savedFieldRichDocs[otherPaneId(el.id)] = null;
+    if (isLegacy) {
+      legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, beforeSnap.value, el.value, replaceStart, replaceEnd);
+    }
+    lastQuickViewInputTs = Date.now();
+    lastManualScrollTs = 0;
+    syncKnownFieldState(el.id);
+    updateCount({ syncQuickView: false });
+    scheduleSaveDraft();
+    if (autoConvertEnabled) {
+      scheduleAutoConvert(el.id);
+    } else {
+      markPanesUnsynced(el.id);
+    }
+  } finally {
+    isProgrammaticEdit = false;
+  }
+  commitFieldEdit(el.id, beforeSnap, {
+    value: el.value,
+    latinSpans: isLegacy ? normalizeLatinSpans(legacyLatinSpans, el.value.length) : null,
+    selStart: el.selectionStart ?? el.value.length,
+    selEnd: el.selectionEnd ?? el.value.length
+  });
+}
+
 function enableDesktopDoubleSpaceFullStop(el) {
   if (!el) return;
-  el.addEventListener("blur", resetDesktopDoubleSpace);
-  el.addEventListener("mousedown", resetDesktopDoubleSpace);
+  el.addEventListener("blur", () => resetDesktopDoubleSpace(true));
+  el.addEventListener("mousedown", () => resetDesktopDoubleSpace(true));
+
+  // Layer 1: Direct non-IME Spacebar interception (instant, zero flicker)
   el.addEventListener("keydown", function (event) {
-    // Desktop mode only (non-touch fine-pointer environments)
-    if (isTouchDevice()) return;
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
-      resetDesktopDoubleSpace();
-      return;
-    }
-    const isSpaceKey = event.key === " " || event.code === "Space";
-    if (!isSpaceKey || event.repeat) {
-      resetDesktopDoubleSpace();
+    if (!isDesktopDoubleSpaceAllowed()) return;
+    if (event.defaultPrevented) return;
+    if (DESKTOP_MODIFIER_KEYS.has(event.key)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      resetDesktopDoubleSpace(true);
       return;
     }
 
-    const isFullEd = this.id === "fullEditor";
-    const isLegacy = isFullEd ? (activeField === "legacy_text") : (this.id === "legacy_text");
-    const offs = isFullEd ? getEditorSelectionOffsets() : null;
-    if (isFullEd && !offs.inEditor) {
-      resetDesktopDoubleSpace();
-      return;
-    }
-    const text = isFullEd ? getEditorText() : this.value;
-    const selStart = isFullEd ? offs.start : (this.selectionStart ?? text.length);
-    const selEnd = isFullEd ? offs.end : (this.selectionEnd ?? text.length);
+    const isSpaceKey = event.key === " " || event.key === "Spacebar" || event.code === "Space" || event.keyCode === 32;
+    const isImeProcess = event.key === "Process" || event.keyCode === 229;
+    const isImeSpace = isImeProcess && (event.code === "Space" || !event.code);
 
-    if (selStart !== selEnd) {
-      resetDesktopDoubleSpace();
+    if (event.repeat) {
+      resetDesktopDoubleSpace(true);
       return;
     }
 
     const now = Date.now();
+    if (isSpaceKey || isImeSpace) {
+      desktopDoubleSpaceState.lastSpaceKeyTs = now;
+      desktopDoubleSpaceState.lastSpaceKeyTargetId = this.id;
+    }
+
+    // Let Windows Hindi IME / Phonetic / Google Input Tools finish composition in compositionend/input
+    if (event.isComposing || isImeProcess) {
+      return;
+    }
+
+    if (!isSpaceKey) {
+      resetDesktopDoubleSpace(true);
+      return;
+    }
+
+    const snap = readTargetTextAndCaret(this);
+    if (!snap || snap.selStart !== snap.selEnd) {
+      resetDesktopDoubleSpace(false);
+      return;
+    }
+
+    const { text, selStart, isLegacy } = snap;
     const isFastSecondSpace =
       desktopDoubleSpaceState.targetId === this.id &&
       desktopDoubleSpaceState.spaceOffset === selStart - 1 &&
       (now - desktopDoubleSpaceState.ts) <= DESKTOP_DOUBLE_SPACE_MS &&
       selStart >= 2 &&
-      (text[selStart - 1] === " " || text[selStart - 1] === " ") &&
+      isSpaceChar(text[selStart - 1]) &&
       canInsertHindiFullStopAfter(text[selStart - 2], isLegacy);
 
     if (isFastSecondSpace) {
       event.preventDefault();
-      resetDesktopDoubleSpace();
-      const replacement = isLegacy ? "A " : "। ";
-
-      if (isFullEd) {
-        editorHistory.flush(() => captureEditorState());
-        const prevVal = text;
-        const predictedNextVal = prevVal.slice(0, selStart - 1) + replacement + prevVal.slice(selStart);
-        isProgrammaticEdit = true;
-        try {
-          if (activeField === "legacy_text" && editorLatinSpans.length) {
-            editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevVal, predictedNextVal, selStart - 1, selStart);
-          }
-          replaceEditorRange(selStart - 1, selStart, replacement, "end");
-          syncKnownEditorState();
-          editorCount();
-          if (activeTableCellRef) scheduleTableHandlesSync();
-          scheduleEditorRulerSync(false);
-          scheduleEditorCaretVisible({ center: false });
-          if (isEditorFindOpen()) updateEditorFindMatches(false);
-        } finally {
-          isProgrammaticEdit = false;
-        }
-        commitEditorSnapshot();
-        scheduleEditorAutoSave();
-      } else {
-        mainHistory.flush();
-        const beforeSnap = {
-          value: text,
-          latinSpans: isLegacy ? normalizeLatinSpans(legacyLatinSpans, text.length) : null,
-          selStart,
-          selEnd
-        };
-        isProgrammaticEdit = true;
-        try {
-          this.setRangeText(replacement, selStart - 1, selStart, "end");
-          draftNeedsFreshStart = false;
-          savedFieldRichDocs[this.id] = null;
-          if (autoConvertEnabled) savedFieldRichDocs[otherPaneId(this.id)] = null;
-          if (isLegacy) {
-            legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, beforeSnap.value, this.value, selStart - 1, selStart);
-          }
-          lastQuickViewInputTs = Date.now();
-          lastManualScrollTs = 0;
-          syncKnownFieldState(this.id);
-          updateCount({ syncQuickView: false });
-          scheduleSaveDraft();
-          if (autoConvertEnabled) {
-            scheduleAutoConvert(this.id);
-          } else {
-            markPanesUnsynced(this.id);
-          }
-        } finally {
-          isProgrammaticEdit = false;
-        }
-        commitFieldEdit(this.id, beforeSnap, {
-          value: this.value,
-          latinSpans: isLegacy ? normalizeLatinSpans(legacyLatinSpans, this.value.length) : null,
-          selStart: this.selectionStart ?? this.value.length,
-          selEnd: this.selectionEnd ?? this.value.length
-        });
-      }
+      applyDesktopDoubleSpaceFullStop(this, selStart - 1, selStart, text[selStart - 2]);
       return;
     }
 
-    // Arm on 1st fast spacebar press right after a valid word character
     if (selStart >= 1 && canInsertHindiFullStopAfter(text[selStart - 1], isLegacy)) {
       desktopDoubleSpaceState.targetId = this.id;
       desktopDoubleSpaceState.ts = now;
       desktopDoubleSpaceState.spaceOffset = selStart;
     } else {
-      resetDesktopDoubleSpace();
+      resetDesktopDoubleSpace(false);
     }
   });
+
+  // Layer 2: IME / compositionend / fallback input handler (handles Windows Indic IME, Phonetic, Google Input Tools)
+  const handlePostSpaceInput = function (event) {
+    if (isProgrammaticEdit || !isDesktopDoubleSpaceAllowed()) return;
+    if (event.type === "input") {
+      if (event.isComposing) return;
+      const itype = event.inputType || "";
+      if (
+        itype.startsWith("delete") ||
+        itype.startsWith("history") ||
+        itype === "insertFromPaste" ||
+        itype === "insertFromDrop" ||
+        itype === "insertParagraph" ||
+        itype === "insertLineBreak"
+      ) {
+        resetDesktopDoubleSpace(true);
+        return;
+      }
+    }
+
+    const snap = readTargetTextAndCaret(this);
+    if (!snap || snap.selStart !== snap.selEnd) {
+      resetDesktopDoubleSpace(false);
+      return;
+    }
+
+    const { text, selStart, isLegacy } = snap;
+    const now = Date.now();
+    const recentSpaceKey =
+      desktopDoubleSpaceState.lastSpaceKeyTargetId === this.id &&
+      (now - desktopDoubleSpaceState.lastSpaceKeyTs) <= DESKTOP_DOUBLE_SPACE_MS;
+    const insertedEndsWithSpace = typeof event.data === "string" && /[ \u00A0]$/.test(event.data);
+
+    // Case A: 2nd fast space was just inserted by an IME (bypassing keydown preventDefault)
+    if (
+      selStart >= 3 &&
+      isSpaceChar(text[selStart - 1]) &&
+      isSpaceChar(text[selStart - 2]) &&
+      canInsertHindiFullStopAfter(text[selStart - 3], isLegacy) &&
+      desktopDoubleSpaceState.targetId === this.id &&
+      desktopDoubleSpaceState.spaceOffset === selStart - 2 &&
+      (now - desktopDoubleSpaceState.ts) <= DESKTOP_DOUBLE_SPACE_MS
+    ) {
+      applyDesktopDoubleSpaceFullStop(this, selStart - 2, selStart, text[selStart - 3]);
+      return;
+    }
+
+    // Case B: 1st space was inserted (e.g., Spacebar committed a Windows Hindi IME word with trailing space)
+    if (
+      selStart >= 2 &&
+      isSpaceChar(text[selStart - 1]) &&
+      canInsertHindiFullStopAfter(text[selStart - 2], isLegacy) &&
+      (event.type === "compositionend" || insertedEndsWithSpace || recentSpaceKey)
+    ) {
+      const alreadyArmedHere =
+        desktopDoubleSpaceState.targetId === this.id &&
+        desktopDoubleSpaceState.spaceOffset === selStart - 1 &&
+        (now - desktopDoubleSpaceState.ts) <= DESKTOP_DOUBLE_SPACE_MS;
+      if (!alreadyArmedHere) {
+        desktopDoubleSpaceState.targetId = this.id;
+        desktopDoubleSpaceState.ts = now;
+        desktopDoubleSpaceState.spaceOffset = selStart - 1;
+      }
+      return;
+    }
+
+    if (event.type === "input") {
+      resetDesktopDoubleSpace(false);
+    }
+  };
+
+  el.addEventListener("input", handlePostSpaceInput);
+  el.addEventListener("compositionend", handlePostSpaceInput);
 }
 
 function applyTheme(theme, save = true) {
@@ -21479,4 +21616,4 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// v124
+// v125
