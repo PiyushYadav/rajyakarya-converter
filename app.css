@@ -1721,6 +1721,7 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .menu-control-row {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1728,15 +1729,25 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied:hover:not(:disabl
 
 .menu-group-full {
   width: 100%;
+  min-width: 0;
+}
+
+.menu-control-row > .menu-group-full {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
 }
 
 .menu-flex-btn {
   flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menu-flex-select {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .menu-inputs-grid {
@@ -5638,9 +5649,10 @@ html.printing-pdf #printSurface.legacy-font {
 }
 
 .office-orb-ic {
-  width: 19px;
-  height: 19px;
+  width: 20px;
+  height: 20px;
   display: block;
+  filter: drop-shadow(0 1px 1px rgba(15, 45, 92, 0.28));
 }
 
 /* Spacious Quick Access Toolbar Cluster (Zero Mis-Taps) */
@@ -5799,6 +5811,32 @@ html.printing-pdf #printSurface.legacy-font {
   color: var(--w07-tab-text);
 }
 
+.word2007-ribbon .fmt-size-select {
+  height: 32px;
+}
+
+.word2007-ribbon .ribbon-preset-btn.menu-flex-btn {
+  padding: 0 5px;
+}
+
+.word2007-ribbon .menu-reset-btn {
+  background: var(--w07-group-bg);
+  border-color: var(--w07-panel-border);
+  flex-shrink: 0;
+}
+
+.word2007-ribbon #fmtClear {
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0;
+}
+
+.word2007-ribbon .tbl-dim-row .menu-reset-btn,
+.word2007-ribbon .margin-inputs-row .menu-reset-btn {
+  height: 30px;
+}
+
 .word2007-ribbon .fmt-btn:hover:not(:disabled) {
   background: var(--w07-btn-hover-bg);
   border-color: var(--w07-btn-hover-border);
@@ -5924,7 +5962,7 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 11px;
   }
 }
-/* v117 */
+/* v119 */
 
 
 
