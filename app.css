@@ -63,9 +63,9 @@
   --toast-action: #7dd3fc;
   --qv-active-line: rgba(29, 107, 176, 0.085);
   --stale-dot: #b45309;
-  --find-hl-bg: rgba(250, 204, 21, 0.36);
-  --find-hl-active-bg: rgba(249, 115, 22, 0.38);
-  --find-hl-active-ring: rgba(217, 119, 6, 0.58);
+  --find-hl-bg: rgba(250, 204, 21, 0.52);
+  --find-hl-active-bg: rgba(249, 115, 22, 0.48);
+  --find-hl-active-ring: rgba(217, 119, 6, 0.88);
   --a4-paper-shadow: 0 2px 12px rgba(15, 39, 68, 0.08), 0 0 0 1px rgba(15, 39, 68, 0.08);
   --ruler-bg: #f1f6fb;
   --ruler-margin-bg: #dde8f4;
@@ -157,9 +157,9 @@ html[data-theme="dark"] {
   --toast-action: #7dd3fc;
   --qv-active-line: rgba(96, 165, 250, 0.14);
   --stale-dot: #fbbf24;
-  --find-hl-bg: rgba(250, 204, 21, 0.34);
-  --find-hl-active-bg: rgba(251, 146, 60, 0.55);
-  --find-hl-active-ring: rgba(251, 146, 60, 0.85);
+  --find-hl-bg: rgba(250, 204, 21, 0.36);
+  --find-hl-active-bg: rgba(251, 146, 60, 0.52);
+  --find-hl-active-ring: rgba(251, 146, 60, 0.92);
   --a4-paper-shadow: 0 4px 18px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(226, 238, 250, 0.14);
   --ruler-bg: #152233;
   --ruler-margin-bg: #0c1522;
@@ -3165,6 +3165,42 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
 .full-editor *::selection {
   background: var(--primary);
   color: #ffffff;
+}
+
+.editor-find-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  overflow: visible;
+}
+
+.editor-find-overlay[hidden] {
+  display: none;
+}
+
+.ed-find-hl {
+  position: absolute;
+  border-radius: 3px;
+  background-color: var(--find-hl-bg);
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+html[data-theme="dark"] .ed-find-hl {
+  mix-blend-mode: normal;
+}
+
+.ed-find-hl.is-active {
+  background-color: var(--find-hl-active-bg);
+  box-shadow: 0 0 0 1.5px var(--find-hl-active-ring);
+  z-index: 1;
+}
+
+@media print {
+  .editor-find-overlay {
+    display: none !important;
+  }
 }
 
 ::highlight(rk-find) {
@@ -6341,8 +6377,4 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 11px;
   }
 }
-/* v123 */
-
-
-
-
+/* v124 */

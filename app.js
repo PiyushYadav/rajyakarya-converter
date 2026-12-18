@@ -5777,6 +5777,12 @@ function editorOffsetToDomPosition(entries, targetOffset) {
   if (!ed || !entries.length) return { node: ed, offset: 0 };
   const totalLen = entries[entries.length - 1].end;
   const off = Math.max(0, Math.min(totalLen, targetOffset));
+  const clampNodeOff = (node, rawOff) => {
+    const maxOff = (node && node.nodeType === 3)
+      ? (node.nodeValue ? node.nodeValue.length : 0)
+      : (node && node.childNodes ? node.childNodes.length : 0);
+    return Math.max(0, Math.min(maxOff, rawOff));
+  };
 
   for (let i = 0; i < entries.length; i++) {
     const b = entries[i];
@@ -5787,25 +5793,25 @@ function editorOffsetToDomPosition(entries, targetOffset) {
       for (let j = 0; j < b.segments.length; j++) {
         const seg = b.segments[j];
         if (off >= seg.start && off <= seg.end) {
-          return { node: seg.node, offset: off - seg.start };
+          return { node: seg.node, offset: clampNodeOff(seg.node, off - seg.start) };
         }
       }
       const lastSeg = b.segments[b.segments.length - 1];
-      return { node: lastSeg.node, offset: lastSeg.text.length };
+      return { node: lastSeg.node, offset: clampNodeOff(lastSeg.node, lastSeg.text.length) };
     }
   }
   const lastB = entries[entries.length - 1];
   if (lastB.segments.length) {
     const lastSeg = lastB.segments[lastB.segments.length - 1];
-    return { node: lastSeg.node, offset: lastSeg.text.length };
+    return { node: lastSeg.node, offset: clampNodeOff(lastSeg.node, lastSeg.text.length) };
   }
   return { node: lastB.el || ed, offset: 0 };
 }
 
-function buildEditorDomRange(start, end) {
+function buildEditorDomRange(start, end, entriesOverride = null) {
   const ed = $("fullEditor");
   if (!ed) return null;
-  const entries = collectEditorBlockEntries();
+  const entries = entriesOverride || collectEditorBlockEntries();
   if (!entries.length) return null;
   const p1 = editorOffsetToDomPosition(entries, start);
   const p2 = editorOffsetToDomPosition(entries, end);
@@ -6025,7 +6031,10 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       const hasNoWrap = tableHasNoWrapCell(it);
       if (hasNoWrap) {
         wrapDiv.classList.add("has-nowrap");
-        wrapDiv.addEventListener("scroll", () => syncTableSelectionHandle(), { passive: true });
+        wrapDiv.addEventListener("scroll", () => {
+          syncTableSelectionHandle();
+          if (isEditorFindOpen() && editorFindMatches.length > 0) renderEditorFindHighlights();
+        }, { passive: true });
       }
       const tbl = document.createElement("table");
       tbl.className = "ed-table";
@@ -12110,6 +12119,9 @@ function setupEditableRulerHandles() {
     editorPageResizeObserver = new ResizeObserver(() => {
       if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
         scheduleEditorRulerSync(false);
+        if (isEditorFindOpen() && editorFindMatches.length > 0) {
+          renderEditorFindHighlights();
+        }
       }
     });
     editorPageResizeObserver.observe($("fullEditor"));
@@ -16482,6 +16494,11 @@ function clearEditorFindMirror() {
 }
 
 function clearEditorFindHighlights() {
+  const ov = $("editorFindOverlay");
+  if (ov) {
+    ov.textContent = "";
+    ov.hidden = true;
+  }
   try {
     if (typeof CSS !== "undefined" && CSS.highlights) {
       CSS.highlights.delete("rk-find");
@@ -16492,29 +16509,99 @@ function clearEditorFindHighlights() {
 
 function renderEditorFindHighlights() {
   const fullEditor = $("fullEditor");
-  if (!fullEditor) return;
-  if (!isEditorFindOpen() || editorFindMatches.length === 0) {
-    clearEditorFindHighlights();
-    return;
-  }
-  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
-    return;
-  }
+  const paper = $("editorPaper");
+  const ov = $("editorFindOverlay");
+  if (!fullEditor || !paper || !ov) return;
+  // Clear CSS.highlights entries so #editorFindOverlay is the single universal highlight layer across all desktop & mobile browsers
   try {
-    const allRanges = [];
-    const activeRanges = [];
-    for (let i = 0; i < editorFindMatches.length; i++) {
-      const m = editorFindMatches[i];
-      const r = buildEditorDomRange(m.start, m.end);
-      if (!r) continue;
-      if (i === editorFindIndex) activeRanges.push(r);
-      else allRanges.push(r);
+    if (typeof CSS !== "undefined" && CSS.highlights) {
+      CSS.highlights.delete("rk-find");
+      CSS.highlights.delete("rk-find-active");
     }
-    if (allRanges.length) CSS.highlights.set("rk-find", new Highlight(...allRanges));
-    else CSS.highlights.delete("rk-find");
-    if (activeRanges.length) CSS.highlights.set("rk-find-active", new Highlight(...activeRanges));
-    else CSS.highlights.delete("rk-find-active");
   } catch (e) {}
+
+  if (!isEditorFindOpen() || editorFindMatches.length === 0) {
+    ov.textContent = "";
+    ov.hidden = true;
+    return;
+  }
+
+  const paperRect = paper.getBoundingClientRect();
+  if (paperRect.width <= 0 || paperRect.height <= 0) return;
+  const originLeft = paperRect.left + (paper.clientLeft || 0);
+  const originTop = paperRect.top + (paper.clientTop || 0);
+
+  const entries = collectEditorBlockEntries();
+  if (!entries.length) {
+    ov.textContent = "";
+    ov.hidden = true;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  const maxRendered = 1500;
+  let renderedCount = 0;
+
+  const appendMatchRects = (m, isActive) => {
+    const r = buildEditorDomRange(m.start, m.end, entries);
+    if (!r) return;
+    let rawRects = null;
+    try {
+      rawRects = r.getClientRects();
+    } catch (e) {
+      rawRects = null;
+    }
+    const rectList = (rawRects && rawRects.length > 0) ? Array.from(rawRects) : [r.getBoundingClientRect()];
+
+    // Clip cleanly if the match sits inside a horizontally scrollable nowrap table
+    let clipRect = null;
+    const startEl = r.startContainer && r.startContainer.nodeType === 3
+      ? r.startContainer.parentElement
+      : r.startContainer;
+    const nowrapWrap = (startEl && startEl.closest) ? startEl.closest(".ed-table-wrap.has-nowrap") : null;
+    if (nowrapWrap) clipRect = nowrapWrap.getBoundingClientRect();
+
+    for (let k = 0; k < rectList.length; k++) {
+      const rc = rectList[k];
+      if (!rc || rc.width < 0.5 || rc.height < 0.5) continue;
+      let left = rc.left;
+      let right = rc.right;
+      let top = rc.top;
+      let bottom = rc.bottom;
+      if (clipRect) {
+        left = Math.max(left, clipRect.left);
+        right = Math.min(right, clipRect.right);
+        top = Math.max(top, clipRect.top);
+        bottom = Math.min(bottom, clipRect.bottom);
+        if (right - left < 1 || bottom - top < 1) continue;
+      }
+      const box = document.createElement("span");
+      box.className = isActive ? "ed-find-hl is-active" : "ed-find-hl";
+      box.style.left = `${(left - originLeft - 1).toFixed(1)}px`;
+      box.style.top = `${(top - originTop).toFixed(1)}px`;
+      box.style.width = `${Math.max(4, (right - left) + 2).toFixed(1)}px`;
+      box.style.height = `${Math.max(12, bottom - top).toFixed(1)}px`;
+      frag.appendChild(box);
+      renderedCount++;
+    }
+  };
+
+  for (let i = 0; i < editorFindMatches.length; i++) {
+    if (i === editorFindIndex) continue;
+    if (renderedCount >= maxRendered) break;
+    appendMatchRects(editorFindMatches[i], false);
+  }
+  if (editorFindIndex >= 0 && editorFindIndex < editorFindMatches.length) {
+    appendMatchRects(editorFindMatches[editorFindIndex], true);
+  }
+
+  ov.textContent = "";
+  if (frag.childNodes.length > 0) {
+    ov.appendChild(frag);
+    ov.hidden = false;
+  } else {
+    ov.hidden = true;
+  }
 }
 
 function scrollEditorToRange(start, end) {
@@ -16803,6 +16890,11 @@ function openEditorFind(showReplace = false) {
   syncAllFindInputStyles();
   updateEditorFindMatches(true);
   editorCount();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      if (isEditorFindOpen() && editorFindMatches.length > 0) renderEditorFindHighlights();
+    });
+  }
 
   const focusEl = (showReplace && findInput.value) ? $("editorReplaceInput") : findInput;
   if (focusEl && !isTouchDevice() && window.innerWidth >= 900) {
@@ -18920,6 +19012,151 @@ function enableTabAsSpaces(textarea) {
   });
 }
 
+// Desktop Mode: Fast double-spacebar hit inserts Hindi full stop "।" (Unicode) or "A" (DevLys 010)
+const DESKTOP_DOUBLE_SPACE_MS = 380;
+const desktopDoubleSpaceState = { targetId: null, ts: 0, spaceOffset: -1 };
+
+function resetDesktopDoubleSpace() {
+  desktopDoubleSpaceState.targetId = null;
+  desktopDoubleSpaceState.ts = 0;
+  desktopDoubleSpaceState.spaceOffset = -1;
+}
+
+function canInsertHindiFullStopAfter(ch, isLegacy) {
+  if (!ch || ch.length !== 1) return false;
+  if (/[\s ​]/.test(ch)) return false;
+  if (isLegacy) {
+    // In DevLys 010, A is '।', % is ':', '-' is hyphen/rule; most other ASCII symbols are Hindi letters/matras
+    if (ch === "A" || ch === "।" || ch === "॥" || ch === "%" || ch === "-" || ch === "–" || ch === "—" || ch === "(") {
+      return false;
+    }
+    return true;
+  }
+  if (/[।॥.,;:!?…\-–—\/\(\[\{'"“‘]/.test(ch)) {
+    return false;
+  }
+  return true;
+}
+
+function enableDesktopDoubleSpaceFullStop(el) {
+  if (!el) return;
+  el.addEventListener("blur", resetDesktopDoubleSpace);
+  el.addEventListener("mousedown", resetDesktopDoubleSpace);
+  el.addEventListener("keydown", function (event) {
+    // Desktop mode only (non-touch fine-pointer environments)
+    if (isTouchDevice()) return;
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+      resetDesktopDoubleSpace();
+      return;
+    }
+    const isSpaceKey = event.key === " " || event.code === "Space";
+    if (!isSpaceKey || event.repeat) {
+      resetDesktopDoubleSpace();
+      return;
+    }
+
+    const isFullEd = this.id === "fullEditor";
+    const isLegacy = isFullEd ? (activeField === "legacy_text") : (this.id === "legacy_text");
+    const offs = isFullEd ? getEditorSelectionOffsets() : null;
+    if (isFullEd && !offs.inEditor) {
+      resetDesktopDoubleSpace();
+      return;
+    }
+    const text = isFullEd ? getEditorText() : this.value;
+    const selStart = isFullEd ? offs.start : (this.selectionStart ?? text.length);
+    const selEnd = isFullEd ? offs.end : (this.selectionEnd ?? text.length);
+
+    if (selStart !== selEnd) {
+      resetDesktopDoubleSpace();
+      return;
+    }
+
+    const now = Date.now();
+    const isFastSecondSpace =
+      desktopDoubleSpaceState.targetId === this.id &&
+      desktopDoubleSpaceState.spaceOffset === selStart - 1 &&
+      (now - desktopDoubleSpaceState.ts) <= DESKTOP_DOUBLE_SPACE_MS &&
+      selStart >= 2 &&
+      (text[selStart - 1] === " " || text[selStart - 1] === " ") &&
+      canInsertHindiFullStopAfter(text[selStart - 2], isLegacy);
+
+    if (isFastSecondSpace) {
+      event.preventDefault();
+      resetDesktopDoubleSpace();
+      const replacement = isLegacy ? "A " : "। ";
+
+      if (isFullEd) {
+        editorHistory.flush(() => captureEditorState());
+        const prevVal = text;
+        const predictedNextVal = prevVal.slice(0, selStart - 1) + replacement + prevVal.slice(selStart);
+        isProgrammaticEdit = true;
+        try {
+          if (activeField === "legacy_text" && editorLatinSpans.length) {
+            editorLatinSpans = shiftLatinSpansForEdit(editorLatinSpans, prevVal, predictedNextVal, selStart - 1, selStart);
+          }
+          replaceEditorRange(selStart - 1, selStart, replacement, "end");
+          syncKnownEditorState();
+          editorCount();
+          if (activeTableCellRef) scheduleTableHandlesSync();
+          scheduleEditorRulerSync(false);
+          scheduleEditorCaretVisible({ center: false });
+          if (isEditorFindOpen()) updateEditorFindMatches(false);
+        } finally {
+          isProgrammaticEdit = false;
+        }
+        commitEditorSnapshot();
+        scheduleEditorAutoSave();
+      } else {
+        mainHistory.flush();
+        const beforeSnap = {
+          value: text,
+          latinSpans: isLegacy ? normalizeLatinSpans(legacyLatinSpans, text.length) : null,
+          selStart,
+          selEnd
+        };
+        isProgrammaticEdit = true;
+        try {
+          this.setRangeText(replacement, selStart - 1, selStart, "end");
+          draftNeedsFreshStart = false;
+          savedFieldRichDocs[this.id] = null;
+          if (autoConvertEnabled) savedFieldRichDocs[otherPaneId(this.id)] = null;
+          if (isLegacy) {
+            legacyLatinSpans = shiftLatinSpansForEdit(legacyLatinSpans, beforeSnap.value, this.value, selStart - 1, selStart);
+          }
+          lastQuickViewInputTs = Date.now();
+          lastManualScrollTs = 0;
+          syncKnownFieldState(this.id);
+          updateCount({ syncQuickView: false });
+          scheduleSaveDraft();
+          if (autoConvertEnabled) {
+            scheduleAutoConvert(this.id);
+          } else {
+            markPanesUnsynced(this.id);
+          }
+        } finally {
+          isProgrammaticEdit = false;
+        }
+        commitFieldEdit(this.id, beforeSnap, {
+          value: this.value,
+          latinSpans: isLegacy ? normalizeLatinSpans(legacyLatinSpans, this.value.length) : null,
+          selStart: this.selectionStart ?? this.value.length,
+          selEnd: this.selectionEnd ?? this.value.length
+        });
+      }
+      return;
+    }
+
+    // Arm on 1st fast spacebar press right after a valid word character
+    if (selStart >= 1 && canInsertHindiFullStopAfter(text[selStart - 1], isLegacy)) {
+      desktopDoubleSpaceState.targetId = this.id;
+      desktopDoubleSpaceState.ts = now;
+      desktopDoubleSpaceState.spaceOffset = selStart;
+    } else {
+      resetDesktopDoubleSpace();
+    }
+  });
+}
+
 function applyTheme(theme, save = true) {
   const dark = theme === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -20783,7 +21020,10 @@ document.addEventListener("DOMContentLoaded", () => {
     })
   );
 
-  ["legacy_text", "unicode_text", "fullEditor"].forEach(id => enableTabAsSpaces($(id)));
+  ["legacy_text", "unicode_text", "fullEditor"].forEach(id => {
+    enableTabAsSpaces($(id));
+    enableDesktopDoubleSpaceFullStop($(id));
+  });
   ["legacy_text", "unicode_text"].forEach(id => {
     const el = $(id);
     el.addEventListener("focus", () => {
@@ -21238,4 +21478,5 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v123
+
+// v124
