@@ -5354,6 +5354,14 @@ function collectEditorBlockEntries() {
       walkTableElement(node);
       return;
     }
+    if (node.classList && node.classList.contains("ed-page")) {
+      curEntry = null;
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        walkNode(c, inheritedStyle, node);
+      }
+      curEntry = null;
+      return;
+    }
     if (node.classList && node.classList.contains("ed-pagebreak")) {
       curEntry = null;
       entries.push({
@@ -5926,6 +5934,15 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
 
   let cellMapIdx = 0;
   let pageNum = 1;
+  const createPageEl = num => {
+    const pg = document.createElement("div");
+    pg.className = "ed-page";
+    pg.dataset.page = String(num);
+    return pg;
+  };
+  let curPageEl = createPageEl(1);
+  frag.appendChild(curPageEl);
+
   for (let ii = 0; ii < items.length; ii++) {
     const it = items[ii];
     if (it.type === "pagebreak") {
@@ -5938,6 +5955,9 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       pbDiv.setAttribute("contenteditable", "false");
       pbDiv.setAttribute("role", "separator");
       pbDiv.setAttribute("aria-label", `Page ${pageNum}`);
+
+      const bar = document.createElement("div");
+      bar.className = "ed-pb-bar";
       const l1 = document.createElement("span");
       l1.className = "ed-pb-line";
       const pill = document.createElement("span");
@@ -5952,11 +5972,48 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       delBtn.textContent = "×";
       const l2 = document.createElement("span");
       l2.className = "ed-pb-line";
-      pbDiv.appendChild(l1);
-      pbDiv.appendChild(pill);
-      pbDiv.appendChild(delBtn);
-      pbDiv.appendChild(l2);
+      bar.appendChild(l1);
+      bar.appendChild(pill);
+      bar.appendChild(delBtn);
+      bar.appendChild(l2);
+      pbDiv.appendChild(bar);
+
+      // Dedicated per-page horizontal ruler directly above Page N
+      const pbRuler = document.createElement("div");
+      pbRuler.className = "ed-pb-ruler editor-ruler";
+      pbRuler.dataset.pageNum = String(pageNum);
+      pbRuler.setAttribute("role", "group");
+      pbRuler.setAttribute("aria-label", `Page ${pageNum} horizontal margin ruler`);
+      const pbRulerSvg = document.createElement("div");
+      pbRulerSvg.className = "ed-pb-ruler-svg";
+      pbRulerSvg.setAttribute("aria-hidden", "true");
+      pbRuler.appendChild(pbRulerSvg);
+
+      const mkHHandle = (side, ariaLabel, titleText) => {
+        const h = document.createElement("div");
+        h.className = `ruler-handle ruler-handle-h ruler-handle-margin ruler-handle-${side}`;
+        h.dataset.marginSide = side;
+        h.dataset.pageIdx = String(pageNum - 1);
+        h.setAttribute("role", "slider");
+        h.setAttribute("tabindex", "0");
+        h.setAttribute("aria-label", ariaLabel);
+        h.setAttribute("aria-valuemin", "0.5");
+        h.setAttribute("aria-valuemax", "7.0");
+        h.setAttribute("aria-valuenow", ptToCmDisplay(editorMargins[side]));
+        h.title = titleText;
+        const barEl = document.createElement("span");
+        barEl.className = "ruler-margin-bar";
+        barEl.setAttribute("aria-hidden", "true");
+        h.appendChild(barEl);
+        return h;
+      };
+      pbRuler.appendChild(mkHHandle("left", `Page ${pageNum} left margin`, "Drag to adjust left page margin"));
+      pbRuler.appendChild(mkHHandle("right", `Page ${pageNum} right margin`, "Drag to adjust right page margin"));
+      pbDiv.appendChild(pbRuler);
+
       frag.appendChild(pbDiv);
+      curPageEl = createPageEl(pageNum);
+      frag.appendChild(curPageEl);
       continue;
     }
     if (it.type === "table") {
@@ -6042,7 +6099,7 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
       handlesEl.setAttribute("contenteditable", "false");
       handlesEl.setAttribute("aria-hidden", "true");
       wrapDiv.appendChild(handlesEl);
-      frag.appendChild(wrapDiv);
+      curPageEl.appendChild(wrapDiv);
       continue;
     }
 
@@ -6078,7 +6135,7 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
         div.appendChild(buildStyledSpanEl(segs[k].text, segs[k].style, segs[k].isLatin));
       }
     }
-    frag.appendChild(div);
+    curPageEl.appendChild(div);
   }
 
   const scroller = getEditorScroller();
@@ -6094,9 +6151,10 @@ function renderEditorRichDoc(doc, isLegacy = (activeField === "legacy_text"), la
     if (scroller.scrollTop !== prevScrollTop) scroller.scrollTop = prevScrollTop;
     if (scroller.scrollLeft !== prevScrollLeft) scroller.scrollLeft = prevScrollLeft;
   }
+  ed.classList.add("ed-paged");
   ed.classList.toggle("is-empty", norm.text.length === 0 && !docHasStructuredItems(norm));
   applyActiveTableCellVisuals();
-  scheduleEditorRulerSync();
+  scheduleEditorRulerSync(true);
   scheduleTableHandlesSync();
 }
 
@@ -8024,19 +8082,33 @@ function handleTableKeydown(event) {
     // Guard against Backspace/Delete outside a table deleting a whole contenteditable="false" table
     if (range.collapsed && (event.key === "Backspace" || event.key === "Delete")) {
       let blk = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer;
-      while (blk && blk.parentElement !== ed) blk = blk.parentElement;
+      while (blk && blk.parentElement && blk.parentElement !== ed && !blk.parentElement.classList.contains("ed-page")) {
+        blk = blk.parentElement;
+      }
       if (blk && blk.classList && blk.classList.contains("ed-p")) {
         const entries = collectEditorBlockEntries();
         const off = domPositionToEditorOffset(entries, range.startContainer, range.startOffset);
         const curEn = entries.find(en => en.el === blk);
         if (curEn) {
-          if (event.key === "Backspace" && off <= curEn.start && blk.previousElementSibling && blk.previousElementSibling.classList.contains("ed-table-wrap")) {
-            event.preventDefault();
-            return true;
+          if (event.key === "Backspace" && off <= curEn.start) {
+            if (blk.previousElementSibling && blk.previousElementSibling.classList.contains("ed-table-wrap")) {
+              event.preventDefault();
+              return true;
+            }
+            if (!blk.previousElementSibling && blk.parentElement && blk.parentElement.classList.contains("ed-page") && blk.parentElement.previousElementSibling && blk.parentElement.previousElementSibling.classList.contains("ed-pagebreak")) {
+              event.preventDefault();
+              return true;
+            }
           }
-          if (event.key === "Delete" && off >= curEn.end && blk.nextElementSibling && blk.nextElementSibling.classList.contains("ed-table-wrap")) {
-            event.preventDefault();
-            return true;
+          if (event.key === "Delete" && off >= curEn.end) {
+            if (blk.nextElementSibling && blk.nextElementSibling.classList.contains("ed-table-wrap")) {
+              event.preventDefault();
+              return true;
+            }
+            if (!blk.nextElementSibling && blk.parentElement && blk.parentElement.classList.contains("ed-page") && blk.parentElement.nextElementSibling && blk.parentElement.nextElementSibling.classList.contains("ed-pagebreak")) {
+              event.preventDefault();
+              return true;
+            }
           }
         }
       }
@@ -8713,10 +8785,14 @@ function jumpToEditorPage(pageIdx, focusCaret = true) {
       animateElementScroll(scroller, 0, { follow: false });
     } else {
       const pbEl = ed.querySelector(`.ed-pagebreak[data-page-num="${idx + 1}"]`);
-      if (pbEl) {
+      const pgEl = ed.querySelector(`.ed-page[data-page="${idx + 1}"]`);
+      const targetEl = pbEl || pgEl;
+      if (targetEl) {
         const scRect = scroller.getBoundingClientRect();
-        const pbRect = pbEl.getBoundingClientRect();
-        const targetTop = Math.max(0, (pbRect.top - scRect.top) + scroller.scrollTop - 32);
+        const tRect = targetEl.getBoundingClientRect();
+        const stickyRuler = (editorShowRuler && editorViewMode !== "mobile") ? $("editorRulerH") : null;
+        const stickyH = (stickyRuler && stickyRuler.offsetHeight) ? stickyRuler.offsetHeight : 0;
+        const targetTop = Math.max(0, (tRect.top - scRect.top) + scroller.scrollTop - stickyH - 6);
         animateElementScroll(scroller, targetTop, { follow: false });
       } else {
         scheduleEditorCaretVisible({ center: false });
@@ -10578,8 +10654,16 @@ function parseRichHtmlToDoc(htmlStr, isLegacy = false) {
       node.classList.contains("ed-tbl-handles") ||
       node.classList.contains("ed-tbl-resize-tip") ||
       node.classList.contains("ed-tbl-sel-handle") ||
-      node.classList.contains("ed-pb-del")
+      node.classList.contains("ed-pb-del") ||
+      node.classList.contains("ed-pb-ruler") ||
+      node.classList.contains("ed-pb-bar")
     )) return;
+    if (node.classList && node.classList.contains("ed-page")) {
+      flushCurBlock();
+      for (let c = node.firstChild; c; c = c.nextSibling) walk(c, inhStyle);
+      flushCurBlock();
+      return;
+    }
     if (node.classList && node.classList.contains("ed-table-wrap")) {
       const innerTbl = node.querySelector("table");
       if (innerTbl) {
@@ -11255,7 +11339,8 @@ function scheduleEditorCaretVisible(options = {}) {
   }
 }
 
-let editorRulerState = { paperW: 0, totalH: 0, ptScale: 1, rulerSize: 22, marginsKey: "" };
+let editorRulerState = { paperW: 0, totalH: 0, ptScale: 1, rulerSize: 22, marginsKey: "", pagesLayoutSig: "" };
+let editorPageResizeObserver = null;
 let editorRulerRaf = null;
 
 function positionRibbonDropdown(tabEl, panelEl) {
@@ -11442,12 +11527,65 @@ function applyEditorMargins(nextMargins, commitHistory = true) {
   }
 }
 
+function getElementTopInPaper(el) {
+  const paper = $("editorPaper");
+  if (!el || !paper) return 0;
+  const pRect = paper.getBoundingClientRect();
+  const eRect = el.getBoundingClientRect();
+  return Math.max(0, eRect.top - pRect.top);
+}
+
+function getEditorPageBoxes() {
+  const paper = $("editorPaper");
+  const ed = $("fullEditor");
+  if (!paper || !ed) return [];
+  const pRect = paper.getBoundingClientRect();
+  const pageEls = Array.from(ed.querySelectorAll(":scope > .ed-page"));
+  if (!pageEls.length) {
+    const paperW = parseFloat(paper.style.getPropertyValue("--a4-paper-w")) || paper.clientWidth || A4_WIDTH_96DPI_PX;
+    const fallbackH = Math.max(Math.round(A4_HEIGHT_PT * (paperW / A4_WIDTH_PT)), paper.offsetHeight || 0);
+    return [{ idx: 0, pageNum: 1, el: ed, top: 0, height: fallbackH, rulerTop: null, rulerHeight: 0, rulerEl: null }];
+  }
+  return pageEls.map((el, idx) => {
+    const r = el.getBoundingClientRect();
+    const top = Math.max(0, r.top - pRect.top);
+    const height = Math.max(40, r.height);
+    const prev = el.previousElementSibling;
+    const pbRuler = (prev && prev.classList && prev.classList.contains("ed-pagebreak"))
+      ? prev.querySelector(".ed-pb-ruler")
+      : null;
+    let rulerTop = null;
+    let rulerHeight = 0;
+    if (pbRuler) {
+      const rr = pbRuler.getBoundingClientRect();
+      if (rr.height > 0) {
+        rulerTop = Math.max(0, rr.top - pRect.top);
+        rulerHeight = rr.height;
+      }
+    }
+    return { idx, pageNum: idx + 1, el, top, height, rulerTop, rulerHeight, rulerEl: pbRuler };
+  });
+}
+
+function findActiveParagraphElement(selStart) {
+  const entries = collectEditorBlockEntries();
+  let best = null;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.kind !== "p") continue;
+    if (selStart >= e.start && selStart <= e.end) return e.el;
+    if (e.start <= selStart) best = e.el;
+  }
+  return best || ($("fullEditor") ? $("fullEditor").querySelector(".ed-p") : null);
+}
+
 function renderEditorRulers(force = false) {
   const rulerHSvg = $("editorRulerHSvg");
   const rulerVSvg = $("editorRulerVSvg");
+  const rulerV = $("editorRulerV");
   const paper = $("editorPaper");
   const frame = $("editorRulerFrame");
-  if (!rulerHSvg || !rulerVSvg || !paper || !frame) return;
+  if (!rulerHSvg || !rulerVSvg || !rulerV || !paper || !frame) return;
   if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) return;
   if (!editorShowRuler || editorViewMode === "mobile") return;
 
@@ -11456,19 +11594,25 @@ function renderEditorRulers(force = false) {
   const paperW = parseFloat(paper.style.getPropertyValue("--a4-paper-w")) || paper.clientWidth || A4_WIDTH_96DPI_PX;
   const ptScale = paperW / A4_WIDTH_PT;
   const pageH = Math.round(A4_HEIGHT_PT * ptScale);
-  const totalH = Math.max(pageH, paper.offsetHeight || pageH);
+  const pageBoxes = getEditorPageBoxes();
+  const lastBox = pageBoxes.length ? pageBoxes[pageBoxes.length - 1] : null;
+  const totalH = Math.max(pageH, paper.offsetHeight || pageH, lastBox ? Math.ceil(lastBox.top + lastBox.height) : pageH);
   const rulerSize = window.innerWidth <= 580 ? 22 : 24;
+  const pagesLayoutSig = pageBoxes
+    .map(b => `${b.pageNum}:${Math.round(b.top)}:${Math.round(b.height)}:${b.rulerTop !== null ? Math.round(b.rulerTop) : -1}`)
+    .join("|");
 
   if (
     !force &&
     Math.abs(editorRulerState.paperW - paperW) < 0.5 &&
     Math.abs(editorRulerState.totalH - totalH) < 2 &&
     editorRulerState.rulerSize === rulerSize &&
-    editorRulerState.marginsKey === mKey
+    editorRulerState.marginsKey === mKey &&
+    editorRulerState.pagesLayoutSig === pagesLayoutSig
   ) {
     return;
   }
-  editorRulerState = { paperW, totalH, ptScale, rulerSize, marginsKey: mKey };
+  editorRulerState = { paperW, totalH, ptScale, rulerSize, marginsKey: mKey, pagesLayoutSig };
 
   const pxPerCm = paperW / A4_WIDTH_CM;
   const leftPx = m.left * ptScale;
@@ -11476,34 +11620,11 @@ function renderEditorRulers(force = false) {
   const topPx = m.top * ptScale;
   const bottomPx = m.bottom * ptScale;
   const rightEdgeX = paperW - rightPx;
-  const firstPageBottomY = Math.max(topPx + 40, pageH - bottomPx);
   const labelStep = pxPerCm < 20 ? 2 : 1;
   const showQuarter = pxPerCm >= 28;
   const fontSz = rulerSize <= 20 ? 7.5 : 8.5;
 
-  // Position interactive handles cleanly on the margin boundaries
-  const hLeft = $("rulerHandleLeft");
-  const hRight = $("rulerHandleRight");
-  const hTop = $("rulerHandleTop");
-  const hBottom = $("rulerHandleBottom");
-  if (hLeft) {
-    hLeft.style.left = leftPx.toFixed(2) + "px";
-    hLeft.setAttribute("aria-valuenow", ptToCmDisplay(m.left));
-  }
-  if (hRight) {
-    hRight.style.left = rightEdgeX.toFixed(2) + "px";
-    hRight.setAttribute("aria-valuenow", ptToCmDisplay(m.right));
-  }
-  if (hTop) {
-    hTop.style.top = topPx.toFixed(2) + "px";
-    hTop.setAttribute("aria-valuenow", ptToCmDisplay(m.top));
-  }
-  if (hBottom) {
-    hBottom.style.top = firstPageBottomY.toFixed(2) + "px";
-    hBottom.setAttribute("aria-valuenow", ptToCmDisplay(m.bottom));
-  }
-
-  // Horizontal Ruler SVG (0..21 cm across A4 width)
+  // Build reusable Horizontal Ruler SVG (0..21 cm across A4 width) for Page 1 AND every subsequent page
   const hParts = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${paperW}" height="${rulerSize}" viewBox="0 0 ${paperW} ${rulerSize}">`,
     `<rect x="0" y="0" width="${leftPx.toFixed(2)}" height="${rulerSize}" fill="var(--ruler-margin-bg)"/>`,
@@ -11529,40 +11650,140 @@ function renderEditorRulers(force = false) {
     }
   }
   hParts.push("</svg>");
-  rulerHSvg.innerHTML = hParts.join("");
+  const hSvgMarkup = hParts.join("");
+  rulerHSvg.innerHTML = hSvgMarkup;
 
-  // Vertical Ruler SVG (29.7 cm per page, repeating dynamically for multi-page documents)
-  const contentH = Math.max(80, (A4_HEIGHT_PT - m.top - m.bottom) * ptScale);
-  const pageCount = Math.max(1, Math.ceil(Math.max(1, totalH - topPx - bottomPx) / contentH));
-  const vParts = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${rulerSize}" height="${totalH}" viewBox="0 0 ${rulerSize} ${totalH}">`,
-    `<rect x="0" y="0" width="${rulerSize}" height="${topPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
-    `<line x1="0" y1="${topPx.toFixed(2)}" x2="${rulerSize}" y2="${topPx.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
-    `<rect x="0" y="${firstPageBottomY.toFixed(2)}" width="${rulerSize}" height="${bottomPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
-    `<line x1="0" y1="${firstPageBottomY.toFixed(2)}" x2="${rulerSize}" y2="${firstPageBottomY.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`
-  ];
-  for (let p = 2; p <= pageCount; p++) {
-    const py = topPx + p * contentH;
-    if (py < totalH - 4) {
-      vParts.push(`<line x1="0" y1="${py.toFixed(2)}" x2="${rulerSize}" y2="${py.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.1" stroke-dasharray="2,2"/>`);
+  // Position Page 1 interactive horizontal margin handles
+  const hLeft = $("rulerHandleLeft");
+  const hRight = $("rulerHandleRight");
+  if (hLeft) {
+    hLeft.style.left = leftPx.toFixed(2) + "px";
+    hLeft.setAttribute("aria-valuenow", ptToCmDisplay(m.left));
+  }
+  if (hRight) {
+    hRight.style.left = rightEdgeX.toFixed(2) + "px";
+    hRight.setAttribute("aria-valuenow", ptToCmDisplay(m.right));
+  }
+
+  // Sync per-page horizontal rulers & handles on Page 2, Page 3, ...
+  for (let i = 1; i < pageBoxes.length; i++) {
+    const rEl = pageBoxes[i].rulerEl;
+    if (!rEl) continue;
+    const svgWrap = rEl.querySelector(".ed-pb-ruler-svg");
+    if (svgWrap) svgWrap.innerHTML = hSvgMarkup;
+    const pLeft = rEl.querySelector('[data-margin-side="left"]');
+    const pRight = rEl.querySelector('[data-margin-side="right"]');
+    if (pLeft) {
+      pLeft.style.left = leftPx.toFixed(2) + "px";
+      pLeft.setAttribute("aria-valuenow", ptToCmDisplay(m.left));
+      bindMarginRulerHandle(pLeft);
+    }
+    if (pRight) {
+      pRight.style.left = rightEdgeX.toFixed(2) + "px";
+      pRight.setAttribute("aria-valuenow", ptToCmDisplay(m.right));
+      bindMarginRulerHandle(pRight);
     }
   }
-  const totalCmV = Math.floor(totalH / pxPerCm);
+
+  // Separate Vertical Ruler SVG for EACH page (restarts at 0 cm per page with clean gaps between sheets)
   const vLabelStep = pxPerCm < 20 ? 2 : 1;
-  for (let cm = 1; cm <= totalCmV; cm++) {
-    const y = cm * pxPerCm;
-    if (y >= totalH - 2) break;
-    const ys = y.toFixed(2);
-    vParts.push(`<line x1="${rulerSize - 6}" y1="${ys}" x2="${rulerSize}" y2="${ys}" stroke="var(--ruler-tick)" stroke-width="0.85" opacity="0.75"/>`);
-    if (cm % vLabelStep === 0 && Math.abs(y - topPx) > 13 && Math.abs(y - firstPageBottomY) > 13) {
-      vParts.push(`<text x="${(rulerSize - 7).toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="end" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
+  const vParts = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${rulerSize}" height="${totalH}" viewBox="0 0 ${rulerSize} ${totalH}">`
+  ];
+
+  // Remove old dynamic vertical handles for Page 2+ before re-syncing
+  rulerV.querySelectorAll(".ed-page-v-handle").forEach(el => el.remove());
+
+  for (let pi = 0; pi < pageBoxes.length; pi++) {
+    const box = pageBoxes[pi];
+    const pTop = box.top;
+    const pBottom = pTop + box.height;
+    const pTopMarginY = pTop + topPx;
+    const pBottomMarginY = Math.max(pTopMarginY + 40, pBottom - bottomPx);
+    const actualBottomBandH = Math.max(0, pBottom - pBottomMarginY);
+
+    // Corner cap beside Page 2+ horizontal ruler (e.g. "P2", "P3")
+    if (pi > 0 && box.rulerTop !== null && box.rulerHeight > 0) {
+      const rTop = box.rulerTop;
+      const rH = box.rulerHeight;
+      const capFont = Math.max(7, fontSz - 0.8);
+      vParts.push(
+        `<rect x="0" y="${rTop.toFixed(2)}" width="${rulerSize}" height="${rH.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
+        `<line x1="0" y1="${rTop.toFixed(2)}" x2="${rulerSize}" y2="${rTop.toFixed(2)}" stroke="var(--ruler-border)" stroke-width="1"/>`,
+        `<line x1="0" y1="${(rTop + rH).toFixed(2)}" x2="${rulerSize}" y2="${(rTop + rH).toFixed(2)}" stroke="var(--ruler-border)" stroke-width="1"/>`,
+        `<line x1="${(rulerSize - 0.5).toFixed(1)}" y1="${rTop.toFixed(2)}" x2="${(rulerSize - 0.5).toFixed(1)}" y2="${(rTop + rH).toFixed(2)}" stroke="var(--ruler-border)" stroke-width="1"/>`,
+        `<text x="${(rulerSize / 2).toFixed(1)}" y="${(rTop + rH / 2 + 2.8).toFixed(1)}" text-anchor="middle" fill="var(--ruler-tick)" font-size="${capFont}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="700">P${box.pageNum}</text>`
+      );
+    }
+
+    // Separate vertical ruler strip for this page
+    vParts.push(
+      `<rect x="0" y="${pTop.toFixed(2)}" width="${rulerSize}" height="${box.height.toFixed(2)}" fill="var(--ruler-bg)"/>`,
+      `<rect x="0" y="${pTop.toFixed(2)}" width="${rulerSize}" height="${topPx.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
+      `<line x1="0" y1="${pTopMarginY.toFixed(2)}" x2="${rulerSize}" y2="${pTopMarginY.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
+      `<rect x="0" y="${pBottomMarginY.toFixed(2)}" width="${rulerSize}" height="${actualBottomBandH.toFixed(2)}" fill="var(--ruler-margin-bg)"/>`,
+      `<line x1="0" y1="${pBottomMarginY.toFixed(2)}" x2="${rulerSize}" y2="${pBottomMarginY.toFixed(2)}" stroke="var(--ruler-accent)" stroke-width="1.2"/>`,
+      `<line x1="${(rulerSize - 0.5).toFixed(1)}" y1="${pTop.toFixed(2)}" x2="${(rulerSize - 0.5).toFixed(1)}" y2="${pBottom.toFixed(2)}" stroke="var(--ruler-border)" stroke-width="1"/>`,
+      `<line x1="0" y1="${(pBottom - 0.5).toFixed(2)}" x2="${rulerSize}" y2="${(pBottom - 0.5).toFixed(2)}" stroke="var(--ruler-border)" stroke-width="1"/>`
+    );
+
+    // Page-local 0..29.7 cm ticks & numbers
+    const pageCmCount = Math.floor(box.height / pxPerCm);
+    for (let cm = 1; cm <= pageCmCount; cm++) {
+      const y = pTop + cm * pxPerCm;
+      if (y >= pBottom - 2) break;
+      const ys = y.toFixed(2);
+      vParts.push(`<line x1="${rulerSize - 6}" y1="${ys}" x2="${rulerSize}" y2="${ys}" stroke="var(--ruler-tick)" stroke-width="0.85" opacity="0.75"/>`);
+      if (cm % vLabelStep === 0 && Math.abs(y - pTopMarginY) > 13 && Math.abs(y - pBottomMarginY) > 13) {
+        vParts.push(`<text x="${(rulerSize - 7).toFixed(1)}" y="${(y + 2.5).toFixed(1)}" text-anchor="end" fill="var(--ruler-tick)" font-size="${fontSz}" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-weight="600">${cm}</text>`);
+      }
+    }
+    for (let cm = 0; cm <= pageCmCount; cm++) {
+      const hy = pTop + (cm + 0.5) * pxPerCm;
+      if (hy >= pBottom - 2) break;
+      vParts.push(`<line x1="${rulerSize - 4}" y1="${hy.toFixed(2)}" x2="${rulerSize}" y2="${hy.toFixed(2)}" stroke="var(--ruler-tick)" stroke-width="0.7" opacity="0.5"/>`);
+    }
+
+    // Position top & bottom interactive handles for this page
+    if (pi === 0) {
+      const hTop = $("rulerHandleTop");
+      const hBottom = $("rulerHandleBottom");
+      if (hTop) {
+        hTop.style.top = pTopMarginY.toFixed(2) + "px";
+        hTop.dataset.pageIdx = "0";
+        hTop.setAttribute("aria-valuenow", ptToCmDisplay(m.top));
+      }
+      if (hBottom) {
+        hBottom.style.top = pBottomMarginY.toFixed(2) + "px";
+        hBottom.dataset.pageIdx = "0";
+        hBottom.setAttribute("aria-valuenow", ptToCmDisplay(m.bottom));
+      }
+    } else {
+      const mkVHandle = (side, yPx, ariaLabel, titleText) => {
+        const h = document.createElement("div");
+        h.className = `ruler-handle ruler-handle-v ruler-handle-margin ruler-handle-${side} ed-page-v-handle`;
+        h.dataset.marginSide = side;
+        h.dataset.pageIdx = String(pi);
+        h.style.top = yPx.toFixed(2) + "px";
+        h.setAttribute("role", "slider");
+        h.setAttribute("tabindex", "0");
+        h.setAttribute("aria-label", ariaLabel);
+        h.setAttribute("aria-valuemin", "0.5");
+        h.setAttribute("aria-valuemax", "7.0");
+        h.setAttribute("aria-valuenow", ptToCmDisplay(m[side]));
+        h.title = titleText;
+        const barEl = document.createElement("span");
+        barEl.className = "ruler-margin-bar";
+        barEl.setAttribute("aria-hidden", "true");
+        h.appendChild(barEl);
+        bindMarginRulerHandle(h);
+        return h;
+      };
+      rulerV.appendChild(mkVHandle("top", pTopMarginY, `Page ${box.pageNum} top margin`, "Drag to adjust top page margin"));
+      rulerV.appendChild(mkVHandle("bottom", pBottomMarginY, `Page ${box.pageNum} bottom margin`, "Drag to adjust bottom page margin"));
     }
   }
-  for (let cm = 0; cm <= totalCmV; cm++) {
-    const hy = (cm + 0.5) * pxPerCm;
-    if (hy >= totalH - 2) break;
-    vParts.push(`<line x1="${rulerSize - 4}" y1="${hy.toFixed(2)}" x2="${rulerSize}" y2="${hy.toFixed(2)}" stroke="var(--ruler-tick)" stroke-width="0.7" opacity="0.5"/>`);
-  }
+
   vParts.push("</svg>");
   rulerVSvg.innerHTML = vParts.join("");
   syncActiveRulerMarkers();
@@ -11623,12 +11844,11 @@ function syncActiveRulerMarkers() {
     hRight.setAttribute("aria-valuenow", ptToCmDisplay(blk.indentRight));
   }
 
-  // Position vertical active-line marker directly beside the active paragraph's top edge
+  // Position vertical active-line marker directly beside the active paragraph's top edge on its page
   let paraTopPx = topPx;
-  const pDivs = ed.querySelectorAll(":scope > .ed-p");
-  const activeDiv = pDivs[firstP];
+  const activeDiv = findActiveParagraphElement(sel.start);
   if (activeDiv) {
-    paraTopPx = activeDiv.offsetTop;
+    paraTopPx = getElementTopInPaper(activeDiv);
   }
   if (hParaY) {
     hParaY.style.top = Math.max(8, paraTopPx).toFixed(2) + "px";
@@ -11729,148 +11949,171 @@ function scheduleEditorRulerSync(force = false) {
   });
 }
 
+function bindMarginRulerHandle(handle) {
+  if (!handle || handle.dataset.marginBound === "1") return;
+  handle.dataset.marginBound = "1";
+  const side = handle.dataset.marginSide;
+  const isHoriz = side === "left" || side === "right";
+  const sideLabels = { left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
+  let dragState = null;
+
+  const showFeedback = (posPx, cmStr, tipTopPx = 6) => {
+    const paper = $("editorPaper");
+    const guide = $("editorMarginGuide");
+    const tip = $("editorRulerTooltip");
+    if (!paper) return;
+    const paperW = paper.clientWidth || A4_WIDTH_96DPI_PX;
+    if (guide) {
+      guide.hidden = false;
+      guide.className = isHoriz ? "editor-margin-guide vertical" : "editor-margin-guide horizontal";
+      if (isHoriz) {
+        guide.style.left = posPx.toFixed(1) + "px";
+        guide.style.top = "0";
+      } else {
+        guide.style.top = posPx.toFixed(1) + "px";
+        guide.style.left = "0";
+      }
+    }
+    if (tip) {
+      tip.hidden = false;
+      tip.textContent = `${sideLabels[side]}: ${cmStr} cm`;
+      if (isHoriz) {
+        const clampedX = Math.max(8, Math.min(paperW - 96, posPx - 40));
+        tip.style.left = clampedX.toFixed(1) + "px";
+        tip.style.top = Math.max(6, tipTopPx).toFixed(1) + "px";
+      } else {
+        tip.style.left = "10px";
+        tip.style.top = Math.max(6, posPx - 26).toFixed(1) + "px";
+      }
+    }
+  };
+
+  const hideFeedback = () => {
+    const guide = $("editorMarginGuide");
+    const tip = $("editorRulerTooltip");
+    if (guide) guide.hidden = true;
+    if (tip) tip.hidden = true;
+    handle.classList.remove("dragging");
+  };
+
+  handle.addEventListener("pointerdown", e => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const paper = $("editorPaper");
+    if (!paper) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    const rect = paper.getBoundingClientRect();
+    const paperW = rect.width || A4_WIDTH_96DPI_PX;
+    const ptScale = paperW / A4_WIDTH_PT;
+    const pageH = A4_HEIGHT_PT * ptScale;
+    const pageIdx = Math.max(0, parseInt(handle.dataset.pageIdx || "0", 10) || 0);
+    const boxes = getEditorPageBoxes();
+    const box = boxes[pageIdx] || boxes[0] || { top: 0, height: pageH };
+    editorHistory.flush(() => captureEditorState());
+    dragState = {
+      pointerId: e.pointerId,
+      rect,
+      paperW,
+      ptScale,
+      pageH,
+      pageTop: box.top,
+      pageBoxH: Math.max(pageH, box.height),
+      startKey: serializeMarginsKey(editorMargins)
+    };
+    handle.classList.add("dragging");
+    const m = normalizeDocMargins(editorMargins);
+    const initPos = side === "left"
+      ? m.left * ptScale
+      : (side === "right"
+        ? paperW - m.right * ptScale
+        : (side === "top" ? box.top + m.top * ptScale : box.top + dragState.pageBoxH - m.bottom * ptScale));
+    showFeedback(initPos, ptToCmDisplay(m[side]), box.top + 6);
+  });
+
+  handle.addEventListener("pointermove", e => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    e.preventDefault();
+    const { rect, paperW, ptScale, pageTop, pageBoxH } = dragState;
+    const m = { ...normalizeDocMargins(editorMargins) };
+    let rawPt;
+    if (side === "left") {
+      rawPt = (e.clientX - rect.left) / ptScale;
+      const maxLeft = Math.min(MARGIN_MAX_PT, A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT - m.right);
+      rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxLeft, rawPt));
+    } else if (side === "right") {
+      rawPt = (rect.right - e.clientX) / ptScale;
+      const maxRight = Math.min(MARGIN_MAX_PT, A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT - m.left);
+      rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxRight, rawPt));
+    } else if (side === "top") {
+      rawPt = (e.clientY - (rect.top + pageTop)) / ptScale;
+      const maxTop = Math.min(MARGIN_MAX_PT, A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT - m.bottom);
+      rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxTop, rawPt));
+    } else {
+      rawPt = (rect.top + pageTop + pageBoxH - e.clientY) / ptScale;
+      const maxBottom = Math.min(MARGIN_MAX_PT, A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT - m.top);
+      rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxBottom, rawPt));
+    }
+
+    // Snap cleanly to 0.1 cm increments (2.835 pt)
+    const snappedCm = Math.round((rawPt / PT_PER_CM) * 10) / 10;
+    const snappedPt = Math.round(snappedCm * PT_PER_CM * 10) / 10;
+    m[side] = snappedPt;
+    editorMargins = normalizeDocMargins(m);
+    applyEditorFontSize(null, false);
+    renderEditorRulers(true);
+    syncMarginControlsUI();
+
+    const livePos = side === "left"
+      ? editorMargins.left * ptScale
+      : (side === "right"
+        ? paperW - editorMargins.right * ptScale
+        : (side === "top" ? pageTop + editorMargins.top * ptScale : pageTop + pageBoxH - editorMargins.bottom * ptScale));
+    showFeedback(livePos, ptToCmDisplay(editorMargins[side]), pageTop + 6);
+  });
+
+  const finishDrag = e => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    const startKey = dragState.startKey;
+    dragState = null;
+    try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
+    hideFeedback();
+    if (serializeMarginsKey(editorMargins) !== startKey) {
+      commitEditorSnapshot();
+    }
+  };
+  handle.addEventListener("pointerup", finishDrag);
+  handle.addEventListener("pointercancel", finishDrag);
+
+  // Keyboard accessibility (Arrow keys adjust margin by 0.1 cm)
+  handle.addEventListener("keydown", e => {
+    let deltaCm = 0;
+    if (isHoriz && e.key === "ArrowRight") deltaCm = side === "left" ? 0.1 : -0.1;
+    else if (isHoriz && e.key === "ArrowLeft") deltaCm = side === "left" ? -0.1 : 0.1;
+    else if (!isHoriz && e.key === "ArrowDown") deltaCm = side === "top" ? 0.1 : -0.1;
+    else if (!isHoriz && e.key === "ArrowUp") deltaCm = side === "top" ? -0.1 : 0.1;
+    else return;
+    e.preventDefault();
+    const next = { ...normalizeDocMargins(editorMargins) };
+    next[side] = Math.round((next[side] + deltaCm * PT_PER_CM) * 10) / 10;
+    applyEditorMargins(next, true);
+  });
+}
+
 function setupEditableRulerHandles() {
   const handles = document.querySelectorAll("#editorRulerFrame .ruler-handle[data-margin-side]");
   const guide = $("editorMarginGuide");
   const tip = $("editorRulerTooltip");
-  if (!handles.length) return;
+  handles.forEach(handle => bindMarginRulerHandle(handle));
 
-  const sideLabels = { left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
-
-  handles.forEach(handle => {
-    const side = handle.dataset.marginSide;
-    const isHoriz = side === "left" || side === "right";
-    let dragState = null;
-
-    const showFeedback = (posPx, cmStr) => {
-      const paper = $("editorPaper");
-      if (!paper) return;
-      const paperW = paper.clientWidth || A4_WIDTH_96DPI_PX;
-      if (guide) {
-        guide.hidden = false;
-        guide.className = isHoriz ? "editor-margin-guide vertical" : "editor-margin-guide horizontal";
-        if (isHoriz) {
-          guide.style.left = posPx.toFixed(1) + "px";
-          guide.style.top = "0";
-        } else {
-          guide.style.top = posPx.toFixed(1) + "px";
-          guide.style.left = "0";
-        }
+  if (typeof ResizeObserver === "function" && $("fullEditor") && !editorPageResizeObserver) {
+    editorPageResizeObserver = new ResizeObserver(() => {
+      if ($("editorOverlay") && $("editorOverlay").classList.contains("open")) {
+        scheduleEditorRulerSync(false);
       }
-      if (tip) {
-        tip.hidden = false;
-        tip.textContent = `${sideLabels[side]}: ${cmStr} cm`;
-        if (isHoriz) {
-          const clampedX = Math.max(8, Math.min(paperW - 96, posPx - 40));
-          tip.style.left = clampedX.toFixed(1) + "px";
-          tip.style.top = "6px";
-        } else {
-          tip.style.left = "10px";
-          tip.style.top = Math.max(6, posPx - 26).toFixed(1) + "px";
-        }
-      }
-    };
-
-    const hideFeedback = () => {
-      if (guide) guide.hidden = true;
-      if (tip) tip.hidden = true;
-      handle.classList.remove("dragging");
-    };
-
-    handle.addEventListener("pointerdown", e => {
-      if (e.button !== 0 && e.pointerType === "mouse") return;
-      const paper = $("editorPaper");
-      if (!paper) return;
-      e.preventDefault();
-      e.stopPropagation();
-      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-      const rect = paper.getBoundingClientRect();
-      const paperW = rect.width || A4_WIDTH_96DPI_PX;
-      const ptScale = paperW / A4_WIDTH_PT;
-      const pageH = A4_HEIGHT_PT * ptScale;
-      editorHistory.flush(() => captureEditorState());
-      dragState = {
-        pointerId: e.pointerId,
-        rect,
-        paperW,
-        ptScale,
-        pageH,
-        startKey: serializeMarginsKey(editorMargins)
-      };
-      handle.classList.add("dragging");
-      const m = normalizeDocMargins(editorMargins);
-      const initPos = side === "left"
-        ? m.left * ptScale
-        : (side === "right" ? paperW - m.right * ptScale : (side === "top" ? m.top * ptScale : pageH - m.bottom * ptScale));
-      showFeedback(initPos, ptToCmDisplay(m[side]));
     });
-
-    handle.addEventListener("pointermove", e => {
-      if (!dragState || e.pointerId !== dragState.pointerId) return;
-      e.preventDefault();
-      const { rect, paperW, ptScale, pageH } = dragState;
-      const m = { ...normalizeDocMargins(editorMargins) };
-      let rawPt;
-      if (side === "left") {
-        rawPt = (e.clientX - rect.left) / ptScale;
-        const maxLeft = Math.min(MARGIN_MAX_PT, A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT - m.right);
-        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxLeft, rawPt));
-      } else if (side === "right") {
-        rawPt = (rect.right - e.clientX) / ptScale;
-        const maxRight = Math.min(MARGIN_MAX_PT, A4_WIDTH_PT - MARGIN_MIN_CONTENT_W_PT - m.left);
-        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxRight, rawPt));
-      } else if (side === "top") {
-        rawPt = (e.clientY - rect.top) / ptScale;
-        const maxTop = Math.min(MARGIN_MAX_PT, A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT - m.bottom);
-        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxTop, rawPt));
-      } else {
-        rawPt = (rect.top + pageH - e.clientY) / ptScale;
-        const maxBottom = Math.min(MARGIN_MAX_PT, A4_HEIGHT_PT - MARGIN_MIN_CONTENT_H_PT - m.top);
-        rawPt = Math.max(MARGIN_MIN_PT, Math.min(maxBottom, rawPt));
-      }
-
-      // Snap cleanly to 0.1 cm increments (2.835 pt)
-      const snappedCm = Math.round((rawPt / PT_PER_CM) * 10) / 10;
-      const snappedPt = Math.round(snappedCm * PT_PER_CM * 10) / 10;
-      m[side] = snappedPt;
-      editorMargins = normalizeDocMargins(m);
-      applyEditorFontSize(null, false);
-      renderEditorRulers(true);
-      syncMarginControlsUI();
-
-      const livePos = side === "left"
-        ? editorMargins.left * ptScale
-        : (side === "right" ? paperW - editorMargins.right * ptScale : (side === "top" ? editorMargins.top * ptScale : pageH - editorMargins.bottom * ptScale));
-      showFeedback(livePos, ptToCmDisplay(editorMargins[side]));
-    });
-
-    const finishDrag = e => {
-      if (!dragState || e.pointerId !== dragState.pointerId) return;
-      const startKey = dragState.startKey;
-      dragState = null;
-      try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
-      hideFeedback();
-      if (serializeMarginsKey(editorMargins) !== startKey) {
-        commitEditorSnapshot();
-      }
-    };
-    handle.addEventListener("pointerup", finishDrag);
-    handle.addEventListener("pointercancel", finishDrag);
-
-    // Keyboard accessibility (Arrow keys adjust margin by 0.1 cm)
-    handle.addEventListener("keydown", e => {
-      let deltaCm = 0;
-      if (isHoriz && e.key === "ArrowRight") deltaCm = side === "left" ? 0.1 : -0.1;
-      else if (isHoriz && e.key === "ArrowLeft") deltaCm = side === "left" ? -0.1 : 0.1;
-      else if (!isHoriz && e.key === "ArrowDown") deltaCm = side === "top" ? 0.1 : -0.1;
-      else if (!isHoriz && e.key === "ArrowUp") deltaCm = side === "top" ? -0.1 : 0.1;
-      else return;
-      e.preventDefault();
-      const next = { ...normalizeDocMargins(editorMargins) };
-      next[side] = Math.round((next[side] + deltaCm * PT_PER_CM) * 10) / 10;
-      applyEditorMargins(next, true);
-    });
-  });
+    editorPageResizeObserver.observe($("fullEditor"));
+  }
 
   // Active Paragraph Position Handles (MS Word First-Line, Left Horizontal, Right Indent, and Vertical Y)
   const indentHandles = document.querySelectorAll("#editorRulerFrame .ruler-handle[data-indent-kind]");
@@ -11942,8 +12185,8 @@ function setupEditableRulerHandles() {
       const ptScale = paperW / A4_WIDTH_PT;
       const m = normalizeDocMargins(editorMargins);
       const contentW = Math.max(120, A4_WIDTH_PT - m.left - m.right);
-      const pDivs = ed.querySelectorAll(":scope > .ed-p");
-      const startDivTopPx = pDivs[firstP] ? pDivs[firstP].offsetTop : (m.top * ptScale);
+      const activeEl = findActiveParagraphElement(sel.start);
+      const startDivTopPx = activeEl ? getElementTopInPaper(activeEl) : (m.top * ptScale);
 
       editorHistory.flush(() => captureEditorState());
       drag = {
@@ -11992,11 +12235,11 @@ function setupEditableRulerHandles() {
         const snappedCm = Math.round((rawSb / PT_PER_CM) * 10) / 10;
         const snappedPt = Math.round(snappedCm * PT_PER_CM * 10) / 10;
         valPt = snappedPt;
-        applyParagraphPositionMutation(doc => {
-          doc.blocks[firstP].spaceBefore = snappedPt;
+        applyParagraphPositionMutation((doc, idxs) => {
+          doc.blocks[idxs[0]].spaceBefore = snappedPt;
         }, false, sel);
-        const pDivs = $("fullEditor").querySelectorAll(":scope > .ed-p");
-        guidePx = pDivs[firstP] ? pDivs[firstP].offsetTop : (drag.startDivTopPx + (snappedPt - startBlk.spaceBefore) * ptScale);
+        const curActiveEl = findActiveParagraphElement(sel.start);
+        guidePx = curActiveEl ? getElementTopInPaper(curActiveEl) : (drag.startDivTopPx + (snappedPt - startBlk.spaceBefore) * ptScale);
       } else if (kind === "left") {
         const rawPt = (e.clientX - rect.left) / ptScale - m.left;
         const maxLeft = Math.max(0, contentW - startBlk.indentRight - 56);
@@ -19239,6 +19482,11 @@ document.addEventListener("DOMContentLoaded", () => {
       if (Number.isFinite(idx)) removePageBreakAtItemIndex(idx);
       return;
     }
+    if (e.target && e.target.closest && e.target.closest(".ed-pagebreak")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     clearPendingFormatSel();
     const clickOffs = getEditorSelectionOffsets();
     if (clickOffs.end <= clickOffs.start) {
@@ -19395,6 +19643,20 @@ document.addEventListener("DOMContentLoaded", () => {
             node.style.marginTop = "";
           }
         }
+      }
+    }
+    if (!$("fullEditor").querySelector(":scope > .ed-page")) {
+      const recoveredOffs = getEditorSelectionOffsets();
+      const recoveredDoc = extractEditorRichDoc();
+      const scroller = getEditorScroller();
+      const savedScroll = scroller ? scroller.scrollTop : 0;
+      isProgrammaticEdit = true;
+      try {
+        renderEditorRichDoc(recoveredDoc, activeField === "legacy_text", editorLatinSpans);
+        if (scroller) scroller.scrollTop = savedScroll;
+        setEditorSelectionOffsets(recoveredOffs.start, recoveredOffs.end);
+      } finally {
+        isProgrammaticEdit = false;
       }
     }
     syncKnownEditorState();
@@ -19632,7 +19894,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const isTargetOnRulerControl = target => {
     if (!target || !target.closest) return false;
-    return Boolean(target.closest(".editor-ruler, .editor-ruler-corner, .ruler-handle"));
+    return Boolean(target.closest(".editor-ruler, .editor-ruler-corner, .ruler-handle, .ed-pb-ruler"));
   };
 
   const isTargetOnTableOrPageControl = target => {
@@ -20976,4 +21238,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v122
+// v123

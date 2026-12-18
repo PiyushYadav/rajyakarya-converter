@@ -2517,6 +2517,23 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   padding: 14px 16px 64px;
 }
 
+.editor-stage.mobile-view .full-editor.ed-paged {
+  padding: 0;
+  background: var(--surface-alt);
+}
+
+.editor-stage.mobile-view .full-editor .ed-page {
+  min-height: 0;
+  padding: 14px 16px;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--surface-alt);
+}
+
+.editor-stage.mobile-view .full-editor .ed-page:last-of-type {
+  padding-bottom: 64px;
+}
+
 .editor-stage.mobile-view .full-editor.is-empty::before {
   top: 14px;
   left: 16px;
@@ -2553,7 +2570,15 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
 .editor-ruler-frame.rulers-hidden .editor-paper {
   grid-row: 1;
   grid-column: 1;
+}
+
+.editor-ruler-frame.rulers-hidden .full-editor .ed-page {
   border-radius: 6px;
+}
+
+.editor-ruler-frame.rulers-hidden .full-editor .ed-pb-ruler,
+.editor-stage.mobile-view .full-editor .ed-pb-ruler {
+  display: none;
 }
 
 .editor-ruler-corner {
@@ -2620,7 +2645,8 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   width: var(--ruler-size);
   height: 100%;
   min-height: var(--a4-paper-h, 1122px);
-  border-right: 1px solid var(--ruler-border);
+  background: transparent;
+  border-right: 0;
 }
 
 /* Editable MS Word-style Ruler Handles: Blue = Page Margins, Amber = Active Line / Selection Position */
@@ -2799,15 +2825,10 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
   margin: 0;
   width: var(--a4-paper-w, 793px);
   min-height: var(--a4-paper-h, 1122px);
-  background: var(--surface-alt);
-  border-radius: 0 0 6px 6px;
-  box-shadow: var(--a4-paper-shadow);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
   overflow: visible;
-  transition: box-shadow 0.16s ease;
-}
-
-.editor-paper:focus-within {
-  box-shadow: var(--a4-paper-shadow);
 }
 
 /* Live MS Word drag guide line across the page while dragging a ruler margin handle */
@@ -2884,8 +2905,12 @@ html[data-auto="off"] .quick-view-actions .qv-copy-pill.copied {
     padding: 7px 20px max(7px, env(safe-area-inset-bottom));
   }
 
-  .editor-paper {
+  .full-editor .ed-page {
     border-radius: 0 0 8px 8px;
+  }
+
+  .editor-ruler-frame.rulers-hidden .full-editor .ed-page {
+    border-radius: 8px;
   }
 }
 
@@ -5029,16 +5054,36 @@ html.printing-pdf #printSurface.legacy-font {
   color: var(--primary-soft-text);
 }
 
+.full-editor.ed-paged {
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+}
+
+.full-editor:not(.ed-paged) {
+  border-radius: 0 0 6px 6px;
+  box-shadow: var(--a4-paper-shadow);
+}
+
+.full-editor .ed-page {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: var(--a4-paper-h, 1122px);
+  padding: var(--a4-pad-top, 96px) var(--a4-pad-right, 96px) var(--a4-pad-bottom, 96px) var(--a4-pad-left, 96px);
+  background: var(--surface-alt);
+  border-radius: 0 0 6px 6px;
+  box-shadow: var(--a4-paper-shadow);
+}
+
 .full-editor .ed-pagebreak {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: calc(var(--ed-pt-scale, 1.3333px) * 14) calc(var(--a4-pad-right, 72px) * -1) calc(var(--ed-pt-scale, 1.3333px) * 14) calc(var(--a4-pad-left, 72px) * -1);
-  padding: 7px 14px;
-  background: var(--bg);
-  border-top: 1px dashed var(--border);
-  border-bottom: 1px dashed var(--border);
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
   user-select: none;
   -webkit-user-select: none;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -5048,9 +5093,49 @@ html.printing-pdf #printSurface.legacy-font {
   color: var(--muted);
 }
 
-.editor-stage.mobile-view .full-editor .ed-pagebreak {
-  margin: 14px -16px;
+.full-editor .ed-pb-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 10px;
+}
+
+.editor-ruler-frame.rulers-hidden .full-editor .ed-pb-bar {
+  padding: 14px 14px 14px;
+}
+
+.full-editor .ed-pb-ruler {
+  position: relative;
+  width: 100%;
+  height: var(--ruler-size, 24px);
+  background: var(--ruler-bg);
+  border-top: 1px solid var(--ruler-border);
+  border-bottom: 1px solid var(--ruler-border);
+  border-right: 1px solid var(--ruler-border);
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 4;
+}
+
+.full-editor .ed-pb-ruler-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.full-editor .ed-pb-ruler-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.editor-stage.mobile-view .full-editor .ed-pb-bar {
   padding: 6px 12px;
+  background: var(--bg);
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
 }
 
 .full-editor .ed-pb-line {
@@ -6256,7 +6341,7 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 11px;
   }
 }
-/* v122 */
+/* v123 */
 
 
 
