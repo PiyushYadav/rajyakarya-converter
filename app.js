@@ -14924,6 +14924,9 @@ async function runEditorAutoSaveNow(options = {}) {
       if (editorAutoSave.ext === "docx") {
         const blob = buildDocxBlob(snap.doc, snap.isLegacy, snap.spans);
         await writeToFileHandle(targetHandle, blob);
+      } else if (editorAutoSave.ext === "pdf") {
+        const blob = await buildPdfBlob(snap.doc.text, snap.isLegacy, snap.spans, snap.doc);
+        await writeToFileHandle(targetHandle, blob);
       } else {
         const exportTxt = "\uFEFF" + buildPlainTextForExport(snap.doc.text, snap.doc);
         await writeToFileHandle(targetHandle, exportTxt);
@@ -15058,7 +15061,7 @@ function syncSaveModalUI() {
     const canDirectFile = typeof window.showSaveFilePicker === "function" && !window.AndroidFileSaver;
     if (isTpl) {
       autoDesc.textContent = "After this first save, edits automatically update this saved template.";
-    } else if ((fmt === "txt" || fmt === "docx") && canDirectFile) {
+    } else if ((fmt === "txt" || fmt === "docx" || fmt === "pdf") && canDirectFile) {
       autoDesc.textContent = "After this first save, edits automatically overwrite this file while editor is open.";
     } else {
       autoDesc.textContent = "First save exports your file; later edits auto-save continuously to your draft.";
@@ -15426,85 +15429,774 @@ function beginLightPrintMode(baseTitle) {
   return restore;
 }
 
-function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
-  return new Promise(resolve => {
-    const surface = $("printSurface");
-    if (!surface) {
-      resolve({ ok: false, error: "Print surface unavailable" });
-      return;
+const PDF_MIME = "application/pdf";
+const PDF_A4_W_PT = 595.28;
+const PDF_A4_H_PT = 841.89;
+const PDF_RENDER_SCALE = 3; // 216 DPI crisp vector-like text & borders
+const PDF_UNI_FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Nirmala UI", "Mangal", "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif';
+const PDF_LEG_FONT_STACK = '"DevLys 010", sans-serif';
+const PDF_LATIN_FONT_STACK = 'Calibri, "Carlito", "Segoe UI", Roboto, sans-serif';
+const PDF_COMBINING_MARK_RE = /[\u0300-\u036F\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963\u200C\u200D\uFE00-\uFE0F]/;
+
+function getPdfRunSpec(run, isLegacy, scale) {
+  const pt = (run && run.sz != null) ? run.sz : DEFAULT_DOC_SIZE_PT;
+  const isLat = Boolean(run && run.lat);
+  const effPt = (isLegacy && !isLat) ? (pt * devlysOpticalScale) : pt;
+  const family = isLegacy ? (isLat ? PDF_LATIN_FONT_STACK : PDF_LEG_FONT_STACK) : PDF_UNI_FONT_STACK;
+  const weight = (run && run.b) ? "700" : "400";
+  const style = (run && run.i) ? "italic" : "normal";
+  const fontCss = `${style} ${weight} ${(effPt * scale).toFixed(2)}px ${family}`;
+  const extraSpacePt = (isLegacy && !isLat) ? (devlysWordSpacingEm * effPt) : 0;
+  return {
+    pt,
+    effPt,
+    fontCss,
+    extraSpacePt,
+    b: Boolean(run && run.b),
+    i: Boolean(run && run.i),
+    u: (run && (run.u === "single" || run.u === "double")) ? run.u : null,
+    lat: isLat
+  };
+}
+
+function measurePdfAtomPt(ctx, text, spec, scale) {
+  if (!text) return 0;
+  ctx.font = spec.fontCss;
+  let wPt = ctx.measureText(text).width / scale;
+  if (spec.extraSpacePt !== 0) {
+    let sp = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 32) sp++;
     }
-    const baseTitle = filename.replace(/\.pdf$/i, "");
-    hideToast();
-    populatePrintSurface(text, isLegacy, latinSpans, richDoc);
-    const restoreLightPrint = beginLightPrintMode(baseTitle);
-    // Force synchronous layout flush so iOS Safari / WebKit captures pure-black #printSurface
-    void surface.offsetHeight;
+    if (sp > 0) wPt = Math.max(0.5 * sp, wPt + sp * spec.extraSpacePt);
+  }
+  return wPt;
+}
 
-    let cleaned = false;
-    let mq = null;
-    let mqHandler = null;
-    let safetyTimer = null;
-    let armTimer = null;
-
-    const onReturnToPage = () => cleanup();
-
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      clearTimeout(safetyTimer);
-      clearTimeout(armTimer);
-      window.removeEventListener("afterprint", cleanup);
-      window.removeEventListener("focus", onReturnToPage);
-      window.removeEventListener("pageshow", onReturnToPage);
-      document.removeEventListener("pointerdown", onReturnToPage, true);
-      document.removeEventListener("keydown", onReturnToPage, true);
-      if (mq && mqHandler) {
-        try {
-          if (mq.removeEventListener) mq.removeEventListener("change", mqHandler);
-          else if (mq.removeListener) mq.removeListener(mqHandler);
-        } catch (e) {}
-      }
-      restoreLightPrint();
-      resolve({ ok: true, filename, viaPrint: true });
-    };
-
-    window.addEventListener("afterprint", cleanup, { once: true });
-    if (typeof window.matchMedia === "function") {
-      try {
-        mq = window.matchMedia("print");
-        mqHandler = ev => {
-          if (!ev.matches) setTimeout(cleanup, 150);
-        };
-        if (mq.addEventListener) mq.addEventListener("change", mqHandler);
-        else if (mq.addListener) mq.addListener(mqHandler);
-      } catch (e) {}
-    }
-
-    const invokePrint = () => {
-      try {
-        window.print();
-      } catch (e) {
-        cleanup();
-        return;
-      }
-      // Arm return-to-page listeners after native print sheet opens (safeguard if iOS Safari skips afterprint on cancel)
-      armTimer = setTimeout(() => {
-        if (cleaned) return;
-        window.addEventListener("focus", onReturnToPage, { once: true });
-        window.addEventListener("pageshow", onReturnToPage, { once: true });
-        document.addEventListener("pointerdown", onReturnToPage, { once: true, capture: true });
-        document.addEventListener("keydown", onReturnToPage, { once: true, capture: true });
-      }, 450);
-      safetyTimer = setTimeout(cleanup, 60000);
-    };
-
-    // Invoke synchronously whenever fonts are ready so iOS Safari preserves user-gesture activation
-    if (document.fonts && document.fonts.status !== "loaded" && document.fonts.ready) {
-      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 700))]).then(invokePrint, invokePrint);
+function drawPdfAtomText(ctx, text, xPt, baselineYPt, spec, scale) {
+  if (!text) return;
+  ctx.font = spec.fontCss;
+  ctx.fillStyle = "#000000";
+  if (spec.extraSpacePt === 0 || text.indexOf(" ") === -1) {
+    ctx.fillText(text, xPt * scale, baselineYPt * scale);
+    return;
+  }
+  const baseSpPt = ctx.measureText(" ").width / scale;
+  const adjSpPt = Math.max(0.5, baseSpPt + spec.extraSpacePt);
+  let curX = xPt;
+  const parts = text.split(/( +)/);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (part.charCodeAt(0) === 32) {
+      curX += part.length * adjSpPt;
     } else {
-      invokePrint();
+      ctx.fillText(part, curX * scale, baselineYPt * scale);
+      curX += ctx.measureText(part).width / scale;
     }
-  });
+  }
+}
+
+function splitStringToGraphemeClusters(str) {
+  const clusters = [];
+  let i = 0;
+  while (i < str.length) {
+    let end = i + 1;
+    const code = str.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && end < str.length) {
+      end += 1;
+    }
+    while (end < str.length) {
+      const ch = str[end];
+      if (PDF_COMBINING_MARK_RE.test(ch)) {
+        end += 1;
+        // Keep halant (\u094D) + following consonant together when possible? Break safely after combining marks
+      } else {
+        break;
+      }
+    }
+    clusters.push(str.slice(i, end));
+    i = end;
+  }
+  return clusters;
+}
+
+function buildStyledSegmentsForPdfLine(text, runs, isLegacy, scale) {
+  const src = String(text || "");
+  if (!src) return [];
+  const runList = Array.isArray(runs) ? runs : [];
+  const segs = [];
+  let cursor = 0;
+  for (let i = 0; i < runList.length; i++) {
+    const r = runList[i];
+    if (r.s > cursor) {
+      segs.push({
+        text: src.slice(cursor, r.s).replace(/\t/g, "    "),
+        spec: getPdfRunSpec(null, isLegacy, scale)
+      });
+    }
+    segs.push({
+      text: src.slice(r.s, r.e).replace(/\t/g, "    "),
+      spec: getPdfRunSpec(r, isLegacy, scale)
+    });
+    cursor = r.e;
+  }
+  if (cursor < src.length) {
+    segs.push({
+      text: src.slice(cursor).replace(/\t/g, "    "),
+      spec: getPdfRunSpec(null, isLegacy, scale)
+    });
+  }
+  return segs;
+}
+
+function layoutPdfStyledLines(ctx, text, runs, isLegacy, scale, firstLineMaxW, contLineMaxW, allowWrap = true, lineMult = UNICODE_EDITOR_LINE_HEIGHT) {
+  const segs = buildStyledSegmentsForPdfLine(text, runs, isLegacy, scale);
+  if (!segs.length) {
+    const defPt = DEFAULT_DOC_SIZE_PT;
+    return [{
+      atoms: [],
+      widthPt: 0,
+      maxPt: defPt,
+      heightPt: defPt * lineMult,
+      isLast: true
+    }];
+  }
+
+  // Group into tokens: each space is its own { isSpace: true }, adjacent non-space runs form an unbreakable word group
+  const tokens = [];
+  let curWord = null;
+  const flushWord = () => {
+    if (curWord && curWord.atoms.length) {
+      tokens.push(curWord);
+    }
+    curWord = null;
+  };
+
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const parts = seg.text.split(/( +)/);
+    for (let j = 0; j < parts.length; j++) {
+      const p = parts[j];
+      if (!p) continue;
+      if (p.charCodeAt(0) === 32) {
+        flushWord();
+        const oneSpW = measurePdfAtomPt(ctx, " ", seg.spec, scale);
+        for (let s = 0; s < p.length; s++) {
+          tokens.push({
+            isSpace: true,
+            widthPt: oneSpW,
+            atoms: [{ text: " ", spec: seg.spec, widthPt: oneSpW, isSpace: true }]
+          });
+        }
+      } else {
+        const wPt = measurePdfAtomPt(ctx, p, seg.spec, scale);
+        if (!curWord) curWord = { isSpace: false, widthPt: 0, atoms: [] };
+        curWord.atoms.push({ text: p, spec: seg.spec, widthPt: wPt, isSpace: false });
+        curWord.widthPt += wPt;
+      }
+    }
+  }
+  flushWord();
+
+  const finalizeLine = (atoms, isLast) => {
+    const list = atoms.slice();
+    if (!isLast) {
+      while (list.length > 0 && list[list.length - 1].isSpace) {
+        list.pop();
+      }
+    }
+    let w = 0;
+    let maxPt = DEFAULT_DOC_SIZE_PT;
+    for (let i = 0; i < list.length; i++) {
+      w += list[i].widthPt;
+      if (list[i].spec.pt > maxPt) maxPt = list[i].spec.pt;
+    }
+    return {
+      atoms: list,
+      widthPt: w,
+      maxPt,
+      heightPt: maxPt * lineMult,
+      isLast
+    };
+  };
+
+  if (!allowWrap) {
+    const allAtoms = [];
+    for (let i = 0; i < tokens.length; i++) {
+      for (let k = 0; k < tokens[i].atoms.length; k++) allAtoms.push(tokens[i].atoms[k]);
+    }
+    return [finalizeLine(allAtoms, true)];
+  }
+
+  const lines = [];
+  let curAtoms = [];
+  let curW = 0;
+  const getMaxW = () => Math.max(24, lines.length === 0 ? firstLineMaxW : contLineMaxW);
+
+  const pushAtomListWithCharBreak = (wordAtoms) => {
+    for (let a = 0; a < wordAtoms.length; a++) {
+      const atom = wordAtoms[a];
+      const clusters = splitStringToGraphemeClusters(atom.text);
+      let chunk = "";
+      let chunkW = 0;
+      for (let c = 0; c < clusters.length; c++) {
+        const nextStr = chunk + clusters[c];
+        const nextW = measurePdfAtomPt(ctx, nextStr, atom.spec, scale);
+        const limit = getMaxW();
+        if (curW + nextW > limit && (curAtoms.length > 0 || chunk.length > 0)) {
+          if (chunk.length > 0) {
+            curAtoms.push({ text: chunk, spec: atom.spec, widthPt: chunkW, isSpace: false });
+            curW += chunkW;
+          }
+          lines.push(finalizeLine(curAtoms, false));
+          curAtoms = [];
+          curW = 0;
+          chunk = clusters[c];
+          chunkW = measurePdfAtomPt(ctx, chunk, atom.spec, scale);
+        } else {
+          chunk = nextStr;
+          chunkW = nextW;
+        }
+      }
+      if (chunk.length > 0) {
+        curAtoms.push({ text: chunk, spec: atom.spec, widthPt: chunkW, isSpace: false });
+        curW += chunkW;
+      }
+    }
+  };
+
+  for (let t = 0; t < tokens.length; t++) {
+    const tok = tokens[t];
+    const limit = getMaxW();
+
+    if (tok.isSpace) {
+      if (curW + tok.widthPt > limit && curAtoms.length > 0) {
+        // Consume line-wrap boundary space cleanly if next token is non-space
+        lines.push(finalizeLine(curAtoms, false));
+        curAtoms = [];
+        curW = 0;
+        continue;
+      }
+      curAtoms.push(tok.atoms[0]);
+      curW += tok.widthPt;
+      continue;
+    }
+
+    if (curW + tok.widthPt <= limit + 0.25) {
+      for (let k = 0; k < tok.atoms.length; k++) curAtoms.push(tok.atoms[k]);
+      curW += tok.widthPt;
+    } else if (tok.widthPt <= Math.max(24, contLineMaxW) + 0.25 && curAtoms.length > 0) {
+      lines.push(finalizeLine(curAtoms, false));
+      curAtoms = tok.atoms.slice();
+      curW = tok.widthPt;
+    } else {
+      if (curAtoms.length > 0 && curW > limit * 0.85) {
+        lines.push(finalizeLine(curAtoms, false));
+        curAtoms = [];
+        curW = 0;
+      }
+      pushAtomListWithCharBreak(tok.atoms);
+    }
+  }
+
+  lines.push(finalizeLine(curAtoms, true));
+  return lines;
+}
+
+function drawPdfStyledLine(ctx, line, leftPt, availWPt, topYPt, align, scale) {
+  if (!line || !line.atoms.length) return;
+  const baselineY = topYPt + line.maxPt * 1.08;
+  let x = leftPt;
+  let extraPerSpace = 0;
+
+  if (align === "center") {
+    x = leftPt + Math.max(0, (availWPt - line.widthPt) / 2);
+  } else if (align === "right") {
+    x = leftPt + Math.max(0, availWPt - line.widthPt);
+  } else if (align === "justify" && !line.isLast) {
+    // Count internal inter-word spaces (skip leading indentation spaces)
+    let firstNonSp = 0;
+    while (firstNonSp < line.atoms.length && line.atoms[firstNonSp].isSpace) firstNonSp++;
+    let spaceCount = 0;
+    for (let i = firstNonSp; i < line.atoms.length; i++) {
+      if (line.atoms[i].isSpace) spaceCount++;
+    }
+    const gap = availWPt - line.widthPt;
+    if (spaceCount > 0 && gap > 0.2 && gap < availWPt * 0.45) {
+      extraPerSpace = gap / spaceCount;
+    }
+  }
+
+  let sawNonSpace = false;
+  for (let i = 0; i < line.atoms.length; i++) {
+    const atom = line.atoms[i];
+    if (!atom.isSpace) sawNonSpace = true;
+    const drawW = atom.widthPt + ((atom.isSpace && sawNonSpace) ? extraPerSpace : 0);
+
+    if (!atom.isSpace) {
+      drawPdfAtomText(ctx, atom.text, x, baselineY, atom.spec, scale);
+    }
+
+    if (atom.spec.u === "single" || atom.spec.u === "double") {
+      const lw = Math.max(0.65, atom.spec.pt * 0.06);
+      ctx.fillStyle = "#000000";
+      const y1 = baselineY + atom.spec.pt * 0.16;
+      ctx.fillRect(x * scale, y1 * scale, Math.max(0.5, drawW) * scale, lw * scale);
+      if (atom.spec.u === "double") {
+        const y2 = y1 + Math.max(1.35, lw * 2.1);
+        ctx.fillRect(x * scale, y2 * scale, Math.max(0.5, drawW) * scale, lw * scale);
+      }
+    }
+    x += drawW;
+  }
+}
+
+function buildPdfBytesFromJpegPages(pageImages) {
+  const chunks = [];
+  let byteLen = 0;
+  const pushAscii = str => {
+    const arr = new Uint8Array(str.length);
+    for (let i = 0; i < str.length; i++) arr[i] = str.charCodeAt(i) & 0xFF;
+    chunks.push(arr);
+    byteLen += arr.length;
+  };
+  const pushBytes = u8 => {
+    chunks.push(u8);
+    byteLen += u8.length;
+  };
+
+  const count = pageImages.length;
+  const totalObjs = 2 + count * 3;
+  const offsets = new Array(totalObjs + 1).fill(0);
+
+  pushAscii("%PDF-1.4\n");
+  pushBytes(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+
+  offsets[1] = byteLen;
+  pushAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+  const kids = [];
+  for (let i = 0; i < count; i++) kids.push(`${3 + i * 3} 0 R`);
+  offsets[2] = byteLen;
+  pushAscii(`2 0 obj\n<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${count} >>\nendobj\n`);
+
+  for (let i = 0; i < count; i++) {
+    const pg = pageImages[i];
+    const pageId = 3 + i * 3;
+    const imgId = 4 + i * 3;
+    const cntId = 5 + i * 3;
+    const wPtS = pg.widthPt.toFixed(2);
+    const hPtS = pg.heightPt.toFixed(2);
+
+    offsets[pageId] = byteLen;
+    pushAscii(
+      `${pageId} 0 obj\n` +
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPtS} ${hPtS}] ` +
+      `/Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${cntId} 0 R >>\n` +
+      `endobj\n`
+    );
+
+    offsets[imgId] = byteLen;
+    pushAscii(
+      `${imgId} 0 obj\n` +
+      `<< /Type /XObject /Subtype /Image /Width ${pg.widthPx} /Height ${pg.heightPx} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pg.jpegBytes.length} >>\n` +
+      `stream\n`
+    );
+    pushBytes(pg.jpegBytes);
+    pushAscii("\nendstream\nendobj\n");
+
+    const streamTxt = `q\n${wPtS} 0 0 ${hPtS} 0 0 cm\n/Im0 Do\nQ\n`;
+    offsets[cntId] = byteLen;
+    pushAscii(
+      `${cntId} 0 obj\n` +
+      `<< /Length ${streamTxt.length} >>\n` +
+      `stream\n${streamTxt}endstream\nendobj\n`
+    );
+  }
+
+  const xrefOff = byteLen;
+  pushAscii(`xref\n0 ${totalObjs + 1}\n`);
+  pushAscii("0000000000 65535 f \n");
+  for (let i = 1; i <= totalObjs; i++) {
+    pushAscii(String(offsets[i]).padStart(10, "0") + " 00000 n \n");
+  }
+  pushAscii(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`);
+
+  const out = new Uint8Array(byteLen);
+  let pos = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], pos);
+    pos += chunks[i].length;
+  }
+  return out;
+}
+
+function canvasToJpegUint8Array(canvas, quality = 0.94) {
+  const dataUrl = canvas.toDataURL("image/jpeg", quality);
+  const commaIdx = dataUrl.indexOf(",");
+  const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const binStr = atob(b64);
+  const u8 = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    u8[i] = binStr.charCodeAt(i) & 0xFF;
+  }
+  return u8;
+}
+
+async function buildPdfBlob(text, isLegacy, latinSpans, richDoc) {
+  if (document.fonts && document.fonts.status !== "loaded" && document.fonts.ready) {
+    try {
+      await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+    } catch (e) {}
+  }
+  calibrateEditorDevlysMetrics(false);
+
+  const payload = buildPdfBlocksPayload(text, isLegacy, latinSpans, richDoc);
+  const margins = normalizeDocMargins(payload.margins);
+  const scale = PDF_RENDER_SCALE;
+  const pageWPx = Math.round(PDF_A4_W_PT * scale);
+  const pageHPx = Math.round(PDF_A4_H_PT * scale);
+  const contentLeft = margins.left;
+  const contentRight = PDF_A4_W_PT - margins.right;
+  const contentW = Math.max(60, contentRight - contentLeft);
+  const pageTopY = margins.top;
+  const pageBottomY = PDF_A4_H_PT - margins.bottom;
+
+  const pageImages = [];
+  let canvas = null;
+  let ctx = null;
+  let curY = pageTopY;
+
+  const startNewPage = () => {
+    if (canvas) {
+      pageImages.push({
+        jpegBytes: canvasToJpegUint8Array(canvas, 0.94),
+        widthPx: pageWPx,
+        heightPx: pageHPx,
+        widthPt: PDF_A4_W_PT,
+        heightPt: PDF_A4_H_PT
+      });
+      // Release GPU/RAM backing store immediately before allocating next page
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    canvas = document.createElement("canvas");
+    canvas.width = pageWPx;
+    canvas.height = pageHPx;
+    ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pageWPx, pageHPx);
+    ctx.fillStyle = "#000000";
+    ctx.textBaseline = "alphabetic";
+    curY = pageTopY;
+  };
+
+  startNewPage();
+
+  const items = (Array.isArray(payload.items) && payload.items.length)
+    ? payload.items
+    : (payload.blocks || []).map(b => ({ type: "p", ...b }));
+
+  const drawParagraphItem = (it) => {
+    const sb = Number(it.sb) || 0;
+    if (sb > 0) {
+      if (curY > pageTopY + 0.5 && curY + sb > pageBottomY - 12) {
+        startNewPage();
+      } else {
+        curY += sb;
+      }
+    }
+    const il = Math.max(0, Number(it.il) || 0);
+    const ir = Math.max(0, Number(it.ir) || 0);
+    const fi = Number(it.fi) || 0;
+    const pLeft = Math.min(contentRight - 24, contentLeft + il);
+    const pRight = Math.max(pLeft + 24, contentRight - ir);
+    const firstLeft = Math.max(contentLeft, Math.min(pRight - 24, pLeft + fi));
+    const firstAvailW = Math.max(24, pRight - firstLeft);
+    const contAvailW = Math.max(24, pRight - pLeft);
+    const hasRule = VALID_RULES.has(it.rule);
+    const lineMult = hasRule ? 1.22 : UNICODE_EDITOR_LINE_HEIGHT;
+    const align = VALID_ALIGNS.has(it.align) ? it.align : "left";
+
+    const lines = layoutPdfStyledLines(ctx, it.text || "", it.runs, isLegacy, scale, firstAvailW, contAvailW, true, lineMult);
+    for (let li = 0; li < lines.length; li++) {
+      const ln = lines[li];
+      const ruleExtra = (hasRule && li === lines.length - 1) ? 4.0 : 0;
+      if (curY + ln.heightPt + ruleExtra > pageBottomY && curY > pageTopY + 0.5) {
+        startNewPage();
+      }
+      const lineX = li === 0 ? firstLeft : pLeft;
+      const lineW = li === 0 ? firstAvailW : contAvailW;
+      drawPdfStyledLine(ctx, ln, lineX, lineW, curY, align, scale);
+      curY += ln.heightPt;
+    }
+
+    if (hasRule) {
+      ctx.fillStyle = "#000000";
+      const ruleY = curY + 0.4;
+      if (it.rule === "single") {
+        ctx.fillRect(pLeft * scale, ruleY * scale, Math.max(10, pRight - pLeft) * scale, 0.85 * scale);
+      } else if (it.rule === "double") {
+        ctx.fillRect(pLeft * scale, ruleY * scale, Math.max(10, pRight - pLeft) * scale, 0.85 * scale);
+        ctx.fillRect(pLeft * scale, (ruleY + 1.9) * scale, Math.max(10, pRight - pLeft) * scale, 0.85 * scale);
+      }
+      curY += 3.6;
+    }
+  };
+
+  const drawTableItem = (tbl) => {
+    const gInfo = buildTableGrid(tbl);
+    const colCount = gInfo.colCount;
+    const rowCount = gInfo.rowCount;
+    if (colCount <= 0 || rowCount <= 0) return;
+
+    // 1. Compute column widths in pt
+    let colWidthsPt;
+    if (Array.isArray(tbl.colWidths) && tbl.colWidths.length === colCount) {
+      const normPcts = normalizeColWidths(tbl.colWidths, colCount) || getEffectiveColWidths(null, colCount);
+      colWidthsPt = normPcts.map(p => (p / 100) * contentW);
+    } else if (tbl.hasNowrap) {
+      const maxColNeed = new Array(colCount).fill(28);
+      for (let i = 0; i < gInfo.entries.length; i++) {
+        const en = gInfo.entries[i];
+        if (en.cell.colspan > 1) continue;
+        const cLines = String(en.cell.text || "").split("\n");
+        let off = 0;
+        for (let li = 0; li < cLines.length; li++) {
+          const lt = cLines[li];
+          const lRuns = [];
+          const cRuns = en.cell.runs || [];
+          for (let k = 0; k < cRuns.length; k++) {
+            if (cRuns[k].e <= off || cRuns[k].s >= off + lt.length) continue;
+            lRuns.push({ ...cRuns[k], s: Math.max(0, cRuns[k].s - off), e: Math.min(lt.length, cRuns[k].e - off) });
+          }
+          const laid = layoutPdfStyledLines(ctx, lt, lRuns, isLegacy, scale, 9999, 9999, false, UNICODE_EDITOR_LINE_HEIGHT);
+          if (laid[0] && laid[0].widthPt + 12 > maxColNeed[en.c0]) {
+            maxColNeed[en.c0] = laid[0].widthPt + 12;
+          }
+          off += lt.length + 1;
+        }
+      }
+      const totalNeed = maxColNeed.reduce((a, b) => a + b, 0) || contentW;
+      colWidthsPt = maxColNeed.map(w => (w / totalNeed) * contentW);
+    } else {
+      colWidthsPt = new Array(colCount).fill(contentW / colCount);
+    }
+
+    const colX = new Array(colCount + 1);
+    colX[0] = contentLeft;
+    for (let c = 0; c < colCount; c++) {
+      colX[c + 1] = colX[c] + colWidthsPt[c];
+    }
+
+    const padX = 5.0;
+    const padY = 3.5;
+
+    // 2. Lay out every cell & compute row heights in pt
+    const cellLayouts = new Map();
+    const rowHeightsPt = new Array(rowCount).fill(18);
+    for (let r = 0; r < rowCount; r++) {
+      if (Array.isArray(tbl.rowHeights) && Number(tbl.rowHeights[r]) >= 14) {
+        rowHeightsPt[r] = Math.max(18, Number(tbl.rowHeights[r]));
+      }
+    }
+
+    for (let i = 0; i < gInfo.entries.length; i++) {
+      const en = gInfo.entries[i];
+      const cellW = colX[en.c1 + 1] - colX[en.c0];
+      const innerW = Math.max(12, cellW - padX * 2);
+      const allowWrap = en.cell.wrap !== false;
+      const cLines = String(en.cell.text || "").split("\n");
+      const allLaid = [];
+      let totalTextH = 0;
+      let off = 0;
+      for (let li = 0; li < cLines.length; li++) {
+        const lt = cLines[li];
+        const lRuns = [];
+        const cRuns = en.cell.runs || [];
+        for (let k = 0; k < cRuns.length; k++) {
+          const rn = cRuns[k];
+          if (rn.e <= off || rn.s >= off + lt.length) continue;
+          lRuns.push({ ...rn, s: Math.max(0, rn.s - off), e: Math.min(lt.length, rn.e - off) });
+        }
+        const laid = layoutPdfStyledLines(ctx, lt, lRuns, isLegacy, scale, innerW, innerW, allowWrap, UNICODE_EDITOR_LINE_HEIGHT);
+        for (let m = 0; m < laid.length; m++) {
+          allLaid.push(laid[m]);
+          totalTextH += laid[m].heightPt;
+        }
+        off += lt.length + 1;
+      }
+      const needH = Math.max(18, totalTextH + padY * 2);
+      cellLayouts.set(en, { lines: allLaid, textH: totalTextH, needH, cellW, innerW });
+      if (en.r0 === en.r1) {
+        if (needH > rowHeightsPt[en.r0]) rowHeightsPt[en.r0] = needH;
+      }
+    }
+
+    // Distribute extra height needed by multi-row rowspan cells onto their final row
+    for (let i = 0; i < gInfo.entries.length; i++) {
+      const en = gInfo.entries[i];
+      if (en.r1 > en.r0) {
+        const info = cellLayouts.get(en);
+        let spanSum = 0;
+        for (let r = en.r0; r <= en.r1; r++) spanSum += rowHeightsPt[r];
+        if (info && info.needH > spanSum) {
+          rowHeightsPt[en.r1] += (info.needH - spanSum);
+        }
+      }
+    }
+
+    // 3. Paginate table rows into contiguous page slices so rowspans & borders stay crisp
+    curY += 4.0;
+    let rStart = 0;
+    while (rStart < rowCount) {
+      const availOnPage = pageBottomY - curY;
+      // Find how many rows fit on current page
+      let rEnd = rStart;
+      let accH = 0;
+      while (rEnd < rowCount) {
+        const nextH = rowHeightsPt[rEnd];
+        if (rEnd > rStart && accH + nextH > availOnPage) break;
+        if (rEnd === rStart && nextH > availOnPage && curY > pageTopY + 0.5) {
+          break;
+        }
+        accH += nextH;
+        rEnd++;
+      }
+
+      if (rEnd === rStart) {
+        startNewPage();
+        continue;
+      }
+
+      // Compute Y positions for rows [rStart .. rEnd - 1]
+      const rowY = {};
+      let yCursor = curY;
+      for (let r = rStart; r < rEnd; r++) {
+        rowY[r] = yCursor;
+        yCursor += rowHeightsPt[r];
+      }
+      rowY[rEnd] = yCursor;
+
+      // Draw all cells intersecting [rStart .. rEnd - 1]
+      ctx.lineWidth = 0.75 * scale;
+      ctx.strokeStyle = "#000000";
+
+      for (let i = 0; i < gInfo.entries.length; i++) {
+        const en = gInfo.entries[i];
+        if (en.r1 < rStart || en.r0 >= rEnd) continue;
+        const visR0 = Math.max(en.r0, rStart);
+        const visR1 = Math.min(en.r1, rEnd - 1);
+        const cx = colX[en.c0];
+        const cy = rowY[visR0];
+        const cw = colX[en.c1 + 1] - cx;
+        const ch = rowY[visR1 + 1] - cy;
+
+        // Draw cell text on the slice where the cell originates (en.r0 === visR0)
+        if (en.r0 === visR0) {
+          const info = cellLayouts.get(en);
+          if (info && info.lines.length) {
+            const align = VALID_ALIGNS.has(en.cell.align) ? en.cell.align : "left";
+            const valign = VALID_VALIGNS.has(en.cell.valign) ? en.cell.valign : "top";
+            let textY = cy + padY;
+            if (valign === "middle") {
+              textY = cy + Math.max(padY, (ch - info.textH) / 2);
+            } else if (valign === "bottom") {
+              textY = cy + Math.max(padY, ch - padY - info.textH);
+            }
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect((cx + 0.5) * scale, (cy + 0.5) * scale, Math.max(1, cw - 1) * scale, Math.max(1, ch - 1) * scale);
+            ctx.clip();
+            for (let li = 0; li < info.lines.length; li++) {
+              const ln = info.lines[li];
+              drawPdfStyledLine(ctx, ln, cx + padX, info.innerW, textY, align, scale);
+              textY += ln.heightPt;
+            }
+            ctx.restore();
+          }
+        }
+
+        // Draw crisp 0.75pt cell border around exact merged rectangle
+        ctx.strokeRect(
+          Math.round(cx * scale) + 0.5,
+          Math.round(cy * scale) + 0.5,
+          Math.max(1, Math.round(cw * scale)),
+          Math.max(1, Math.round(ch * scale))
+        );
+      }
+
+      curY = yCursor;
+      rStart = rEnd;
+      if (rStart < rowCount) {
+        startNewPage();
+      }
+    }
+    curY += 4.0;
+  };
+
+  for (let ii = 0; ii < items.length; ii++) {
+    const it = items[ii];
+    if (it.type === "pagebreak") {
+      startNewPage();
+    } else if (it.type === "table") {
+      drawTableItem(it);
+    } else {
+      drawParagraphItem(it);
+    }
+  }
+
+  // Finalize the last page
+  if (canvas) {
+    pageImages.push({
+      jpegBytes: canvasToJpegUint8Array(canvas, 0.94),
+      widthPx: pageWPx,
+      heightPx: pageHPx,
+      widthPt: PDF_A4_W_PT,
+      heightPt: PDF_A4_H_PT
+    });
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas = null;
+    ctx = null;
+  }
+
+  const pdfBytes = buildPdfBytesFromJpegPages(pageImages);
+  return new Blob([pdfBytes], { type: PDF_MIME });
+}
+
+async function savePdfInBrowser(filename, text, isLegacy, latinSpans, richDoc) {
+  const blob = await buildPdfBlob(text, isLegacy, latinSpans, richDoc);
+  if (typeof window.showSaveFilePicker === "function") {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{
+          description: "PDF Document",
+          accept: { [PDF_MIME]: [".pdf"] }
+        }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { ok: true, filename: handle.name || filename, handle };
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return { ok: false, cancelled: true };
+      }
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return { ok: true, filename };
 }
 
 async function confirmSaveFile() {
@@ -15638,18 +16330,7 @@ async function confirmSaveFile() {
         result = await window.AndroidFileSaver.saveTxt(fullFilename, exportTxt);
       }
     } else if (ext === "pdf") {
-      if (wantAutoSave) {
-        linkEditorAutoSaveSession({
-          kind: "draft",
-          ext: "pdf",
-          label: `${baseName} (Draft)`,
-          fileHandle: null
-        });
-      }
-      closeSaveModal(false);
       result = await savePdfInBrowser(fullFilename, payload.text, payload.isLegacy, payload.latinSpans, payload.richDoc);
-      flash(wantAutoSave ? "Choose 'Save as PDF' · AutoSave On (Draft)" : "Choose 'Save as PDF' in the print dialog");
-      return;
     } else {
       result = await saveTxtInBrowser(fullFilename, exportTxt);
     }
@@ -15657,7 +16338,7 @@ async function confirmSaveFile() {
     if (result && result.ok) {
       const savedLabel = result.filename || fullFilename;
       if (wantAutoSave) {
-        const hasDirectHandle = Boolean(result.handle && (ext === "txt" || ext === "docx"));
+        const hasDirectHandle = Boolean(result.handle && (ext === "txt" || ext === "docx" || ext === "pdf"));
         linkEditorAutoSaveSession({
           kind: hasDirectHandle ? "file" : "draft",
           ext,
@@ -15667,7 +16348,7 @@ async function confirmSaveFile() {
       }
       closeSaveModal(true);
       if (wantAutoSave) {
-        const modeTxt = (result.handle && (ext === "txt" || ext === "docx"))
+        const modeTxt = (result.handle && (ext === "txt" || ext === "docx" || ext === "pdf"))
           ? `Saved ${savedLabel} · AutoSave On`
           : `Saved ${savedLabel} · AutoSave On (Draft)`;
         flash(modeTxt);
@@ -21616,4 +22297,4 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// v125
+// v126
