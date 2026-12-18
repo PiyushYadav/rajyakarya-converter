@@ -7367,29 +7367,77 @@ function getLiveTextSelectionForClear() {
 function syncQatClearButtonState(docOverride = null, ctxOverride = undefined) {
   const btn = $("editorClearSelBtn");
   const txtEl = $("editorClearSelText");
-  if (!btn) return;
-  if (!$("editorOverlay") || !$("editorOverlay").classList.contains("open")) {
-    btn.disabled = true;
+  const qatClear = $("editorQatClear");
+  const qatCopy = $("editorQatCopy");
+  const qatPaste = $("editorQatPaste");
+  const isOpen = Boolean($("editorOverlay") && $("editorOverlay").classList.contains("open"));
+
+  if (!isOpen) {
+    if (btn) btn.disabled = true;
+    if (qatClear) qatClear.disabled = true;
+    if (qatCopy) qatCopy.disabled = true;
+    if (qatPaste) qatPaste.disabled = true;
     return;
   }
+
   const selRange = getLiveTextSelectionForClear();
   const hasTextSel = Boolean(selRange && selRange.end > selRange.start);
   const ctx = ctxOverride !== undefined ? ctxOverride : getActiveTableContext(docOverride);
   const hasActiveCell = Boolean(ctx && ctx.selectedEntries && ctx.selectedEntries.length > 0);
   const isMultiCell = Boolean(hasActiveCell && ctx.selectedEntries.length > 1);
+  const hasCellText = Boolean(hasActiveCell && ctx.selectedEntries.some(en => Boolean(en.cell && en.cell.text)));
+  const hasCellStyle = Boolean(
+    hasActiveCell &&
+    ctx.selectedEntries.some(en => Boolean(en.cell && en.cell.cellStyle && !isDefaultRunStyle(en.cell.cellStyle)))
+  );
 
-  btn.disabled = !(hasTextSel || hasActiveCell);
-  let label = "Remove Selection / Cell";
+  // Clear (Home menu + QAT): enabled when text is highlighted OR active/selected cell(s) have text
+  const canClear = hasTextSel || hasCellText;
+  let clearLabel = "Remove Selection / Cell";
   if (isMultiCell) {
-    label = `Clear ${ctx.selectedEntries.length} Selected Cells`;
+    clearLabel = `Clear ${ctx.selectedEntries.length} Selected Cells`;
   } else if (hasTextSel) {
-    label = "Remove Selected Text";
+    clearLabel = "Remove Selected Text";
   } else if (hasActiveCell) {
-    label = "Clear Active Cell";
+    clearLabel = "Clear Active Cell";
   }
-  btn.title = label;
-  btn.setAttribute("aria-label", label);
-  if (txtEl) txtEl.textContent = label;
+  if (btn) {
+    btn.disabled = !canClear;
+    btn.title = clearLabel;
+    btn.setAttribute("aria-label", clearLabel);
+  }
+  if (txtEl) txtEl.textContent = clearLabel;
+  if (qatClear) {
+    qatClear.disabled = !canClear;
+    qatClear.title = clearLabel;
+    qatClear.setAttribute("aria-label", clearLabel);
+  }
+
+  // QAT Copy (selection or active cell(s) with formatting ONLY — bottom button copies full document)
+  const canCopySel = hasTextSel || hasCellText || hasCellStyle;
+  let copyLabel = "Copy selection or active cell (with formatting)";
+  if (isMultiCell) {
+    copyLabel = `Copy ${ctx.selectedEntries.length} Selected Cells (with formatting)`;
+  } else if (hasTextSel) {
+    copyLabel = "Copy Selected Text (with formatting)";
+  } else if (hasActiveCell) {
+    copyLabel = "Copy Active Cell (with formatting)";
+  }
+  if (qatCopy) {
+    qatCopy.disabled = !canCopySel;
+    qatCopy.title = copyLabel;
+    qatCopy.setAttribute("aria-label", copyLabel);
+  }
+
+  // QAT Paste (always enabled while editor is open, contextual tooltip for table cells)
+  if (qatPaste) {
+    qatPaste.disabled = false;
+    const pasteLabel = isMultiCell
+      ? `Paste into ${ctx.selectedEntries.length} Selected Cells`
+      : (hasActiveCell ? "Paste into Active Cell (with formatting)" : "Paste with formatting (Ctrl+V)");
+    qatPaste.title = pasteLabel;
+    qatPaste.setAttribute("aria-label", pasteLabel);
+  }
 }
 
 function syncTableToolbarState(docOverride = null) {
@@ -16546,6 +16594,9 @@ function hideEditorOverlay(restoreFocus = true) {
   if ($("editorSaveDraftBtn")) $("editorSaveDraftBtn").disabled = true;
   if ($("editorSaveAsTemplateBtn")) $("editorSaveAsTemplateBtn").disabled = true;
   if ($("editorClearSelBtn")) $("editorClearSelBtn").disabled = true;
+  if ($("editorQatClear")) $("editorQatClear").disabled = true;
+  if ($("editorQatCopy")) $("editorQatCopy").disabled = true;
+  if ($("editorQatPaste")) $("editorQatPaste").disabled = true;
   if ($("editorMenuCopy")) $("editorMenuCopy").disabled = true;
   if ($("editorQatSave")) $("editorQatSave").disabled = true;
   if ($("editorQuickSaveRecent")) $("editorQuickSaveRecent").disabled = true;
@@ -16849,7 +16900,7 @@ function convertFromEditor() {
     }
     commitEditorSnapshot();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
-    const edCopyBtn = document.querySelector('[data-copy="fullEditor"]');
+    const edCopyBtn = $("editorBottomCopy") || document.querySelector('[data-copy="fullEditor"]');
     if (edCopyBtn && !edCopyBtn.disabled) {
       edCopyBtn.classList.remove("copy-ready-pulse");
       void edCopyBtn.offsetWidth;
@@ -16874,7 +16925,7 @@ function convertFromEditor() {
     }
     commitEditorSnapshot();
     if (isEditorFindOpen()) updateEditorFindMatches(false);
-    const edCopyBtn = document.querySelector('[data-copy="fullEditor"]');
+    const edCopyBtn = $("editorBottomCopy") || document.querySelector('[data-copy="fullEditor"]');
     if (edCopyBtn && !edCopyBtn.disabled) {
       edCopyBtn.classList.remove("copy-ready-pulse");
       void edCopyBtn.offsetWidth;
@@ -18151,20 +18202,45 @@ function pasteRichDocIntoFullEditor(pastedDoc, applyBlockMeta = true, toastLabel
   return true;
 }
 
-function copyEditorContent(triggerBtn) {
+function copyEditorContent(triggerBtn, mode = "auto") {
   flushPendingEditorCompositionUpgrade();
   const doc = extractEditorRichDoc();
   const isLeg = activeField === "legacy_text";
+
+  // Dedicated Full-Document Copy (Bottom "Copy All" button & Ctrl+Shift+C)
+  if (mode === "full") {
+    clearPendingFormatSel();
+    const val = doc.text;
+    const richHtml = buildRichHtmlForEditorDoc(doc, isLeg, isLeg ? editorLatinSpans : [], { forceRich: true });
+    if (!val && !richHtml) {
+      flash("Nothing to copy");
+      return;
+    }
+    copyValue(val, triggerBtn, {
+      label: "Copied full document",
+      richHtml,
+      richDoc: doc,
+      isInlineFragment: false,
+      isLegacy: isLeg,
+      allowInAppFallback: true,
+      clearTarget: "fullEditor"
+    });
+    return;
+  }
+
   const sel = getEffectiveFormatSelection();
   clearPendingFormatSel();
+  const tblCtx = getActiveTableContext(doc);
   let val = "";
   let richHtml = null;
   let copiedDoc = doc;
   let copiedSelection = false;
   let copiedInline = false;
+  let copyToastLabel = "Copied full document";
 
-  let copyToastLabel = "Copied entire document";
-  const tblCtx = getActiveTableContext(doc);
+  const hasTextSel = sel.end > sel.start;
+  const isStrictSubSel = hasTextSel && (sel.end - sel.start < doc.text.length);
+
   if (tblCtx && tblCtx.selectedEntries.length > 1) {
     const subDoc = extractTableSelectionSubDoc(tblCtx);
     if (subDoc) {
@@ -18174,27 +18250,19 @@ function copyEditorContent(triggerBtn) {
       copiedSelection = true;
       copyToastLabel = `Copied ${tblCtx.selectedEntries.length} cells`;
     }
-  } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length && !docHasStructuredItems(doc)) {
+  } else if ((mode === "selection" && hasTextSel) || isStrictSubSel) {
     const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
     val = sliced.doc.text;
     copiedDoc = sliced.doc;
-    copiedInline = sliced.isInlineFragment;
-    richHtml = buildRichHtmlForEditorDoc(sliced.doc, isLeg, sliced.latinSpans, {
+    copiedInline = !docHasStructuredItems(doc) ? sliced.isInlineFragment : !val.includes("\n");
+    richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, sliced.latinSpans, {
       forceRich: true,
-      inlineFragment: sliced.isInlineFragment
+      inlineFragment: copiedInline
     });
     copiedSelection = true;
     copyToastLabel = "Copied selection";
-  } else if (sel.end > sel.start && sel.end - sel.start < doc.text.length) {
-    const sliced = sliceRichDoc(doc, sel.start, sel.end, isLeg ? editorLatinSpans : []);
-    val = sliced.doc.text;
-    copiedDoc = sliced.doc;
-    copiedInline = !val.includes("\n");
-    richHtml = buildRichHtmlForEditorDoc(copiedDoc, isLeg, sliced.latinSpans, { forceRich: true, inlineFragment: copiedInline });
-    copiedSelection = true;
-    copyToastLabel = "Copied selection";
   } else if (tblCtx && tblCtx.activeEntry) {
-    // Cursor is inside a single table cell with no substring highlighted -> copy that single cell!
+    // Active single table cell (no text substring highlighted) -> copy that cell with formatting
     const cell = tblCtx.activeEntry.cell;
     const hasCellStyle = Boolean(cell.cellStyle && !isDefaultRunStyle(cell.cellStyle));
     if (!cell.text && !hasCellStyle) {
@@ -18209,6 +18277,9 @@ function copyEditorContent(triggerBtn) {
       copiedSelection = true;
       copyToastLabel = "Copied cell";
     }
+  } else if (mode === "selection") {
+    flash("Select text or tap a table cell to copy");
+    return;
   } else {
     val = doc.text;
     copiedDoc = doc;
@@ -19961,7 +20032,7 @@ document.addEventListener("DOMContentLoaded", () => {
     b.addEventListener("click", () => {
       const targetId = b.dataset.copy;
       if (targetId === "fullEditor") {
-        copyEditorContent(b);
+        copyEditorContent(b, b.dataset.copyMode || "auto");
         return;
       }
       flushAutoConvert();
@@ -20062,6 +20133,33 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("editorQatRedo")) {
     $("editorQatRedo").addEventListener("mousedown", e => e.preventDefault());
     $("editorQatRedo").addEventListener("click", () => performEditorRedo(false));
+  }
+  const bindQatSelectionPreserver = btn => {
+    if (!btn) return;
+    btn.addEventListener("mousedown", e => {
+      e.preventDefault();
+      snapshotSelForFormat(e);
+    });
+    btn.addEventListener("touchstart", e => {
+      snapshotSelForFormat(e);
+      const offs = getEditorSelectionOffsets();
+      const hasSel = (offs.inEditor && offs.end > offs.start) || (pendingFormatSel.end > pendingFormatSel.start);
+      if (!hasSel && activeTableCellRef && !editingTableCellRef) {
+        suppressEditorKeyboardForTableTouch(500);
+      }
+    }, { passive: true });
+  };
+  if ($("editorQatCopy")) {
+    bindQatSelectionPreserver($("editorQatCopy"));
+    $("editorQatCopy").addEventListener("click", () => copyEditorContent($("editorQatCopy"), "selection"));
+  }
+  if ($("editorQatPaste")) {
+    bindQatSelectionPreserver($("editorQatPaste"));
+    $("editorQatPaste").addEventListener("click", () => pasteIntoTextarea($("fullEditor")));
+  }
+  if ($("editorQatClear")) {
+    bindQatSelectionPreserver($("editorQatClear"));
+    $("editorQatClear").addEventListener("click", () => removeSelectedTextOrClearCells(true));
   }
   if ($("editorMenuFormatPainter")) {
     $("editorMenuFormatPainter").addEventListener("mousedown", e => {
@@ -20385,8 +20483,8 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (key === "c" && e.shiftKey) {
       e.preventDefault();
       if (editorOpen) {
-        const edBtn = document.querySelector('[data-copy="fullEditor"]');
-        copyEditorContent(edBtn);
+        const edBtn = $("editorBottomCopy") || document.querySelector('[data-copy="fullEditor"]');
+        copyEditorContent(edBtn, "full");
       } else {
         flushAutoConvert();
         const activeId = (document.activeElement && (document.activeElement.id === "legacy_text" || document.activeElement.id === "unicode_text"))
@@ -20878,4 +20976,4 @@ if ("serviceWorker" in navigator) {
       .catch(() => {});
   });
 }
-// v120
+// v121

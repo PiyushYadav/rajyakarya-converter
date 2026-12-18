@@ -6059,10 +6059,64 @@ html.printing-pdf #printSurface.legacy-font {
   }
 }
 
-/* Clean, Spacious Mobile Layout for 5-Button QAT + 6-Tab Ribbon */
+.qat-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--w07-qat-cluster-border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.icon-copy-btn .ic-check {
+  display: none;
+}
+
+.icon-copy-btn.copied .ic-copy {
+  display: none;
+}
+
+.icon-copy-btn.copied .ic-check {
+  display: block;
+}
+
+.word2007-ribbon .qat-btn.copied {
+  background: var(--copied-bg);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.word2007-ribbon .qat-btn.qat-danger-btn:not(:disabled) {
+  color: var(--danger-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .word2007-ribbon .qat-btn.qat-danger-btn:hover:not(:disabled) {
+    background: var(--danger-hover);
+    border-color: var(--danger-text);
+    color: var(--danger-text);
+  }
+}
+
+/* Clean, Spacious Mobile Layout for 7-Button QAT + 6-Tab Ribbon */
 @media (max-width: 640px) {
   .word2007-ribbon .editor-qat-row {
     padding: 5px 8px;
+  }
+
+  .word2007-ribbon .qat-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .qat-cluster {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .qat-cluster::-webkit-scrollbar {
+    display: none;
   }
 
   .word2007-ribbon .ribbon-tabs-row {
@@ -6082,37 +6136,61 @@ html.printing-pdf #printSurface.legacy-font {
   }
 }
 
+@media (max-width: 520px) {
+  .qat-sep {
+    display: none;
+  }
+}
+
 @media (max-width: 420px) {
+  .word2007-ribbon .editor-qat-row {
+    padding: 5px 6px;
+  }
+
   .word2007-ribbon .editor-qat-inner {
-    height: 36px;
-    gap: 6px;
+    height: 34px;
+    gap: 4px;
   }
 
   .word2007-ribbon .qat-left,
   .word2007-ribbon .qat-right {
-    gap: 6px;
+    gap: 4px;
   }
 
-  .office-orb-btn {
-    width: 34px;
-    height: 34px;
+  .word2007-ribbon .office-orb-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .office-orb-ic {
+    width: 17px;
+    height: 17px;
   }
 
   .qat-cluster {
-    gap: 3px;
-    padding: 2px 4px;
+    gap: 2px;
+    padding: 2px 3px;
   }
 
-  .word2007-ribbon .qat-btn,
+  .word2007-ribbon .qat-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .word2007-ribbon .qat-btn .ic {
+    width: 16px;
+    height: 16px;
+  }
+
   .word2007-ribbon .editor-cancel-btn {
-    width: 34px;
-    height: 32px;
+    width: 28px;
+    height: 30px;
   }
 
   .word2007-ribbon .editor-done-btn {
-    height: 32px;
-    padding: 0 13px;
-    font-size: 12.5px;
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
   }
 
   .word2007-ribbon .ribbon-tab-list .ribbon-tab {
@@ -6121,11 +6199,36 @@ html.printing-pdf #printSurface.legacy-font {
   }
 }
 
-@media (max-width: 350px) {
-  .word2007-ribbon .qat-btn,
+@media (max-width: 365px) {
+  .word2007-ribbon .office-orb-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .office-orb-ic {
+    width: 16px;
+    height: 16px;
+  }
+
+  .word2007-ribbon .qat-btn {
+    width: 27px;
+    height: 29px;
+  }
+
+  .word2007-ribbon .qat-btn .ic {
+    width: 15px;
+    height: 15px;
+  }
+
   .word2007-ribbon .editor-cancel-btn {
-    width: 31px;
-    height: 31px;
+    width: 26px;
+    height: 29px;
+  }
+
+  .word2007-ribbon .editor-done-btn {
+    height: 29px;
+    padding: 0 8px;
+    font-size: 11.5px;
   }
 
   .word2007-ribbon .ribbon-tab-list .ribbon-tab {
@@ -6133,7 +6236,7 @@ html.printing-pdf #printSurface.legacy-font {
     font-size: 11px;
   }
 }
-/* v120 */
+/* v121 */
 
 
 
